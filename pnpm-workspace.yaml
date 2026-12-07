@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - packages/*
+  - scripts
 
 minimumReleaseAge: 4320
 shellEmulator: true
