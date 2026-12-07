@@ -1,0 +1,39 @@
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+}
+main {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+}
+section {
+  width: min(30rem, 80vw);
+  border-inline-start: 3px solid var(--color-muted);
+  padding-inline-start: 1.5rem;
+}
+section[data-state='connected'] {
+  border-color: var(--color-ok);
+}
+section[data-state='incompatible'] {
+  border-color: var(--color-warn);
+}
+section[data-state='failed'] {
+  border-color: var(--color-error);
+}
+h1 {
+  font-size: 1rem;
+  color: var(--color-muted);
+  margin: 0;
+}
+h2 {
+  font-size: clamp(1.75rem, 5vw, 3rem);
+  margin: 0.5rem 0;
+}
+p {
+  font-family: var(--font-mono);
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}

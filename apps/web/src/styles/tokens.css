@@ -1,0 +1,10 @@
+:root {
+  --color-bg: #14191f;
+  --color-fg: #eff2f5;
+  --color-muted: #a1acbb;
+  --color-ok: #7bdba6;
+  --color-warn: #f8c67d;
+  --color-error: #ff9292;
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+}
