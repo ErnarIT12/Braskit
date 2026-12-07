@@ -25,3 +25,14 @@ test('reports allowances for files the limit does not apply to', () => {
       { check: 'file-length', file: path, message },
     ])
 })
+test('limits CSS files', () =>
+  expect(checkFileLength([file(501, 'src/app.css')], {})).toHaveLength(1))
+test('ignores files that are not sources', () =>
+  expect(checkFileLength([file(501, 'docs/guide.md'), file(501, 'data/list.json')], {})).toEqual(
+    [],
+  ))
+test('counts CRLF lines once', () => {
+  const crlf = (count: number) => ({ path: 'src/app.ts', text: 'a\r\n'.repeat(count) })
+  expect(checkFileLength([crlf(500)], {})).toEqual([])
+  expect(checkFileLength([crlf(501)], {})).toHaveLength(1)
+})
