@@ -42,7 +42,7 @@ jobs:
           if [[ -n "$changed_configs" ]]; then
             pnpm check
           else
-            pnpm fmt:check && pnpm lint && pnpm turbo run typecheck test --filter="...[$BASE_SHA]"
+            pnpm fmt:check && pnpm lint && pnpm check:repo && pnpm turbo run typecheck test --filter="...[$BASE_SHA]"
           fi
 
       - name: Run full check
