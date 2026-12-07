@@ -6,5 +6,13 @@
   "rules": {
     "typescript/no-explicit-any": "error"
   },
-  "ignorePatterns": ["**/node_modules/**", "**/dist/**", "**/out/**", "**/coverage/**"]
+  "ignorePatterns": ["**/node_modules/**", "**/dist/**", "**/out/**", "**/coverage/**"],
+  "overrides": [
+    {
+      "files": ["packages/contracts/**"],
+      "rules": {
+        "import/no-nodejs-modules": "error"
+      }
+    }
+  ]
 }
