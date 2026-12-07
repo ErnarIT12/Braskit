@@ -21,7 +21,8 @@ export function checkLinks(files: TextFile[], exists: (path: string) => boolean)
         const target = match[1] ?? match[2] ?? ''
         const [relative] = target.split(/[?#]/, 1)
         if (!relative || /^(?:https?:|mailto:)/i.test(relative)) continue
-        if (!exists(posix.join(posix.dirname(path), relative)))
+        const resolved = posix.join(posix.dirname(path), relative)
+        if (resolved === '..' || resolved.startsWith('../') || !exists(resolved))
           violations.push({
             file: path,
             line: index + 1,

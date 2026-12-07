@@ -63,3 +63,11 @@ test('checks angle-bracket targets with spaces', () => {
   })
   expect(checked).toEqual(['docs/my file.md'])
 })
+test('rejects targets that leave the repository', () =>
+  expect(
+    checkLinks([{ path: 'README.md', text: '[x](../other/README.md) [y](..)' }], () => true).map(
+      (v) => v.message,
+    ),
+  ).toEqual(['broken link: ../other/README.md', 'broken link: ..']))
+test('accepts parent targets inside the repository', () =>
+  expect(checkLinks([{ path: 'docs/a.md', text: '[x](../README.md)' }], () => true)).toEqual([]))
