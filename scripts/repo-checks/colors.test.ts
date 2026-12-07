@@ -36,3 +36,8 @@ test('ignores hex-like URL fragments', () =>
 test('ignores names that only end like a color function', () =>
   expect(lines("'my-rgb(1, 2, 3)'")).toEqual([]))
 test('reports standalone colors', () => expect(lines("'#fff'\n'rgb(1, 2, 3)'")).toEqual([1, 2]))
+test('skips CSS comments', () => expect(lines('/* was #fff */', css)).toEqual([]))
+test('keeps line numbers after a multiline CSS comment', () =>
+  expect(lines('/* was\n#fff\n*/\na { color: #000; }', css)).toEqual([4]))
+test('does not treat a comment marker in a CSS string as a comment', () =>
+  expect(lines('a::after { content: "/*"; }\nb { color: #000; }', css)).toEqual([2]))
