@@ -5,7 +5,7 @@
   "scripts": {
     "fmt": "oxfmt .",
     "fmt:check": "oxfmt --check .",
-    "lint": "oxlint --deny-warnings --no-error-on-unmatched-pattern .",
+    "lint": "oxlint --deny-warnings .",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "check": "pnpm fmt:check && pnpm lint && pnpm typecheck && pnpm test",
