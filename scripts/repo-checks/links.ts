@@ -17,7 +17,7 @@ export function checkLinks(files: TextFile[], exists: (path: string) => boolean)
       if (fence) continue
       for (const match of line
         .replace(inlineCode, ' ')
-        .matchAll(/\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+"[^"]*")?\s*\)/g)) {
+        .matchAll(/\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+"[^"]*")?\s*\)/g)) {
         const target = match[1] ?? match[2] ?? ''
         const [relative] = target.split(/[?#]/, 1)
         if (!relative || /^(?:https?:|mailto:)/i.test(relative)) continue

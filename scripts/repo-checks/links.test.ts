@@ -46,3 +46,20 @@ test('ignores links inside inline code', () =>
   expect(readme('`[a](missing.md)` ``[b](`c`.md)`` [d](gone.md)').map((v) => v.message)).toEqual([
     'broken link: gone.md',
   ]))
+const badge = '![License: MIT](https://img.shields.io/badge/license-MIT-blue)'
+test('accepts a linked badge with an existing target', () =>
+  expect(readme(`[${badge}](LICENSE)`)).toEqual([]))
+test('checks the outer target of a linked image', () =>
+  expect(readme(`[${badge}](MISSING)`).map((v) => v.message)).toEqual(['broken link: MISSING']))
+test('checks the inner target of a linked image', () =>
+  expect(readme('[![Logo](docs/missing.png)](LICENSE)').map((v) => v.message)).toEqual([
+    'broken link: docs/missing.png',
+  ]))
+test('checks angle-bracket targets with spaces', () => {
+  const checked: string[] = []
+  checkLinks([{ path: 'README.md', text: '[a](<docs/my file.md>)' }], (path) => {
+    checked.push(path)
+    return true
+  })
+  expect(checked).toEqual(['docs/my file.md'])
+})
