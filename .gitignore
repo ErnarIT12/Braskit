@@ -1,0 +1,11 @@
+node_modules/
+dist/
+out/
+.turbo/
+coverage/
+*.log
+.vite/
+playwright-report/
+test-results/
+.env
+.DS_Store
