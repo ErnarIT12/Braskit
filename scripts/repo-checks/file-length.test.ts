@@ -18,3 +18,10 @@ test('reports obsolete allowances', () =>
     'within the limit now; remove it from file-length-allowlist.json',
     'file no longer exists; remove it from file-length-allowlist.json',
   ]))
+test('reports allowances for files the limit does not apply to', () => {
+  const message = 'not subject to the length limit; remove it from file-length-allowlist.json'
+  for (const path of ['README.md', 'a.test.ts'])
+    expect(checkFileLength([file(600, path)], { [path]: 600 })).toEqual([
+      { check: 'file-length', file: path, message },
+    ])
+})
