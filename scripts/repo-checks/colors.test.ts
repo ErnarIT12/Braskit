@@ -24,3 +24,8 @@ test('skips anchors and code comments', () =>
   expect(checkColors([{ path: tsx, text: '// "#abc"\n<a href="#section" />' }])).toEqual([]))
 test('skips server code', () =>
   expect(checkColors([{ path: 'apps/server/src/app.ts', text: "const a='#abc'" }])).toEqual([]))
+const lines = (text: string, path = tsx) => checkColors([{ path, text }]).map((v) => v.line)
+test('does not let a JSX apostrophe hide a later color', () =>
+  expect(lines("const a = <p>Can't connect</p>\nconst s = { color: '#fff' }")).toEqual([2]))
+test('does not join JSX apostrophes across lines', () =>
+  expect(lines("<p>Can't connect</p>\r\n// #fff\r\n<p>Don't retry</p>")).toEqual([]))
