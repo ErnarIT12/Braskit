@@ -1,0 +1,10 @@
+{
+  "globalDependencies": ["tsconfig.base.json"],
+  "tasks": {
+    "transit": { "dependsOn": ["^transit"] },
+    "typecheck": { "dependsOn": ["transit"] },
+    "test": { "dependsOn": ["transit"] },
+    "build": { "dependsOn": ["^build", "transit"], "outputs": ["dist/**", "out/**"] },
+    "dev": { "cache": false, "persistent": true }
+  }
+}
