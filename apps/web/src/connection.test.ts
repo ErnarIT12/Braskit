@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import pkg from '../package.json' with { type: 'json' }
 import { openConnection, reduceConnection, type ConnectionState } from './connection.ts'
 const start: ConnectionState = { status: 'connecting' }
 const server = { name: 'braskit-server', version: '0.0.0' }
@@ -95,11 +96,12 @@ test('announces connecting and sends the versioned hello on open', () => {
   expect(onState.mock.calls).toEqual([[start]])
   expect(socket.send).not.toHaveBeenCalled()
   socket.onopen?.()
+  expect(__BRASKIT_WEB_VERSION__).toBe(pkg.version)
   expect(socket.send).toHaveBeenCalledWith(
     JSON.stringify({
       type: 'hello',
       protocol: 1,
-      client: { name: 'braskit-web', version: __BRASKIT_WEB_VERSION__ },
+      client: { name: 'braskit-web', version: pkg.version },
     }),
   )
 })
