@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest'
-import { reduceConnection, type ConnectionState } from './connection.ts'
+import { expect, test, vi } from 'vitest'
+import { openConnection, reduceConnection, type ConnectionState } from './connection.ts'
 const start: ConnectionState = { status: 'connecting' }
 const server = { name: 'braskit-server', version: '0.0.0' }
 const welcome = JSON.stringify({ type: 'welcome', protocol: 1, server })
@@ -31,4 +31,116 @@ test('rejects malformed messages', () =>
 test('reports an unreachable server', () => {
   expect(reduceConnection(start, { type: 'socket-error' })).toEqual(failed)
   expect(reduceConnection(start, { type: 'close', code: 1006 })).toEqual(failed)
+})
+test('waits for close after a connected socket reports an error', () => {
+  const connected = reduceConnection(start, { type: 'message', raw: welcome })
+  const afterError = reduceConnection(connected, { type: 'socket-error' })
+  expect(afterError).toBe(connected)
+  expect(reduceConnection(afterError, { type: 'close', code: 1006 })).toEqual({
+    status: 'closed',
+    code: 1006,
+  })
+})
+test('ignores further messages after welcome', () => {
+  const connected = reduceConnection(start, { type: 'message', raw: welcome })
+  expect(reduceConnection(connected, { type: 'message', raw: 'garbage' })).toBe(connected)
+})
+test('shows the server explanation for bad messages', () => {
+  const raw = JSON.stringify({
+    type: 'error',
+    code: 'bad_message',
+    message: 'Invalid hello',
+    supported: [1],
+  })
+  expect(reduceConnection(start, { type: 'message', raw })).toEqual({
+    status: 'failed',
+    message: 'Invalid hello',
+  })
+})
+test.each([
+  { status: 'failed', message: 'offline' },
+  { status: 'closed', code: 1006 },
+] as const)('preserves $status', (state) => {
+  expect(reduceConnection(state, { type: 'message', raw: welcome })).toBe(state)
+  expect(reduceConnection(state, { type: 'close', code: 1000 })).toBe(state)
+  expect(reduceConnection(state, { type: 'socket-error' })).toBe(state)
+})
+
+function mockConnection() {
+  const socket = {
+    onopen: null as (() => void) | null,
+    onmessage: null as ((event: { data: unknown }) => void) | null,
+    onerror: null as (() => void) | null,
+    onclose: null as ((event: { code: number }) => void) | null,
+    send: vi.fn(),
+    close: vi.fn(),
+  }
+  const Socket = vi.fn(
+    class {
+      constructor() {
+        return socket
+      }
+    },
+  )
+  const onState = vi.fn()
+  const cleanup = openConnection(
+    'ws://localhost/ws',
+    onState,
+    Socket as unknown as typeof WebSocket,
+  )
+  return { socket, onState, cleanup }
+}
+test('announces connecting and sends the versioned hello on open', () => {
+  const { socket, onState } = mockConnection()
+  expect(onState.mock.calls).toEqual([[start]])
+  expect(socket.send).not.toHaveBeenCalled()
+  socket.onopen?.()
+  expect(socket.send).toHaveBeenCalledWith(
+    JSON.stringify({
+      type: 'hello',
+      protocol: 1,
+      client: { name: 'braskit-web', version: __BRASKIT_WEB_VERSION__ },
+    }),
+  )
+})
+test('rejects binary messages', () => {
+  const { socket, onState } = mockConnection()
+  socket.onmessage?.({ data: new Uint8Array([1]) })
+  expect(onState).toHaveBeenLastCalledWith({
+    status: 'failed',
+    message: 'Unexpected message from server',
+  })
+})
+test('reports a socket constructor failure', () => {
+  class BrokenSocket {
+    constructor() {
+      throw new Error('unavailable')
+    }
+  }
+  const onState = vi.fn()
+  openConnection('ws://localhost/ws', onState, BrokenSocket as unknown as typeof WebSocket)
+  expect(onState.mock.calls).toEqual([[start], [failed]])
+})
+test('clears listeners and closes on cleanup', () => {
+  const { socket, cleanup } = mockConnection()
+  cleanup()
+  expect([socket.onopen, socket.onmessage, socket.onerror, socket.onclose]).toEqual([
+    null,
+    null,
+    null,
+    null,
+  ])
+  expect(socket.close).toHaveBeenCalledOnce()
+})
+test('only notifies listeners of state changes', () => {
+  const { socket, onState } = mockConnection()
+  socket.onmessage?.({ data: welcome })
+  socket.onerror?.()
+  socket.onmessage?.({ data: welcome })
+  socket.onclose?.({ code: 1006 })
+  expect(onState.mock.calls).toEqual([
+    [start],
+    [{ status: 'connected', protocol: 1, server }],
+    [{ status: 'closed', code: 1006 }],
+  ])
 })
