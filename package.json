@@ -10,6 +10,7 @@
     "lint": "oxlint --deny-warnings .",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "test:e2e": "pnpm --filter @braskit/web build && pnpm --filter @braskit/desktop build && pnpm --filter @braskit/e2e e2e",
     "check": "pnpm fmt:check && pnpm lint && pnpm check:repo && pnpm typecheck && pnpm test",
     "check:changed": "pnpm fmt:check && pnpm lint && pnpm check:repo && turbo run typecheck test --filter='...[origin/main]'",
     "check:repo": "node scripts/repo-checks/index.ts",
