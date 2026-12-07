@@ -1,5 +1,4 @@
 import { decodeServerMessage, PROTOCOL_VERSION, type ClientHello } from '@braskit/contracts'
-import metadata from '../package.json' with { type: 'json' }
 export type ConnectionState =
   | { status: 'connecting' }
   | { status: 'connected'; server: { name: string; version: string }; protocol: number }
@@ -48,7 +47,7 @@ export function openConnection(
     const hello: ClientHello = {
       type: 'hello',
       protocol: PROTOCOL_VERSION,
-      client: { name: 'braskit-web', version: metadata.version },
+      client: { name: 'braskit-web', version: __BRASKIT_WEB_VERSION__ },
     }
     socket.send(JSON.stringify(hello))
   }
