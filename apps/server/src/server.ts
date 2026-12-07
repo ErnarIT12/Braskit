@@ -1,3 +1,5 @@
+import { WebSocketServer } from 'ws'
+import { attachHandshake } from './handshake.ts'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { getRequestListener } from '@hono/node-server'
@@ -17,20 +19,45 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   if (!isLoopbackHost(host)) throw new Error(refuseHost(host))
   const address = host === 'localhost' ? '127.0.0.1' : host
   const server = createServer(getRequestListener(createApp(version).fetch))
-  server.listen(port, address)
-  await once(server, 'listening')
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 })
+  attachHandshake(wss, { version, helloTimeoutMs: options.helloTimeoutMs ?? 5000 })
+  server.on('upgrade', (request, socket, head) => {
+    if (request.url?.split('?')[0] !== WS_PATH) {
+      socket.on('error', () => socket.destroy())
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+      return
+    }
+    wss.handleUpgrade(request, socket, head, (client) => wss.emit('connection', client, request))
+  })
+  try {
+    server.listen(port, address)
+    await once(server, 'listening')
+  } catch (error) {
+    await new Promise<void>((resolve) => wss.close(() => resolve()))
+    throw error
+  }
   const bound = server.address()
   if (!bound || typeof bound === 'string') throw new Error('Missing server address')
+  let closing: Promise<void> | undefined
+  async function shutdown() {
+    for (const client of wss.clients) client.terminate()
+    await Promise.all([
+      new Promise<void>((resolve, reject) =>
+        wss.close((error) => (error ? reject(error) : resolve())),
+      ),
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()))
+        server.closeAllConnections()
+      }),
+    ])
+  }
   const authority = `${address === '::1' ? '[::1]' : address}:${bound.port}`
   return {
     port: bound.port,
     httpUrl: 'http://' + authority,
     wsUrl: 'ws://' + authority + WS_PATH,
-    async close() {
-      await new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()))
-        server.closeAllConnections()
-      })
+    close() {
+      return (closing ??= shutdown())
     },
   }
 }

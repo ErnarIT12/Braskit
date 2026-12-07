@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'vitest'
+import WebSocket from 'ws'
 import { startServer, type RunningServer, type StartServerOptions } from './server.ts'
 const servers: RunningServer[] = []
 async function start(options: Partial<StartServerOptions> = {}) {
@@ -29,4 +30,78 @@ test('refuses non-loopback hosts', async () => {
 test('reports a busy port', async () => {
   const server = await start()
   await expect(start({ port: server.port })).rejects.toMatchObject({ code: 'EADDRINUSE' })
+})
+
+async function connect(url: string): Promise<WebSocket> {
+  const socket = new WebSocket(url)
+  return new Promise((resolve, reject) => {
+    socket.once('error', reject)
+    socket.once('open', () => resolve(socket))
+  })
+}
+function nextMessage(socket: WebSocket): Promise<string> {
+  return new Promise((resolve) => socket.once('message', (data) => resolve(data.toString())))
+}
+function closed(socket: WebSocket): Promise<{ code: number }> {
+  return new Promise((resolve) => socket.once('close', (code) => resolve({ code })))
+}
+const hello = (protocol = 1) =>
+  JSON.stringify({ type: 'hello', protocol, client: { name: 'test', version: '0' } })
+test('answers hello with welcome', async () => {
+  const socket = await connect((await start()).wsUrl)
+  socket.send(hello())
+  expect(JSON.parse(await nextMessage(socket))).toEqual({
+    type: 'welcome',
+    protocol: 1,
+    server: { name: 'braskit-server', version: '0.0.0' },
+  })
+})
+test('rejects another protocol version with 4426', async () => {
+  const socket = await connect((await start()).wsUrl)
+  const closing = closed(socket)
+  socket.send(hello(2))
+  expect(JSON.parse(await nextMessage(socket))).toMatchObject({
+    type: 'error',
+    code: 'protocol_mismatch',
+    supported: [1],
+  })
+  expect(await closing).toEqual({ code: 4426 })
+})
+test('rejects malformed messages with 4400 and keeps serving others', async () => {
+  const server = await start()
+  const bad = await connect(server.wsUrl)
+  const closing = closed(bad)
+  bad.send('not json')
+  expect(JSON.parse(await nextMessage(bad))).toMatchObject({ code: 'bad_message' })
+  expect(await closing).toEqual({ code: 4400 })
+  const good = await connect(server.wsUrl)
+  good.send(hello())
+  expect(JSON.parse(await nextMessage(good))).toMatchObject({ type: 'welcome' })
+})
+test('closes silent clients after the hello timeout with 4408', async () => {
+  const server = await start({ helloTimeoutMs: 50 })
+  expect(await closed(await connect(server.wsUrl))).toEqual({ code: 4408 })
+})
+test('refuses WebSocket upgrades outside /ws', async () => {
+  const server = await start()
+  await expect(connect(server.httpUrl.replace('http:', 'ws:') + '/other')).rejects.toThrow(
+    'Unexpected server response: 404',
+  )
+})
+test('rejects messages larger than one MiB', async () => {
+  const socket = await connect((await start()).wsUrl)
+  socket.send(Buffer.alloc(1024 * 1024 + 1))
+  expect(await closed(socket)).toEqual({ code: 1009 })
+})
+test('shares the shutdown promise across repeated calls', async () => {
+  const server = await start()
+  const socket = await connect(server.wsUrl)
+  const disconnected = closed(socket)
+  const closing = server.close()
+  const repeated = server.close()
+  await Promise.allSettled([closing, repeated])
+  expect(repeated).toBe(closing)
+  await closing
+  await disconnected
+  expect(server.close()).toBe(closing)
 })
