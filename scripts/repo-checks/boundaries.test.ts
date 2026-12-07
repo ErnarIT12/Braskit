@@ -35,3 +35,12 @@ test('accepts workspace manifests', () =>
   expect(
     checkBoundaries(loadWorkspacePackages(resolve(import.meta.dirname, '../..')), RULES),
   ).toEqual([]))
+const rules = { layers: { '@braskit/low': 0, '@braskit/high': 1 }, pure: ['@braskit/high'] }
+test('keeps pure packages away from impure lower layers', () =>
+  expect(
+    checkBoundaries([pkg('@braskit/high', ['@braskit/low'])], rules).map((v) => v.message),
+  ).toEqual(['@braskit/high is pure and must not depend on @braskit/low']))
+test('requires dependencies to be registered', () =>
+  expect(
+    checkBoundaries([pkg('@braskit/high', ['@braskit/ghost'])], rules).map((v) => v.message),
+  ).toEqual(['@braskit/ghost is not registered in boundary rules']))
