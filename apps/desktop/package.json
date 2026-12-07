@@ -5,15 +5,21 @@
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
+    "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
   },
   "dependencies": {
-    "@braskit/contracts": "workspace:*"
+    "@braskit/contracts": "workspace:*",
+    "@braskit/server": "workspace:*",
+    "@braskit/web": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "electron": "catalog:",
+    "electron-vite": "catalog:",
     "typescript": "catalog:",
+    "vite": "catalog:",
     "vitest": "catalog:"
   }
 }

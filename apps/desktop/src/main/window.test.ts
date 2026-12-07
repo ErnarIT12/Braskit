@@ -1,5 +1,12 @@
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { expect, test } from 'vitest'
-import { rendererLocation, resolveWebTarget, SECURE_WEB_PREFERENCES } from './window.ts'
+import {
+  isAllowedNavigation,
+  rendererLocation,
+  resolveWebTarget,
+  SECURE_WEB_PREFERENCES,
+} from './window.ts'
 
 test('uses the dev URL when BRASKIT_WEB_URL is set', () => {
   expect(
@@ -34,4 +41,40 @@ test('web preferences stay locked down', () => {
     nodeIntegration: false,
     webSecurity: true,
   })
+})
+
+test('allows navigation only inside the dev server origin', () => {
+  const target = { kind: 'url', url: 'http://127.0.0.1:5173' } as const
+  expect(isAllowedNavigation(target, 'http://127.0.0.1:5173/?server=x')).toBe(true)
+  for (const url of [
+    'http://127.0.0.1:5174/',
+    'http://127.0.0.1.evil.example:5173/',
+    'http://127.0.0.1:5173@evil.example/',
+    'https://127.0.0.1:5173/',
+    'file:///etc/passwd',
+    'data:text/html,x',
+    'not a url',
+  ]) {
+    expect(isAllowedNavigation(target, url), url).toBe(false)
+  }
+})
+
+test('allows navigation only to the built page itself', () => {
+  const index = resolve('/Braskit app \u0442\u0435\u0441\u0442/web/dist/index.html')
+  const target = { kind: 'file', path: index } as const
+  expect(isAllowedNavigation(target, `${pathToFileURL(index).href}?server=x`)).toBe(true)
+  for (const url of [
+    pathToFileURL(resolve(index, '../other.html')).href,
+    'file://evil.example/share/index.html',
+    'https://example.com/',
+    'data:text/html,x',
+    'not a url',
+  ]) {
+    expect(isAllowedNavigation(target, url), url).toBe(false)
+  }
+})
+
+test('never treats opaque origins as the same origin', () => {
+  const target = { kind: 'url', url: 'file:///app/index.html' } as const
+  expect(isAllowedNavigation(target, 'data:text/html,x')).toBe(false)
 })
