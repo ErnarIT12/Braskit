@@ -6,12 +6,12 @@ Braskit is a desktop IDE for coordinating coding agents. In the workspace layout
 
 Run commands from the repository root.
 
-| Command | Purpose |
-| --- | --- |
-| `pnpm install` | Install workspace dependencies. |
-| `pnpm check` | Run the full repository checks. |
-| `pnpm check:changed` | Run checks scoped to changes. |
-| `pnpm dev` | Start the development environment. |
+| Command              | Purpose                            |
+| -------------------- | ---------------------------------- |
+| `pnpm install`       | Install workspace dependencies.    |
+| `pnpm check`         | Run the full repository checks.    |
+| `pnpm check:changed` | Run checks scoped to changes.      |
+| `pnpm dev`           | Start the development environment. |
 
 ## Code and tests
 

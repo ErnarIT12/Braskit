@@ -1,0 +1,7 @@
+{
+  "semi": false,
+  "singleQuote": true,
+  "printWidth": 100,
+  "trailingComma": "all",
+  "ignorePatterns": ["pnpm-lock.yaml", "**/dist/**", "**/out/**"]
+}

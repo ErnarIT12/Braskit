@@ -11,10 +11,10 @@ Arrange your workspace. Watch your agents work.
 
 Braskit is a desktop IDE for developers who work with several coding agents on their own subscriptions. Its design puts the editor, terminals and agent activity in one workspace.
 
-| Workspace | Agents |
-| --- | --- |
-| **Dockable workspace** — Group panels as tabs, split them side by side or move a panel into its own window. | **Visual orchestration** — See who is working, which model each worker uses and what it is doing. Message any worker directly. |
-| **Worktree per task** — Give each task its own Git working directory so concurrent edits stay separate. | **Your agents** — The design accommodates Claude Code, Codex, Gemini via Antigravity and agents that speak the Agent Client Protocol (ACP). |
+| Workspace                                                                                                   | Agents                                                                                                                                      |
+| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Dockable workspace** — Group panels as tabs, split them side by side or move a panel into its own window. | **Visual orchestration** — See who is working, which model each worker uses and what it is doing. Message any worker directly.              |
+| **Worktree per task** — Give each task its own Git working directory so concurrent edits stay separate.     | **Your agents** — The design accommodates Claude Code, Codex, Gemini via Antigravity and agents that speak the Agent Client Protocol (ACP). |
 
 ## Build from source
 
