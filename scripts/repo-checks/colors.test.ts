@@ -29,3 +29,10 @@ test('does not let a JSX apostrophe hide a later color', () =>
   expect(lines("const a = <p>Can't connect</p>\nconst s = { color: '#fff' }")).toEqual([2]))
 test('does not join JSX apostrophes across lines', () =>
   expect(lines("<p>Can't connect</p>\r\n// #fff\r\n<p>Don't retry</p>")).toEqual([]))
+test('ignores hex-like URL fragments', () =>
+  expect(lines("'https://example.com/docs#feed'\n'https://example.com/commit#deadbeef'")).toEqual(
+    [],
+  ))
+test('ignores names that only end like a color function', () =>
+  expect(lines("'my-rgb(1, 2, 3)'")).toEqual([]))
+test('reports standalone colors', () => expect(lines("'#fff'\n'rgb(1, 2, 3)'")).toEqual([1, 2]))
