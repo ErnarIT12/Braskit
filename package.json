@@ -8,8 +8,9 @@
     "lint": "oxlint --deny-warnings .",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "check": "pnpm fmt:check && pnpm lint && pnpm typecheck && pnpm test",
-    "check:changed": "pnpm fmt:check && pnpm lint && turbo run typecheck test --filter='...[origin/main]'",
+    "check": "pnpm fmt:check && pnpm lint && pnpm check:repo && pnpm typecheck && pnpm test",
+    "check:changed": "pnpm fmt:check && pnpm lint && pnpm check:repo && turbo run typecheck test --filter='...[origin/main]'",
+    "check:repo": "node scripts/repo-checks/index.ts",
     "dev:server": "pnpm --filter @braskit/server dev"
   },
   "devDependencies": {
