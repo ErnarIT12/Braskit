@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "pnpm --filter @braskit/desktop exec install-electron && turbo run dev --filter=@braskit/web --filter=@braskit/desktop",
+    "dev:web": "turbo run dev --filter=@braskit/server --filter=@braskit/web",
     "fmt": "oxfmt .",
     "fmt:check": "oxfmt --check .",
     "lint": "oxlint --deny-warnings .",

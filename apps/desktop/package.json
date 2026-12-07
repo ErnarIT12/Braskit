@@ -5,6 +5,7 @@
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
+    "dev": "BRASKIT_WEB_URL=http://127.0.0.1:5173 electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
