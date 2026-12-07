@@ -29,3 +29,20 @@ test('ignores external and same-document links', () =>
       exists,
     ),
   ).toEqual([]))
+const readme = (text: string) => checkLinks([{ path: 'README.md', text }], exists)
+test('ignores links inside fenced code blocks', () => {
+  expect(readme('```\n[a](missing.md)\n```')).toEqual([])
+  expect(readme('~~~md\n[a](missing.md)\n~~~')).toEqual([])
+})
+test('resumes checking after a closing fence', () =>
+  expect(readme('````\r\n```\r\n[a](skipped.md)\r\n````  \r\n[b](missing.md)')).toEqual([
+    { check: 'links', file: 'README.md', line: 5, message: 'broken link: missing.md' },
+  ]))
+test('does not open a fence on triple-backtick inline code', () =>
+  expect(readme('```x``` is inline\n[a](missing.md)')).toEqual([
+    { check: 'links', file: 'README.md', line: 2, message: 'broken link: missing.md' },
+  ]))
+test('ignores links inside inline code', () =>
+  expect(readme('`[a](missing.md)` ``[b](`c`.md)`` [d](gone.md)').map((v) => v.message)).toEqual([
+    'broken link: gone.md',
+  ]))
