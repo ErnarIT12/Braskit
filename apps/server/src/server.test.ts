@@ -1,3 +1,5 @@
+import { once } from 'node:events'
+import { createServer } from 'node:net'
 import { afterEach, expect, test } from 'vitest'
 import WebSocket from 'ws'
 import { startServer, type RunningServer, type StartServerOptions } from './server.ts'
@@ -104,4 +106,59 @@ test('shares the shutdown promise across repeated calls', async () => {
   await closing
   await disconnected
   expect(server.close()).toBe(closing)
+})
+
+test('ignores messages after welcome and keeps the socket open', async () => {
+  const socket = await connect((await start()).wsUrl)
+  socket.send(hello())
+  expect(JSON.parse(await nextMessage(socket))).toMatchObject({ type: 'welcome' })
+  const replies: unknown[] = []
+  socket.on('message', (message) => replies.push(message))
+  socket.send(hello(2))
+  const pong = once(socket, 'pong')
+  socket.ping()
+  await pong
+  expect(replies).toHaveLength(0)
+  expect(socket.readyState).toBe(WebSocket.OPEN)
+})
+test('rejects a binary first frame with 4400', async () => {
+  const socket = await connect((await start()).wsUrl)
+  const closing = closed(socket)
+  socket.send(Buffer.from(hello()))
+  expect(JSON.parse(await nextMessage(socket))).toMatchObject({
+    type: 'error',
+    code: 'bad_message',
+  })
+  expect(await closing).toEqual({ code: 4400 })
+})
+test('binds localhost to IPv4 loopback', async () => {
+  const server = await start({ host: 'localhost' })
+  expect(server.httpUrl).toBe(`http://127.0.0.1:${server.port}`)
+  expect(server.wsUrl).toBe(`ws://127.0.0.1:${server.port}/ws`)
+  expect((await fetch(server.httpUrl + '/health')).status).toBe(200)
+})
+async function hasIPv6Loopback(): Promise<boolean> {
+  const probe = createServer()
+  try {
+    probe.listen(0, '::1')
+    await once(probe, 'listening')
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      'code' in error &&
+      ['EADDRNOTAVAIL', 'EAFNOSUPPORT', 'EPROTONOSUPPORT'].includes(String(error.code))
+    )
+      return false
+    throw error
+  }
+  await new Promise<void>((resolve, reject) =>
+    probe.close((error) => (error ? reject(error) : resolve())),
+  )
+  return true
+}
+test.skipIf(!(await hasIPv6Loopback()))('uses bracketed IPv6 loopback URLs', async () => {
+  const server = await start({ host: '::1' })
+  expect(server.httpUrl).toBe(`http://[::1]:${server.port}`)
+  expect(server.wsUrl).toBe(`ws://[::1]:${server.port}/ws`)
+  expect((await fetch(server.httpUrl + '/health')).status).toBe(200)
 })

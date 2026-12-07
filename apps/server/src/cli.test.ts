@@ -14,7 +14,15 @@ test('accepts loopback hosts', () => {
     expect(parseServeArgs(['serve', '--host', host]).ok).toBe(true)
 })
 test('rejects non-loopback hosts', () => {
-  for (const host of ['0.0.0.0', '127.0.0.2', 'LOCALHOST', 'localhost.'])
+  for (const host of [
+    '0.0.0.0',
+    '127.0.0.2',
+    'LOCALHOST',
+    'localhost.',
+    '[::1]',
+    '::',
+    '::ffff:127.0.0.1',
+  ])
     expect(parseServeArgs(['serve', '--host', host])).toEqual({
       ok: false,
       error: 'Refusing to listen on non-loopback host: ' + host,
@@ -30,3 +38,13 @@ test('rejects bad ports, flags and commands', () => {
   ])
     expect(parseServeArgs(args).ok).toBe(false)
 })
+
+test.each([['--host=0.0.0.0'], ['--host', '::1', '--host', '0.0.0.0']])(
+  'rejects a non-loopback final host in %s',
+  (...args) => {
+    expect(parseServeArgs(['serve', ...args])).toEqual({
+      ok: false,
+      error: 'Refusing to listen on non-loopback host: 0.0.0.0',
+    })
+  },
+)
