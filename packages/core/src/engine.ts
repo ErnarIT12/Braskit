@@ -7,6 +7,7 @@ export type CommandOutcome =
   | { status: 'rejected'; code: string; message: string; duplicate: boolean }
 export type CommitBatch = { position: number; events: StoredEvent[]; ops: CollectionOp[] }
 export interface EventCore {
+  onCommit(listener: (batch: CommitBatch) => void): () => void
   findOutcome(commandId: string, type: string): CommandOutcome | null
   execute(command: CommandInput): CommandOutcome
   position(): number
@@ -35,6 +36,22 @@ export function createEventCore(options: {
       ? { status: 'accepted', position: r.position, result: r.result, duplicate: true }
       : { status: 'rejected', code: r.code, message: r.message, duplicate: true }
   }
+  const listeners = new Set<(batch: CommitBatch) => void>()
+  function transact<T>(fn: (batch: CommitBatch) => T): T {
+    const batch: CommitBatch = { position: 0, events: [], ops: [] }
+    const result = storage.transaction(() => fn(batch))
+    if (batch.events.length) {
+      batch.position = storage.position()
+      for (const listener of listeners) {
+        try {
+          listener(batch)
+        } catch (error) {
+          options.logger?.error('Commit listener failed', { error })
+        }
+      }
+    }
+    return result
+  }
   function execute({ id, type, payload, actor }: CommandInput): CommandOutcome {
     const previous = findOutcome(id, type)
     if (previous) return previous
@@ -56,7 +73,7 @@ export function createEventCore(options: {
       }
     const now = clock.now(),
       meta = { commandId: id, type, receivedAt: now }
-    return storage.transaction(() => {
+    return transact((batch) => {
       const decision = spec.decide(parsed.data, { read: storage, now, newId, actor, commandId: id })
       if (decision.kind === 'reject') {
         const { code, message } = decision
@@ -71,9 +88,11 @@ export function createEventCore(options: {
           { commandId: id, occurredAt: now },
         )
         for (const row of stored) {
+          batch.events.push(row)
           for (const module of modules) {
             const ops = module.project(row, storage)
             storage.applyOps(ops)
+            batch.ops.push(...ops)
           }
         }
       }
@@ -84,5 +103,15 @@ export function createEventCore(options: {
       return { status: 'accepted', position, result, duplicate: false }
     })
   }
-  return { findOutcome, execute, position: () => storage.position() }
+  return {
+    onCommit(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    findOutcome,
+    execute,
+    position: () => storage.position(),
+  }
 }
