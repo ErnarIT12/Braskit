@@ -53,31 +53,48 @@ export function startServerProcess(options: {
     }
 
     let stderr = Buffer.alloc(0)
-    child.stderr.on('data', (chunk: Buffer) => {
+    const captureStderr = (chunk: Buffer) => {
       stderr = Buffer.concat([stderr, chunk]).subarray(-STDERR_TAIL_BYTES)
-    })
+    }
+    child.stderr.on('data', captureStderr)
     const stderrTail = () => stderr.toString('utf8')
 
     let settled = false
-    let timedOut = false
-    const hasExited = () => child.exitCode !== null || child.signalCode !== null
-    const failExited = () => {
-      if (settled || timedOut) return
+    const rl = createInterface({ input: child.stdout })
+    let drain: NodeJS.Timeout | undefined
+    function onExit() {
+      drain = setTimeout(failExited, STDERR_DRAIN_MS)
+    }
+    function cleanup() {
       settled = true
       clearTimeout(timeout)
+      clearTimeout(drain)
+      child.off('exit', onExit)
+      child.off('close', failExited)
+      rl.close()
+      child.stderr.off('data', captureStderr)
+    }
+    function destroyPipes() {
+      child.stdout.destroy()
+      child.stderr.destroy()
+    }
+    const hasExited = () => child.exitCode !== null || child.signalCode !== null
+    function failExited() {
+      if (settled) return
+      cleanup()
+      destroyPipes()
       const { exitCode, signalCode } = child
       const status = signalCode ? `signal ${signalCode}` : `exit code ${exitCode}`
       const message = `Server exited before reporting readiness (${status})`
       reject(new ServerStartError(message, { exitCode, stderrTail: stderrTail() }))
-      child.stdout.destroy()
-      child.stderr.destroy()
     }
     const timeout = setTimeout(() => {
       if (hasExited()) {
         failExited()
         return
       }
-      timedOut = true
+      cleanup()
+      destroyPipes()
       child.once('exit', (exitCode) => {
         const message = `Server did not report readiness within ${timeoutMs} ms`
         reject(new ServerStartError(message, { exitCode, stderrTail: stderrTail() }))
@@ -88,40 +105,40 @@ export function startServerProcess(options: {
     // Stays attached so that a late process error can never crash the caller.
     child.on('error', (error) => {
       if (settled) return
-      settled = true
-      clearTimeout(timeout)
+      cleanup()
+      destroyPipes()
       failToSpawn(error)
     })
     // "close" means stderr has been read to the end. A process started by the server can hold
     // the pipes open and delay it indefinitely, so "exit" only allows a short wait for it.
     child.once('close', failExited)
-    child.once('exit', () => {
-      if (!settled) setTimeout(failExited, STDERR_DRAIN_MS)
-    })
+    child.once('exit', onExit)
 
     let stopping: Promise<void> | undefined
     function stop(): Promise<void> {
       return (stopping ??= new Promise((done) => {
         if (child.exitCode !== null || child.signalCode !== null) {
+          destroyPipes()
           done()
           return
         }
         const force = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS)
         child.once('exit', () => {
           clearTimeout(force)
+          destroyPipes()
           done()
         })
         child.kill('SIGTERM')
       }))
     }
 
-    // Keeps reading after readiness, so the server never blocks on a full pipe.
-    createInterface({ input: child.stdout }).on('line', (line) => {
-      if (settled || timedOut || child.pid === undefined) return
+    rl.on('line', (line) => {
+      if (settled || child.pid === undefined) return
       const ready = parseReadyLine(line)
       if (!ready) return
-      settled = true
-      clearTimeout(timeout)
+      cleanup()
+      child.stdout.resume()
+      child.stderr.resume()
       resolve({ ready, pid: child.pid, stop })
     })
   })
