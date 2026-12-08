@@ -1,5 +1,6 @@
 import type { SocketHandlers, WebSocketFactory } from '../connection.ts'
-import type { Timers } from '@braskit/contracts'
+import { type Timers, decodeClientMessage } from '@braskit/contracts'
+import type { RpcServer } from '@braskit/rpc'
 export class FakeSocket {
   sent: string[] = []
   closed = false
@@ -72,4 +73,37 @@ export const welcome = {
   server: { name: 'braskit-server', version: '1' },
   protocol: 1,
   session: { id: 'local', scopes: ['read', 'write'] },
+}
+export function serve(socket: FakeSocket, server: RpcServer, token: string) {
+  let receive: (text: string) => void = handshake
+  let disconnect: (() => void) | undefined
+  function handshake(text: string) {
+    const decoded = decodeClientMessage(text)
+    if (!decoded.ok || decoded.message.token !== token) throw Error('Invalid hello')
+    server.connect(
+      {
+        send: (text) => socket.handlers.message(text),
+        close: (code, reason) => socket.close(code, reason),
+        onMessage(fn) {
+          receive = fn
+        },
+        onClose(fn) {
+          disconnect = fn
+        },
+      },
+      { id: 'local', scopes: ['read', 'write'] },
+    )
+    socket.message(welcome)
+  }
+  const send = socket.send.bind(socket)
+  socket.send = (text) => {
+    send(text)
+    receive(text)
+  }
+  const close = socket.close.bind(socket)
+  socket.close = (code, reason) => {
+    disconnect?.()
+    close(code, reason)
+  }
+  socket.open()
 }

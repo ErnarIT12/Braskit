@@ -97,3 +97,31 @@ it.each(['unauthorized', 'protocol_mismatch'])(
     expect(f.sockets.every((x) => x.closed)).toBe(true)
   },
 )
+it('logs malformed handshakes without credentials and ignores late events after disposal', async () => {
+  const f = fixture(),
+    warnings: unknown[] = []
+  const s = createClientSession({
+    ...f.options,
+    logger: {
+      warn(...args) {
+        warnings.push(args)
+      },
+      error() {},
+    },
+  })
+  await Promise.resolve()
+  const socket = f.sockets[0]!
+  socket.message({ type: 'welcome', session: f.token })
+  expect(warnings).toHaveLength(1)
+  expect(JSON.stringify(warnings)).not.toContain(f.token)
+  expect(s.connection.getState().status).toBe('reconnecting')
+  s.dispose()
+  socket.open()
+  socket.message(welcome)
+  socket.handlers.error()
+  socket.close()
+  expect(s.connection.getState()).toEqual({ status: 'disposed' })
+  expect(socket.sent).toHaveLength(0)
+  expect(f.jobs.size).toBe(0)
+  expect(socket.closed).toBe(true)
+})
