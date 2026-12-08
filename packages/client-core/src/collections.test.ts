@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { createCollection, selectEntity, selectIds } from './collections.ts'
+import { createCollection, selectEntity, selectIds, optimistic } from './collections.ts'
 import { createClientSession, RpcCallError } from './index.ts'
 import { fixture, welcome } from './test/fake-websocket.ts'
 import { defineCollectionTopic, addProject } from '@braskit/contracts'
@@ -97,3 +97,50 @@ it('sends a command envelope and preserves rejection data', async () => {
   expect(socket.closed).toBe(true)
   expect(f.jobs.size).toBe(0)
 })
+it.each([true, false])(
+  'merges authoritative deltas under an optimistic change, success=%s',
+  async (ok) => {
+    const f = fixture(),
+      s = createClientSession(f.options),
+      store = s.collection(topic)
+    await Promise.resolve()
+    const socket = f.sockets[0]!
+    socket.message(welcome)
+    socket.message({ type: 'snapshot', sub: 1, seq: 0, data: { items: [{ id: 'old' }] } })
+    const call = s.dispatch(
+      addProject,
+      { path: '/x' },
+      { optimistic: [optimistic(topic, { remove: ['old'], upsert: [{ id: 'new' }] })] },
+    )
+    expect(store.getState().ids).toEqual(['new'])
+    await Promise.resolve()
+    expect(store.getState().ids).toEqual(['new'])
+    const seen: string[][] = []
+    store.subscribe((state) => seen.push([...state.ids]))
+    socket.message({
+      type: 'delta',
+      sub: 1,
+      seq: 1,
+      data: {
+        upsert: ok ? [{ id: 'other' }, { id: 'new' }] : [{ id: 'other' }],
+        remove: ok ? ['old'] : [],
+      },
+    })
+    expect(store.getState().ids).toContain('other')
+    socket.message(
+      ok
+        ? { type: 'result', ok, id: 2, value: { position: 1, projectId: f.options.newId() } }
+        : { type: 'result', ok, id: 2, error: { code: 'rejected', message: 'Denied' } },
+    )
+    if (ok) {
+      await call
+      expect(seen.every((ids) => ids.includes('new') && !ids.includes('old'))).toBe(true)
+    } else {
+      await expect(call).rejects.toBeInstanceOf(RpcCallError)
+      expect(store.getState().ids).toEqual(['old', 'other'])
+    }
+    s.dispose()
+    expect(socket.closed).toBe(true)
+    expect(f.jobs.size).toBe(0)
+  },
+)

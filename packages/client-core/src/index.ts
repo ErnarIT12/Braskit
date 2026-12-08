@@ -10,3 +10,4 @@ export {
   type CollectionState,
 } from './collections.ts'
 export type { ClientSession } from './session.ts'
+export { optimistic, type OptimisticPatch } from './collections.ts'
