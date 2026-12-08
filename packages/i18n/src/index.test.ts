@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { createI18n } from './index.ts'
+import { createI18n, detectLanguage } from './index.ts'
 import en from './locales/en.json' with { type: 'json' }
 import ru from './locales/ru.json' with { type: 'json' }
 
@@ -29,4 +29,16 @@ test.each([
   expect(createI18n('ru').t('common.items', { count })).toBe(
     form.replace('{{count}}', String(count)),
   )
+})
+
+test.each([
+  [['ru-RU', 'en'], 'ru'],
+  [['en-US', 'ru'], 'en'],
+  [['uk'], 'en'],
+  [[], 'en'],
+  [['de-DE', 'ru'], 'ru'],
+  [['RU'], 'ru'],
+  [['rue'], 'en'],
+])('detects the language of %j as %s', (preferred, language) => {
+  expect(detectLanguage(preferred)).toBe(language)
 })

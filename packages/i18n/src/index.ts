@@ -14,6 +14,16 @@ export const resources = {
   ru: { translation: ru },
 }
 
+/** The first preferred locale that has a translation decides; English if none has one. */
+export function detectLanguage(preferred: readonly string[]): Language {
+  for (const locale of preferred) {
+    const subtag = locale.split('-', 1)[0]?.toLowerCase()
+    const language = LANGUAGES.find((candidate) => candidate === subtag)
+    if (language) return language
+  }
+  return 'en'
+}
+
 /** A separate instance that is ready to translate when this function returns. */
 export function createI18n(language: Language): i18n {
   const instance = createInstance()
