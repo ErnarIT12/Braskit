@@ -154,3 +154,11 @@ test.each([
     reason: 'migration_failed',
   })
 })
+
+test('fails when the chain has no migration for the saved version', () => {
+  const later = { from: 1, migrate: (raw: Record<string, unknown>) => raw }
+  expect(migrateLayout({ ...valid, version: 0 }, [later])).toEqual({
+    ok: false,
+    reason: 'migration_failed',
+  })
+})
