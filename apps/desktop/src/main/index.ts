@@ -1,7 +1,8 @@
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog, net, protocol } from 'electron'
+import { handleAppProtocol, registerAppScheme } from './app-protocol.ts'
 import { ServerStartError, startServerProcess, type ServerProcess } from './server-process.ts'
 import {
   isAllowedNavigation,
@@ -26,21 +27,16 @@ async function launchServer(): Promise<ServerProcess> {
   })
 }
 
-function webDistIndex(): string {
+function webDistDir(): string {
   const manifest = fileURLToPath(import.meta.resolve('@braskit/web/package.json'))
-  return join(dirname(manifest), 'dist', 'index.html')
+  return join(dirname(manifest), 'dist')
 }
 
-async function loadRenderer(
-  window: BrowserWindow,
-  location: ReturnType<typeof rendererLocation>,
-): Promise<void> {
-  // A URL means development, where the web dev server may still be starting.
-  const deadline = Date.now() + ('url' in location ? LOAD_TIMEOUT_MS : 0)
+async function loadRenderer(window: BrowserWindow, url: string, retryMs: number): Promise<void> {
+  const deadline = Date.now() + retryMs
   while (!window.isDestroyed()) {
     try {
-      if ('url' in location) await window.loadURL(location.url)
-      else await window.loadFile(location.file, { query: location.query })
+      await window.loadURL(url)
       return
     } catch (error) {
       if (window.isDestroyed()) return
@@ -51,7 +47,7 @@ async function loadRenderer(
 }
 
 async function openMainWindow(serverWsUrl: string): Promise<void> {
-  const target = resolveWebTarget(process.env, webDistIndex())
+  const target = resolveWebTarget(process.env, webDistDir())
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -67,7 +63,9 @@ async function openMainWindow(serverWsUrl: string): Promise<void> {
   window.webContents.on('will-navigate', (event) => {
     if (!isAllowedNavigation(target, event.url)) event.preventDefault()
   })
-  await loadRenderer(window, rendererLocation(target, serverWsUrl))
+  // In development the web dev server may still be starting.
+  const retryMs = target.kind === 'url' ? LOAD_TIMEOUT_MS : 0
+  await loadRenderer(window, rendererLocation(target, serverWsUrl), retryMs)
 }
 
 function describeError(error: unknown): string {
@@ -86,6 +84,7 @@ function quitWithError(title: string, error: unknown): void {
 async function start(): Promise<void> {
   await app.whenReady()
   if (quitting) return
+  handleAppProtocol({ protocol, net }, webDistDir())
   server = launchServer()
   let serverWsUrl: string
   try {
@@ -101,6 +100,9 @@ async function start(): Promise<void> {
     quitWithError('Braskit failed to load the interface', error)
   }
 }
+
+// Electron accepts scheme privileges only before it is ready.
+registerAppScheme(protocol)
 
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', () => {

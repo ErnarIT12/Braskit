@@ -1,7 +1,7 @@
-import { posix, win32 } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { APP_ORIGIN } from '@braskit/contracts'
+import { isAppUrl } from './app-protocol.ts'
 
-export type WebTarget = { kind: 'url'; url: string } | { kind: 'file'; path: string }
+export type WebTarget = { kind: 'url'; url: string } | { kind: 'app'; distDir: string }
 
 export const SECURE_WEB_PREFERENCES = {
   contextIsolation: true,
@@ -10,41 +10,23 @@ export const SECURE_WEB_PREFERENCES = {
   webSecurity: true,
 } as const
 
-export function resolveWebTarget(env: NodeJS.ProcessEnv, webDistIndex: string): WebTarget {
+export function resolveWebTarget(env: NodeJS.ProcessEnv, distDir: string): WebTarget {
   const url = env.BRASKIT_WEB_URL
-  return url ? { kind: 'url', url } : { kind: 'file', path: webDistIndex }
+  return url ? { kind: 'url', url } : { kind: 'app', distDir }
 }
 
-export function rendererLocation(
-  target: WebTarget,
-  serverWsUrl: string,
-): { url: string } | { file: string; query: { server: string } } {
-  if (target.kind === 'file') return { file: target.path, query: { server: serverWsUrl } }
-  const url = new URL(target.url)
+export function rendererLocation(target: WebTarget, serverWsUrl: string): string {
+  const url = new URL(target.kind === 'url' ? target.url : `${APP_ORIGIN}/index.html`)
   url.searchParams.set('server', serverWsUrl)
-  return { url: url.href }
+  return url.href
 }
 
 /** The window may only reload or move within the interface it was opened with. */
-export function isAllowedNavigation(
-  target: WebTarget,
-  url: string,
-  platform = process.platform,
-): boolean {
+export function isAllowedNavigation(target: WebTarget, url: string): boolean {
   const next = URL.parse(url)
   if (!next) return false
-  if (target.kind === 'url') {
-    const origin = URL.parse(target.url)?.origin
-    // "null" is the opaque origin of file: and data: URLs, so it must never match.
-    return origin !== 'null' && next.origin === origin
-  }
-  try {
-    const windows = platform === 'win32'
-    const path = fileURLToPath(next, { windows })
-    return windows
-      ? path.toLowerCase() === win32.resolve(target.path).toLowerCase()
-      : path === posix.resolve(target.path)
-  } catch {
-    return false
-  }
+  if (target.kind === 'app') return isAppUrl(next)
+  const origin = URL.parse(target.url)?.origin
+  // "null" is the opaque origin of file: and data: URLs, so it must never match.
+  return origin !== 'null' && next.origin === origin
 }
