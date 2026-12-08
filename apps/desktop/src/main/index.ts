@@ -2,7 +2,6 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import type { Endpoint } from '@braskit/contracts'
 import { resolveHome } from '@braskit/server/home'
 import { app, BrowserWindow, dialog, ipcMain, net, protocol } from 'electron'
 import { handleAppProtocol, registerAppScheme } from './app-protocol.ts'
@@ -28,6 +27,8 @@ import {
 
 const LOAD_RETRY_MS = 500
 const LOAD_TIMEOUT_MS = 30_000
+// A sandboxed preload script has to be a single CommonJS file.
+const PRELOAD_PATH = fileURLToPath(new URL('../preload/index.cjs', import.meta.url))
 
 let mainWindow: BrowserWindow | undefined
 let services: { servers: ServerManager; storage: FileStorage } | undefined
@@ -60,12 +61,12 @@ async function loadRenderer(window: BrowserWindow, url: string, retryMs: number)
   }
 }
 
-async function openMainWindow(target: WebTarget, endpoint: Endpoint): Promise<void> {
+async function openMainWindow(target: WebTarget): Promise<void> {
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
     show: false,
-    webPreferences: { ...SECURE_WEB_PREFERENCES },
+    webPreferences: { ...SECURE_WEB_PREFERENCES, preload: PRELOAD_PATH },
   })
   mainWindow = window
   window.once('ready-to-show', () => window.show())
@@ -78,7 +79,7 @@ async function openMainWindow(target: WebTarget, endpoint: Endpoint): Promise<vo
   })
   // In development the web dev server may still be starting.
   const retryMs = target.kind === 'url' ? LOAD_TIMEOUT_MS : 0
-  await loadRenderer(window, rendererUrl(target, endpoint), retryMs)
+  await loadRenderer(window, rendererUrl(target), retryMs)
 }
 
 function describeError(error: unknown): string {
@@ -110,16 +111,17 @@ async function start(): Promise<void> {
   services = { servers, storage }
   const pickFolder = createFolderPicker({ BrowserWindow, dialog })
   registerIpc(ipcMain, { target, servers, storage, pickFolder })
-  let endpoint: Endpoint
+  // Started before the window: a server that cannot start is reported in a native dialog
+  // instead of leaving the interface to retry forever.
   try {
-    endpoint = await servers.ensure()
+    await servers.ensure()
   } catch (error) {
     quitWithError('Braskit server failed to start', error)
     return
   }
   if (quitting) return
   try {
-    await openMainWindow(target, endpoint)
+    await openMainWindow(target)
   } catch (error) {
     quitWithError('Braskit failed to load the interface', error)
   }

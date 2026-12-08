@@ -22,16 +22,12 @@ test('falls back to the built web UI', () => {
   expect(resolveWebTarget({}, '/app/web/dist')).toEqual(app)
 })
 
-const endpoint = { wsUrl: 'ws://127.0.0.1:5000/ws', token: 'secret-_'.repeat(5) }
-
+// The server address and the token reach the page through the preload bridge instead.
 test.each([
   [app, 'braskit://app/index.html'],
   [{ kind: 'url', url: 'http://127.0.0.1:5173' } as const, 'http://127.0.0.1:5173/'],
-])('passes the server URL in the query and the token in the fragment', (target, page) => {
-  const url = rendererUrl(target, endpoint)
-  expect(url).toBe(`${page}?server=ws%3A%2F%2F127.0.0.1%3A5000%2Fws#token=${endpoint.token}`)
-  // Unlike the query, the fragment is never sent to the server of the page.
-  expect(new URL(url).search).not.toContain(endpoint.token)
+])('opens the interface without connection details in its URL', (target, page) => {
+  expect(rendererUrl(target)).toBe(page)
 })
 
 test('allows the origin of the dev server on the bundled server', () => {
@@ -46,9 +42,9 @@ test('allows the origin of the dev server on the bundled server', () => {
 })
 
 test('removes the token from error messages that quote the page URL', () => {
-  const message = `ERR_FAILED (-2) loading '${rendererUrl(app, endpoint)}'`
+  const message = `ERR_FAILED (-2) loading 'braskit://app/index.html#token=${'secret-_'.repeat(5)}'`
   expect(redactToken(message)).toBe(
-    "ERR_FAILED (-2) loading 'braskit://app/index.html?server=ws%3A%2F%2F127.0.0.1%3A5000%2Fws#token=[redacted]'",
+    "ERR_FAILED (-2) loading 'braskit://app/index.html#token=[redacted]'",
   )
 })
 
