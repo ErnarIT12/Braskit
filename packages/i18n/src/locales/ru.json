@@ -38,5 +38,11 @@
     "system": "Как в системе",
     "en": "English",
     "ru": "Русский"
+  },
+  "workbench": {
+    "palette": {
+      "openPanel": "Открыть: {{title}}",
+      "applyPreset": "Раскладка: {{title}}"
+    }
   }
 }
