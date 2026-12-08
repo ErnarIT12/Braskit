@@ -144,3 +144,32 @@ it.each([true, false])(
     expect(f.jobs.size).toBe(0)
   },
 )
+it.each(['loading', 'failed', 'ended', 'ready'])(
+  'preserves collection lifecycle across manual reconnect: %s',
+  async (phase) => {
+    const f = fixture(),
+      s = createClientSession(f.options),
+      store = s.collection(topic)
+    await Promise.resolve()
+    const socket = f.sockets[0]!
+    socket.message(welcome)
+    if (phase !== 'loading')
+      socket.message({ type: 'snapshot', sub: 1, seq: 1, data: { items: [] } })
+    if (phase === 'failed')
+      socket.message({ type: 'sub_end', sub: 1, error: { code: 'forbidden', message: 'Denied' } })
+    if (phase === 'ended') socket.message({ type: 'sub_end', sub: 1 })
+    const before = store.getState()
+    if (phase === 'ended') expect(before.status).toBe('stale')
+    s.reconnectNow()
+    if (phase === 'ready') expect(store.getState().status).toBe('stale')
+    else expect(store.getState()).toBe(before)
+    await Promise.resolve()
+    const next = f.sockets[1]!
+    next.message(welcome)
+    expect(s.collection(topic)).toBe(store)
+    expect(next.sent).toHaveLength(phase === 'failed' || phase === 'ended' ? 0 : 1)
+    s.dispose()
+    expect(f.jobs.size).toBe(0)
+    expect(f.sockets.every((x) => x.closed)).toBe(true)
+  },
+)
