@@ -9,3 +9,4 @@ export {
   type CollectionStore,
   type CollectionState,
 } from './collections.ts'
+export type { ClientSession } from './session.ts'
