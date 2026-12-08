@@ -1,3 +1,4 @@
+import { loadMigrations, migrate } from './migrations.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { Clock } from '@braskit/contracts'
 
@@ -36,8 +37,10 @@ export function openStateDatabase(
     db.exec(
       'PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON',
     )
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS server_instance(id INTEGER PRIMARY KEY CHECK(id = 1), pid INTEGER NOT NULL, started_at INTEGER NOT NULL)',
+    migrate(
+      db,
+      loadMigrations(options.migrationsDir ?? new URL('./migrations/', import.meta.url)),
+      () => clock.now(),
     )
     db.prepare('INSERT OR REPLACE INTO server_instance VALUES(1,?,?)').run(
       process.pid,
