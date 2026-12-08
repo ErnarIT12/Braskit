@@ -42,3 +42,13 @@ it('creates core tables and lookup indexes', () => {
     ]),
   )
 })
+
+it('allows closing the database twice', () => {
+  dir = mkdtempSync(join(tmpdir(), 'braskit-'))
+  state = openStateDatabase(join(dir, 'state.sqlite'))
+  const connection = state
+  connection.close()
+  state = undefined
+  expect(connection.db.isOpen).toBe(false)
+  expect(() => connection.close()).not.toThrow()
+})
