@@ -8,7 +8,7 @@ import type {
   RpcServerMessage,
 } from '@braskit/contracts'
 import type { CallContext, PublishBatch } from './server.ts'
-import { validate, RpcFailure } from './errors.ts'
+import { validate, toRpcError, RpcFailure } from './errors.ts'
 type Subscription = { snapshot(): unknown; delta(batch: PublishBatch): unknown }
 export type TopicHandler = {
   name: string
@@ -55,21 +55,9 @@ export function createHub(options: {
       const subs = new Map<number, Subscription>()
       function end(sub: number, cause: unknown) {
         subs.delete(sub)
-        const code = cause instanceof RpcFailure ? cause.code : 'internal'
-        if (code === 'internal') options.logger?.error('Subscription failed', { cause })
-        send({
-          type: 'sub_end',
-          sub,
-          error: {
-            code,
-            message:
-              code === 'internal'
-                ? 'Internal error'
-                : cause instanceof RpcFailure
-                  ? cause.message
-                  : code,
-          },
-        })
+        const error = toRpcError(cause)
+        if (error.code === 'internal') options.logger?.error('Subscription failed', { cause })
+        send({ type: 'sub_end', sub, error })
       }
       function deliver(sub: number, subscription: Subscription, batch: PublishBatch) {
         try {

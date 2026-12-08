@@ -86,6 +86,7 @@ test.each([
     { code: 'rejected', message: 'Project already added', data: { reason: 'project_path_exists' } },
   ],
   [new Error('boom C:/secret'), { code: 'internal', message: 'Internal error' }],
+  [new RpcFailure('internal', 'C:/secret'), { code: 'internal', message: 'Internal error' }],
 ] as const)('maps handler errors', async (cause, error) => {
   const link = setup(
     method(def, () => {

@@ -1,4 +1,4 @@
-import type { JsonValue, RpcErrorCode } from '@braskit/contracts'
+import { RpcError, type JsonValue, type RpcErrorCode } from '@braskit/contracts'
 import type { z } from 'zod'
 export class RpcFailure extends Error {
   readonly code: RpcErrorCode
@@ -7,6 +7,21 @@ export class RpcFailure extends Error {
     super(message)
     this.code = code
     if (data !== undefined) this.data = data
+  }
+}
+// The wire form of a handler failure. Internal failures never expose their details.
+export function toRpcError(cause: unknown): RpcError {
+  if (!(cause instanceof RpcFailure) || cause.code === 'internal')
+    return { code: 'internal', message: 'Internal error' }
+  const { code, data } = cause
+  const error: RpcError = { code, message: cause.message.slice(0, 500) || code }
+  if (data === undefined) return error
+  try {
+    // A plain JSON copy that passes the wire schema: sending it cannot throw and the
+    // peer can decode it. Data that cannot make that trip is left out.
+    return RpcError.parse(JSON.parse(JSON.stringify({ ...error, data })))
+  } catch {
+    return error
   }
 }
 export function validate<T>(
