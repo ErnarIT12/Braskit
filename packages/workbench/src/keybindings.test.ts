@@ -253,3 +253,13 @@ describe('matchBinding', () => {
     expect(matchBinding(altGr, bindings, { editable: false })).toBeNull()
   })
 })
+
+describe('parseChord with a modifier as the key', () => {
+  test.each(['Control', 'Shift', 'AltGraph', 'CapsLock', 'Ctrl+Meta'])(
+    'rejects %s on every platform',
+    (text) => {
+      for (const platform of ['mac', 'windows', 'linux'] as const)
+        expect(parseChord(text, platform)).toBeNull()
+    },
+  )
+})
