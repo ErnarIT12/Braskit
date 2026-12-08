@@ -1,5 +1,7 @@
-import type { WebSocketServer } from 'ws'
+import type { WebSocket, WebSocketServer } from 'ws'
 import {
+  type SessionInfo,
+  WS_CLOSE_UNAUTHORIZED,
   checkHello,
   decodeClientMessage,
   PROTOCOL_VERSION,
@@ -12,7 +14,17 @@ import {
 
 export function attachHandshake(
   wss: WebSocketServer,
-  { version, helloTimeoutMs }: { version: string; helloTimeoutMs: number },
+  {
+    version,
+    helloTimeoutMs,
+    verifyToken,
+    onSession,
+  }: {
+    version: string
+    helloTimeoutMs: number
+    verifyToken(token: string): SessionInfo | null
+    onSession(socket: WebSocket, session: SessionInfo): void
+  },
 ): void {
   wss.on('connection', (socket) => {
     const timeout = setTimeout(() => socket.close(WS_CLOSE_HELLO_TIMEOUT), helloTimeoutMs)
@@ -32,12 +44,28 @@ export function attachHandshake(
         )
         return
       }
+      if (!decoded.ok) return
+      const session = verifyToken(decoded.message.token)
+      if (!session) {
+        socket.send(
+          JSON.stringify({
+            type: 'error',
+            code: 'unauthorized',
+            message: 'Invalid token',
+            supported: [PROTOCOL_VERSION],
+          }),
+        )
+        socket.close(WS_CLOSE_UNAUTHORIZED)
+        return
+      }
       const welcome: ServerWelcome = {
         type: 'welcome',
+        session: { id: session.id, scopes: [...session.scopes] },
         protocol: PROTOCOL_VERSION,
         server: { name: SERVER_NAME, version },
       }
       socket.send(JSON.stringify(welcome))
+      onSession(socket, session)
     })
   })
 }
