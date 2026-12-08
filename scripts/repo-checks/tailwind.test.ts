@@ -16,6 +16,13 @@ test.each([
   'hover:[mask-type:alpha]',
   'data-[state=open]:p-[3px]',
   'w-[calc(100%-2rem)]',
+  'bg-accent/[0.3]',
+  'text-sm/[17px]',
+  'bg-accent/(--op,0.3)',
+  'w-[var(--x)]/[0.5]',
+  'w-(--x,3px)',
+  'text-(length:--x,13px)',
+  '[--myVar:1px]',
 ])('reports %s', (utility) => expect(check(literal(`flex ${utility}`))).toHaveLength(1))
 
 test.each([
@@ -31,6 +38,11 @@ test.each([
   'not-[:first-child]:mt-2',
   '[&_svg]:size-4',
   '[&_[cmdk-group-heading]]:text-xs',
+  'bg-accent/50',
+  'bg-accent/(--op)',
+  'w-(--x)',
+  'text-(length:--x)',
+  'w-[var(--x)]/[var(--y)]',
 ])('accepts %s', (utility) => expect(check(literal(utility))).toEqual([]))
 
 test.each([
@@ -75,6 +87,15 @@ test('is not misled by apostrophes in JSX text', () =>
 
 test('is not misled by quotes inside a regular expression', () =>
   expect(check("const quote = /`/g\nconst a = 'p-[3px]'\nconst b = `p-2`")).toHaveLength(1))
+
+test.each([
+  "if (ok) { /'/; const a = 'p-[3px]' }",
+  "switch (a) { case /'/.test(b) && 'p-[3px]': }",
+  "throw /'/.test(a) ? 'p-[3px]' : b",
+  "if (ok) a()\nelse /'/.test(b) && cn('p-[3px]')",
+])('finds a regular expression where one can start: %s', (source) =>
+  expect(check(source)).toHaveLength(1),
+)
 
 test.each([
   'apps/web/src/App.tsx',
