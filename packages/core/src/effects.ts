@@ -18,6 +18,9 @@ export interface EffectWorker {
   stop(graceMs?: number): Promise<void>
   idle(): Promise<void>
 }
+export function defaultBackoff(attempt: number) {
+  return Math.min(60000, 1000 * 2 ** (attempt - 1))
+}
 export function createEffectWorker(options: {
   core: EventCore
   storage: CoreStorage
@@ -31,6 +34,41 @@ export function createEffectWorker(options: {
   const { core, storage, clock, handlers, concurrency = 4 } = options
   if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw Error('Invalid concurrency')
   let started = false
+  let timer: { at: number; handle: unknown } | undefined
+  function schedule(at: number | null) {
+    if (timer?.at === at) return
+    if (timer) options.timers.clearTimeout(timer.handle)
+    timer = undefined
+    if (at !== null)
+      timer = {
+        at,
+        handle: options.timers.setTimeout(
+          () => {
+            timer = undefined
+            wake()
+          },
+          Math.max(0, at - clock.now()),
+        ),
+      }
+  }
+  function settle(
+    row: OutboxRow,
+    outcome: 'done' | 'failed' | 'abandoned',
+    commands: () => EffectCommand[],
+    error?: string,
+  ) {
+    try {
+      core.settleEffect({
+        effectId: row.id,
+        outcome,
+        commands: commands(),
+        ...(error === undefined ? {} : { error }),
+      })
+    } catch (cause) {
+      options.logger?.error('Effect settlement failed', { effectId: row.id, cause })
+      storage.transaction(() => storage.failEffect(row.id, 'settle_failed'))
+    }
+  }
   const active = new Map<number, () => void>(),
     waiters = new Set<() => void>()
   async function perform(row: OutboxRow) {
@@ -52,14 +90,23 @@ export function createEffectWorker(options: {
         storage.failEffect(row.id, 'no_handler')
         return
       }
-      const commands = await handler.run(row.payload, {
-        effectId: row.id,
-        attempt: row.attempts,
-        cancel,
-      })
-      core.settleEffect({ effectId: row.id, outcome: 'done', commands })
-    } catch (error) {
-      storage.failEffect(row.id, String(error))
+      try {
+        const commands = await handler.run(row.payload, {
+          effectId: row.id,
+          attempt: row.attempts,
+          cancel,
+        })
+        settle(row, 'done', () => commands)
+      } catch (cause) {
+        const error = cause instanceof Error ? cause.message : String(cause)
+        if (row.attempts >= (handler.maxAttempts ?? 5))
+          settle(row, 'failed', () => handler.onFailed?.(row.payload, error) ?? [], error)
+        else
+          storage.retryEffect(row.id, {
+            error,
+            nextAttemptAt: clock.now() + (options.backoff ?? defaultBackoff)(row.attempts),
+          })
+      }
     } finally {
       active.delete(row.id)
       wake()
@@ -71,6 +118,7 @@ export function createEffectWorker(options: {
       for (const row of rows) void Promise.resolve().then(() => perform(row))
       for (const row of rows) active.set(row.id, () => {})
     }
+    schedule(started && active.size < concurrency ? storage.nextEffectDueAt() : null)
     if (!active.size) {
       for (const resolve of waiters) resolve()
       waiters.clear()
