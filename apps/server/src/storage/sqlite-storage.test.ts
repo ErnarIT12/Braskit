@@ -33,3 +33,11 @@ it('commits events and receipts together', () => {
   expect(s.findReceipt('c')).toEqual(receipt)
   expect(s.position()).toBe(1)
 })
+it('looks up strings while preserving insertion order on upsert', () => {
+  const s = createSqliteStorage(state.db)
+  for (const id of ['b', 'a', 'b'])
+    s.applyOps([{ op: 'upsert', collection: 'items', entity: { id, value: "O'Brien", number: 1 } }])
+  expect(s.findOne('items', 'value', "O'Brien")?.id).toBe('b')
+  expect(s.findOne('items', 'number', '1')).toBeNull()
+  expect(s.list('items').map((x) => x.id)).toEqual(['b', 'a'])
+})
