@@ -216,3 +216,25 @@ test('stop() resolves when the server has already exited', async () => {
     .toBe(false)
   await proc.stop()
 })
+
+test('accepts a CRLF readiness line', async () => {
+  const entry = await script(`process.stdout.write(${JSON.stringify(readyLine + '\r\n')})`)
+  expect((await start({ nodePath: node, entry })).ready.port).toBe(41234)
+})
+
+test('drains stdout and stderr after readiness', async () => {
+  const marker = join(await temporaryDir(), 'written')
+  const entry = await script(`
+    import { writeFileSync } from 'node:fs'
+    console.log(${JSON.stringify(readyLine)})
+    const data = Buffer.alloc(4 * 1024 * 1024, 120)
+    for (const stream of [process.stdout, process.stderr]) {
+      await new Promise((resolve, reject) => stream.write(data, error => error ? reject(error) : resolve()))
+    }
+    writeFileSync(${JSON.stringify(marker)}, 'done')
+    setInterval(() => {}, 1000)
+  `)
+  const proc = await start({ nodePath: node, entry })
+  await expect.poll(() => readFile(marker, 'utf8'), { timeout: 10_000 }).toBe('done')
+  await proc.stop()
+}, 20_000)
