@@ -7,9 +7,15 @@ test('places the production policy before other head elements', () => {
       '"><title>Braskit</title></head>',
   )
 })
+const directive = (name: string) =>
+  PRODUCTION_CSP.split('; ').find((entry) => entry.startsWith(`${name} `))
 test('restricts scripts to the app origin', () => {
-  expect(PRODUCTION_CSP).toContain("script-src 'self';")
-  expect(PRODUCTION_CSP).not.toMatch(/unsafe-inline|unsafe-eval/)
+  expect(directive('script-src')).toBe("script-src 'self'")
+  expect(PRODUCTION_CSP).not.toContain('unsafe-eval')
+})
+test('allows inline styles, which the interface libraries insert, and nothing else inline', () => {
+  expect(directive('style-src')).toBe("style-src 'self' 'unsafe-inline'")
+  expect(PRODUCTION_CSP.match(/unsafe-inline/g)).toHaveLength(1)
 })
 test('keeps head attributes and injects a custom policy first', () => {
   expect(injectCsp('<head lang="en"><title>Braskit</title>', "default-src 'none'")).toBe(
