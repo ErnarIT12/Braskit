@@ -1,10 +1,31 @@
 import { mkdtemp, rm, readFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, win32 } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { test, expect } from 'vitest'
+import { test, expect, vi } from 'vitest'
 import { resolveHome, ensurePrivateDir } from './home.ts'
+// PATH may offer another program first, such as the GNU whoami in Git Bash.
+test.for([
+  { when: 'as the system is set up', env: {} },
+  { when: 'with an empty SystemRoot', env: { SystemRoot: '' } },
+  { when: 'with no usable Windows directory', env: { SystemRoot: '', windir: '' } },
+])('runs the Windows tools by their full path $when', async ({ env }, { onTestFinished }) => {
+  onTestFinished(() => void vi.unstubAllEnvs())
+  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
+  const dir = await mkdtemp(join(tmpdir(), 'braskit-'))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
+  const run = vi.fn(async (_file: string, args: string[]) =>
+    args.includes('/user') ? '"host\\user","S-1-5-21-1-2-3-1001"\r\n' : '',
+  )
+  await ensurePrivateDir(dir, { platform: 'win32', run })
+  const files = run.mock.calls.map(([file]) => file)
+  expect(files).toEqual([
+    expect.stringMatching(/\\System32\\whoami\.exe$/i),
+    expect.stringMatching(/\\System32\\icacls\.exe$/i),
+  ])
+  expect(files.every((file) => win32.isAbsolute(file))).toBe(true)
+})
 test('resolves home against the caller working directory', () => {
   const cwd = resolve('work'),
     homedir = resolve('user')
@@ -28,7 +49,8 @@ test.runIf(process.platform === 'win32')(
     const dir = join(root, 'space \u0442\u0435\u0441\u0442')
     await ensurePrivateDir(dir)
     const acl = join(root, 'acl')
-    await promisify(execFile)('icacls', [dir, '/save', acl])
+    const icacls = win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'icacls.exe')
+    await promisify(execFile)(icacls, [dir, '/save', acl])
     const sddl = await readFile(acl, 'utf16le')
     expect(sddl).toMatch(/D:P/)
     expect(sddl).not.toMatch(/;;;(?:AU|BU|WD)\)/)

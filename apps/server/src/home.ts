@@ -1,7 +1,13 @@
 import { execFile } from 'node:child_process'
 import { mkdir, chmod, stat, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { join, resolve, win32 } from 'node:path'
 import { promisify } from 'node:util'
+// A full path, because PATH may offer another program first, such as the GNU whoami in Git Bash.
+function system32(name: string): string {
+  // Empty values are skipped too: they would leave a relative path.
+  const windows = process.env.SystemRoot || process.env.windir || 'C:\\Windows'
+  return win32.join(windows, 'System32', `${name}.exe`)
+}
 export function resolveHome(input: {
   flag?: string
   env: Record<string, string | undefined>
@@ -29,9 +35,10 @@ export async function ensurePrivateDir(
   const run =
     options.run ??
     (async (file, args) => (await promisify(execFile)(file, args, { windowsHide: true })).stdout)
-  const sid = /"(S-1-[\d-]+)"\s*$/i.exec(await run('whoami', ['/user', '/fo', 'csv', '/nh']))?.[1]
+  const owner = await run(system32('whoami'), ['/user', '/fo', 'csv', '/nh'])
+  const sid = /"(S-1-[\d-]+)"\s*$/i.exec(owner)?.[1]
   if (!sid) throw Error('Unable to identify home directory owner')
-  await run('icacls', [
+  await run(system32('icacls'), [
     dir,
     '/inheritance:r',
     '/grant:r',
