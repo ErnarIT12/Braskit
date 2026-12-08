@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { createClientSession } from './index.ts'
+import { createClientSession, reconnectDelay } from './index.ts'
 import { fixture, welcome } from './test/fake-websocket.ts'
 it('authenticates and exposes the welcome session', async () => {
   const f = fixture(),
@@ -23,4 +23,50 @@ it('authenticates and exposes the welcome session', async () => {
   s.dispose()
   expect(socket.closed).toBe(true)
   expect(f.jobs.size).toBe(0)
+})
+it('backs off, refreshes endpoints, times out and supports immediate retry', async () => {
+  expect([1, 3, 20].map((a) => reconnectDelay(a, () => (a === 20 ? 1 : 0.5)))).toEqual([
+    250, 1000, 12000,
+  ])
+  const f = fixture(),
+    s = createClientSession(f.options)
+  await Promise.resolve()
+  const old = f.sockets[0]!
+  old.message(welcome)
+  old.close()
+  expect(s.connection.getState()).toMatchObject({
+    status: 'reconnecting',
+    attempt: 1,
+    retryAt: 250,
+  })
+  f.advance(250)
+  await Promise.resolve()
+  old.message(welcome)
+  expect(s.connection.getState().status).toBe('connecting')
+  f.advance(10000)
+  expect(f.sockets[1]!.closed).toBe(true)
+  expect(s.connection.getState()).toMatchObject({ attempt: 2, retryAt: 10750 })
+  s.reconnectNow()
+  await Promise.resolve()
+  expect(f.requests.map((r) => r.refresh)).toEqual([false, true, true])
+  s.dispose()
+  f.advance(20000)
+  old.open()
+  expect(f.sockets.every((x) => x.closed)).toBe(true)
+  expect(f.jobs.size).toBe(0)
+})
+it('retries endpoint failures without exposing exception details', async () => {
+  const f = fixture(),
+    s = createClientSession({
+      ...f.options,
+      endpoint() {
+        throw Error(f.token)
+      },
+    })
+  await Promise.resolve()
+  expect(s.connection.getState().status).toBe('reconnecting')
+  expect(JSON.stringify(s.connection.getState())).not.toContain(f.token)
+  s.dispose()
+  expect(f.jobs.size).toBe(0)
+  expect(f.sockets).toHaveLength(0)
 })
