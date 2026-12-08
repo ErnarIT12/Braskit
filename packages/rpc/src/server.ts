@@ -1,5 +1,5 @@
 import { createHub, type TopicHandler } from './hub.ts'
-export { topic, type TopicHandler } from './hub.ts'
+export { collectionTopic, topic, type TopicHandler } from './hub.ts'
 import {
   decodeRpcClientMessage,
   type CollectionOp,

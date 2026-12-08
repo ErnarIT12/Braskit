@@ -93,3 +93,16 @@ test.each([10, 14])('snapshots when cursor %s falls outside replay range', (from
   h.sub(1, 1, from)
   expect(h.messages).toEqual([{ type: 'snapshot', sub: 1, seq: 13, data: 1 }])
 })
+import { defineCollectionTopic } from '@braskit/contracts'
+import { collectionTopic } from './server.ts'
+test('collection snapshot lists entities', () => {
+  const projects = defineCollectionTopic({
+    name: 'projects',
+    scope: 'read',
+    collection: 'projects',
+    entity: z.object({ id: z.string() }),
+  })
+  const h = setup(['read'], [collectionTopic(projects, { list: () => [{ id: 'x' }] })])
+  h.send({ type: 'subscribe', id: 1, params: {}, topic: 'projects' })
+  expect(h.messages).toMatchObject([{ data: { items: [{ id: 'x' }] } }])
+})
