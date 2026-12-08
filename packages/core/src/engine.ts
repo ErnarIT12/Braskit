@@ -1,0 +1,71 @@
+import type { Clock, Logger, CollectionOp } from '@braskit/contracts'
+import type { Actor, DomainModule, StoredEvent } from './types.ts'
+import type { CoreStorage } from './storage.ts'
+export type CommandInput = { id: string; type: string; payload: unknown; actor: Actor }
+export type CommandOutcome =
+  | { status: 'accepted'; position: number; result: unknown; duplicate: boolean }
+  | { status: 'rejected'; code: string; message: string; duplicate: boolean }
+export type CommitBatch = { position: number; events: StoredEvent[]; ops: CollectionOp[] }
+export interface EventCore {
+  execute(command: CommandInput): CommandOutcome
+  position(): number
+}
+export function createEventCore(options: {
+  storage: CoreStorage
+  modules: DomainModule[]
+  clock: Clock
+  newId(): string
+  logger?: Logger
+}): EventCore {
+  const { storage, modules, clock, newId } = options
+  const commands = new Map(modules.flatMap((m) => Object.entries(m.commands)))
+  const schemas = new Map(modules.flatMap((m) => Object.entries(m.events)))
+  function execute({ id, type, payload, actor }: CommandInput): CommandOutcome {
+    const spec = commands.get(type)
+    if (!spec)
+      return {
+        status: 'rejected',
+        code: 'unknown_command',
+        message: 'Unknown command',
+        duplicate: false,
+      }
+    const parsed = spec.payload.safeParse(payload)
+    if (!parsed.success)
+      return {
+        status: 'rejected',
+        code: 'invalid_payload',
+        message: 'Invalid payload',
+        duplicate: false,
+      }
+    const now = clock.now(),
+      meta = { commandId: id, type, receivedAt: now }
+    return storage.transaction(() => {
+      const decision = spec.decide(parsed.data, { read: storage, now, newId, actor, commandId: id })
+      if (decision.kind === 'reject') {
+        const { code, message } = decision
+        storage.saveReceipt({ ...meta, outcome: 'rejected', code, message })
+        return { status: 'rejected', code, message, duplicate: false }
+      }
+      for (const event of decision.events) {
+        const schema = schemas.get(event.type)
+        if (!schema) throw Error('Unknown event: ' + event.type)
+        const stored = storage.appendEvents(
+          [{ ...event, data: schema.data.parse(event.data), version: schema.version }],
+          { commandId: id, occurredAt: now },
+        )
+        for (const row of stored) {
+          for (const module of modules) {
+            const ops = module.project(row, storage)
+            storage.applyOps(ops)
+          }
+        }
+      }
+      storage.enqueueEffects(decision.effects ?? [], { now })
+      const position = storage.position(),
+        result = decision.result ?? null
+      storage.saveReceipt({ ...meta, outcome: 'accepted', position, result })
+      return { status: 'accepted', position, result, duplicate: false }
+    })
+  }
+  return { execute, position: () => storage.position() }
+}
