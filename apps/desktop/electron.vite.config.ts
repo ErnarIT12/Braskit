@@ -1,7 +1,12 @@
 import { defineConfig } from 'electron-vite'
 
-// Only the main process is built: there is no preload yet, and the renderer is @braskit/web.
 export default defineConfig({
+  preload: {
+    build: {
+      externalizeDeps: false,
+      rolldownOptions: { output: { format: 'cjs', entryFileNames: '[name].cjs' } },
+    },
+  },
   main: {
     build: {
       // Workspace packages ship TypeScript sources, so the one imported at run time is bundled.
