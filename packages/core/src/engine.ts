@@ -1,5 +1,5 @@
 import type { Clock, Logger, CollectionOp } from '@braskit/contracts'
-import type { Actor, DomainModule, StoredEvent } from './types.ts'
+import type { EffectCommand, Actor, DomainModule, StoredEvent } from './types.ts'
 import type { CoreStorage } from './storage.ts'
 export type CommandInput = { id: string; type: string; payload: unknown; actor: Actor }
 export type CommandOutcome =
@@ -7,6 +7,12 @@ export type CommandOutcome =
   | { status: 'rejected'; code: string; message: string; duplicate: boolean }
 export type CommitBatch = { position: number; events: StoredEvent[]; ops: CollectionOp[] }
 export interface EventCore {
+  settleEffect(input: {
+    effectId: number
+    outcome: 'done' | 'failed' | 'abandoned'
+    commands: EffectCommand[]
+    error?: string
+  }): void
   onCommit(listener: (batch: CommitBatch) => void): () => void
   findOutcome(commandId: string, type: string): CommandOutcome | null
   execute(command: CommandInput): CommandOutcome
@@ -37,9 +43,18 @@ export function createEventCore(options: {
       : { status: 'rejected', code: r.code, message: r.message, duplicate: true }
   }
   const listeners = new Set<(batch: CommitBatch) => void>()
+  let active: CommitBatch | undefined
   function transact<T>(fn: (batch: CommitBatch) => T): T {
+    if (active) return fn(active)
     const batch: CommitBatch = { position: 0, events: [], ops: [] }
-    const result = storage.transaction(() => fn(batch))
+    const result = storage.transaction(() => {
+      active = batch
+      try {
+        return fn(batch)
+      } finally {
+        active = undefined
+      }
+    })
     if (batch.events.length) {
       batch.position = storage.position()
       for (const listener of listeners) {
@@ -104,6 +119,20 @@ export function createEventCore(options: {
     })
   }
   return {
+    settleEffect({ effectId, outcome, commands: results, error }) {
+      transact(() => {
+        if (outcome === 'done') storage.completeEffect(effectId)
+        else if (outcome === 'abandoned') storage.abandonEffect(effectId)
+        else storage.failEffect(effectId, error ?? 'failed')
+        results.forEach((cmd, index) =>
+          execute({
+            ...cmd,
+            id: `effect:${effectId}:${index}`,
+            actor: { kind: 'effect', id: String(effectId) },
+          }),
+        )
+      })
+    },
     onCommit(listener) {
       listeners.add(listener)
       return () => {
