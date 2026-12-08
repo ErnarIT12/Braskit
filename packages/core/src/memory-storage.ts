@@ -33,7 +33,7 @@ export function createMemoryStorage(): CoreStorage {
         try {
           return fn()
         } catch (error) {
-          failure = { error }
+          failure ??= { error }
           throw error
         }
       }
