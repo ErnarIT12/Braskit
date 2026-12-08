@@ -1,8 +1,8 @@
 import { it, expect } from 'vitest'
 import { createCollection, selectEntity, selectIds } from './collections.ts'
-import { createClientSession } from './index.ts'
+import { createClientSession, RpcCallError } from './index.ts'
 import { fixture, welcome } from './test/fake-websocket.ts'
-import { defineCollectionTopic } from '@braskit/contracts'
+import { defineCollectionTopic, addProject } from '@braskit/contracts'
 import { z } from 'zod'
 it('normalizes snapshots and applies ordered upserts and removals', () => {
   const c = createCollection<{ id: string; v: number }>()
@@ -70,5 +70,30 @@ it('subscribes once, marks stale and handles resumed and end', async () => {
   expect(store.getState()).toMatchObject({ status: 'error', error: { code: 'forbidden' } })
   s.dispose()
   expect(f.sockets.every((x) => x.closed)).toBe(true)
+  expect(f.jobs.size).toBe(0)
+})
+it('sends a command envelope and preserves rejection data', async () => {
+  const f = fixture(),
+    s = createClientSession(f.options)
+  await Promise.resolve()
+  const socket = f.sockets[0]!
+  socket.message(welcome)
+  const input = { path: '/example' }
+  const call = s.dispatch(addProject, input)
+  expect(JSON.parse(socket.sent[0]!)).toMatchObject({
+    type: 'call',
+    method: addProject.name,
+    params: { commandId: f.options.newId(), input },
+  })
+  socket.message({
+    type: 'result',
+    ok: false,
+    id: 1,
+    error: { code: 'rejected', message: 'Rejected', data: { reason: 'not_found' } },
+  })
+  await expect(call).rejects.toBeInstanceOf(RpcCallError)
+  await expect(call).rejects.toMatchObject({ data: { reason: 'not_found' } })
+  s.dispose()
+  expect(socket.closed).toBe(true)
   expect(f.jobs.size).toBe(0)
 })

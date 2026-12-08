@@ -1,6 +1,6 @@
 import type { StoreApi } from 'zustand/vanilla'
 import type { RpcClient } from '@braskit/rpc'
-import type { Entity, CollectionTopicDef } from '@braskit/contracts'
+import type { Entity, CollectionTopicDef, DomainCommandDef, CommandAck } from '@braskit/contracts'
 import { createConnection, type SessionOptions, type ConnectionState } from './connection.ts'
 import { createCollection, type CollectionStore } from './collections.ts'
 export interface ClientSession {
@@ -8,6 +8,7 @@ export interface ClientSession {
   rpc: RpcClient
   reconnectNow(): void
   dispose(): void
+  dispatch<I, R>(def: DomainCommandDef<I, R>, input: I): Promise<CommandAck & R>
   collection<E extends Entity>(topic: CollectionTopicDef<E>): CollectionStore<E>
 }
 export function createClientSession(options: SessionOptions): ClientSession {
@@ -25,6 +26,9 @@ export function createClientSession(options: SessionOptions): ClientSession {
   })
   return {
     ...transport,
+    dispatch(def, input) {
+      return transport.rpc.call(def, { commandId: options.newId(), input })
+    },
     collection<E extends Entity>(topic: CollectionTopicDef<E>) {
       let entry = cache.get(topic.name)
       if (!entry) {
