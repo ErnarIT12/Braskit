@@ -26,7 +26,11 @@ afterEach(async () => {
   for (const dir of temporary.splice(0)) await rm(dir, { recursive: true, force: true })
 })
 async function start(options: Parameters<typeof startServerProcess>[0]) {
-  const proc = await startServerProcess(options)
+  const proc = await startServerProcess({
+    stopGraceMs: 100,
+    ...options,
+    env: { ...process.env, BRASKIT_HOME: await temporaryDir(), ...options.env },
+  })
   running.push(proc)
   return proc
 }
@@ -41,13 +45,15 @@ async function script(source: string) {
   return path
 }
 const readyLine =
-  'BRASKIT_SERVER_READY {"wsUrl":"ws://127.0.0.1:41234/ws","httpUrl":"http://127.0.0.1:41234","port":41234,"protocol":1}'
+  'BRASKIT_SERVER_READY {"wsUrl":"ws://127.0.0.1:41234/ws","httpUrl":"http://127.0.0.1:41234","port":41234,"protocol":1,"token":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","pid":1}'
 
 test('resolves with the ready info', async () => {
-  const proc = await start({ nodePath: node, entry: fixture('ready-server.mjs') })
+  const proc = await start({ nodePath: node, entry: fixture('lifeline-server.mjs') })
   expect(proc.ready).toEqual({
     wsUrl: 'ws://127.0.0.1:41234/ws',
     httpUrl: 'http://127.0.0.1:41234',
+    token: 'x'.repeat(43),
+    pid: proc.pid,
     port: 41234,
     protocol: 1,
   })
@@ -57,7 +63,7 @@ test('resolves with the ready info', async () => {
 test('starts a server whose entry path has spaces and Cyrillic', async () => {
   const dir = await temporaryDir('Braskit \u0442\u0435\u0441\u0442 ')
   const entry = join(dir, 'ready server.mjs')
-  await copyFile(fixture('ready-server.mjs'), entry)
+  await copyFile(fixture('lifeline-server.mjs'), entry)
   const proc = await start({ nodePath: node, entry })
   expect(proc.ready.port).toBe(41234)
   await proc.stop()
@@ -65,7 +71,7 @@ test('starts a server whose entry path has spaces and Cyrillic', async () => {
 
 test('passes the serve command, a random port and extra arguments', async () => {
   const entry = await script(`
-    if (JSON.stringify(process.argv.slice(2)) === '["serve","--port","0","--host","::1"]') {
+    if (JSON.stringify(process.argv.slice(2)) === JSON.stringify(['serve','--port','0','--host','::1','--lifeline','stdin','--home',process.env.BRASKIT_HOME])) {
       console.log(${JSON.stringify(readyLine)})
     } else {
       console.error(JSON.stringify(process.argv.slice(2)))
@@ -154,7 +160,7 @@ test('keeps only the last 2 KB of stderr', async () => {
 test('rejects when the node executable cannot be started', async () => {
   const err = await start({
     nodePath: join(await temporaryDir(), 'missing-node'),
-    entry: fixture('ready-server.mjs'),
+    entry: fixture('lifeline-server.mjs'),
   }).catch((e: unknown) => e)
   expect(err).toBeInstanceOf(ServerStartError)
   expect(err).toMatchObject({ exitCode: null, message: expect.stringContaining('missing-node') })
@@ -163,7 +169,7 @@ test('rejects when the node executable cannot be started', async () => {
 test('times out on a silent server', async () => {
   const err = await start({
     nodePath: node,
-    entry: fixture('silent-server.mjs'),
+    entry: await script('setInterval(()=>{},1000)'),
     timeoutMs: 300,
   }).catch((e: unknown) => e)
   expect(err).toBeInstanceOf(ServerStartError)
@@ -184,7 +190,7 @@ test('kills the silent server before reporting the timeout', async () => {
 })
 
 test('stop() ends the process', async () => {
-  const proc = await start({ nodePath: node, entry: fixture('ready-server.mjs') })
+  const proc = await start({ nodePath: node, entry: fixture('lifeline-server.mjs') })
   await proc.stop()
   expect(() => process.kill(proc.pid, 0)).toThrow()
 })
@@ -238,3 +244,13 @@ test('drains stdout and stderr after readiness', async () => {
   await expect.poll(() => readFile(marker, 'utf8'), { timeout: 10_000 }).toBe('done')
   await proc.stop()
 }, 20_000)
+test('allows the child to finish on EOF', async () => {
+  const marker = join(await temporaryDir(), 'exit')
+  const proc = await start({
+    entry: fixture('lifeline-server.mjs'),
+    nodePath: node,
+    env: { EXIT_MARKER: marker },
+  })
+  await proc.stop()
+  expect(await readFile(marker, 'utf8')).toBe('0')
+})
