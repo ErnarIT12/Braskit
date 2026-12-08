@@ -41,3 +41,5 @@ test('keeps line numbers after a multiline CSS comment', () =>
   expect(lines('/* was\n#fff\n*/\na { color: #000; }', css)).toEqual([4]))
 test('does not treat a comment marker in a CSS string as a comment', () =>
   expect(lines('a::after { content: "/*"; }\nb { color: #000; }', css)).toEqual([2]))
+test('checks the workbench package', () =>
+  expect(lines("'#fff'", 'packages/workbench/src/Dock.tsx')).toEqual([1]))

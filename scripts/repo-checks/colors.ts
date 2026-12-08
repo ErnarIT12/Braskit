@@ -10,7 +10,11 @@ const blankComment = (token: string) =>
 export function checkColors(files: TextFile[]): Violation[] {
   const violations: Violation[] = []
   for (const { path, text } of files) {
-    if (!/^(?:apps\/web\/src|packages\/ui)\//.test(path) || path.endsWith('/tokens.css')) continue
+    if (
+      !/^(?:apps\/web\/src|packages\/(?:ui|workbench))\//.test(path) ||
+      path.endsWith('/tokens.css')
+    )
+      continue
     function inspect(fragment: string, offset: number) {
       for (const match of fragment.matchAll(color)) {
         const line = text.slice(0, offset + match.index).split('\n').length
