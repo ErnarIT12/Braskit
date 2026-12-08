@@ -34,6 +34,29 @@
   --bk-color-focus: #2457c5;
 }
 
+:root,
+[data-density='comfortable'] {
+  --bk-space-1: 0.25rem;
+  --bk-space-2: 0.5rem;
+  --bk-space-3: 0.75rem;
+  --bk-space-4: 1rem;
+  --bk-space-5: 1.5rem;
+  --bk-space-6: 2rem;
+  --bk-row-height: 2.25rem;
+  --bk-radius: 0.5rem;
+}
+
+[data-density='compact'] {
+  --bk-space-1: 0.125rem;
+  --bk-space-2: 0.25rem;
+  --bk-space-3: 0.5rem;
+  --bk-space-4: 0.75rem;
+  --bk-space-5: 1rem;
+  --bk-space-6: 1.5rem;
+  --bk-row-height: 1.75rem;
+  --bk-radius: 0.375rem;
+}
+
 @theme inline {
   /* Without the stock palette, color utilities exist only for the tokens. */
   --color-*: initial;
