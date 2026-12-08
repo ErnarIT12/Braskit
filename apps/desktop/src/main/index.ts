@@ -3,10 +3,11 @@ import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { resolveHome } from '@braskit/server/home'
-import { app, BrowserWindow, dialog, ipcMain, net, protocol } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol } from 'electron'
 import { handleAppProtocol, registerAppScheme } from './app-protocol.ts'
 import { createFileStorage, type FileStorage } from './client-storage.ts'
 import { createFolderPicker, registerIpc } from './ipc.ts'
+import { buildMenuTemplate } from './menu.ts'
 import {
   createProbe,
   createServerManager,
@@ -66,6 +67,8 @@ async function openMainWindow(target: WebTarget): Promise<void> {
     width: 1280,
     height: 800,
     show: false,
+    // The development menu stays out of sight until Alt is pressed.
+    autoHideMenuBar: true,
     webPreferences: { ...SECURE_WEB_PREFERENCES, preload: PRELOAD_PATH },
   })
   mainWindow = window
@@ -101,6 +104,8 @@ async function start(): Promise<void> {
   const distDir = webDistDir()
   handleAppProtocol({ protocol, net }, distDir)
   const target = resolveWebTarget(process.env, distDir)
+  const menu = buildMenuTemplate(process.platform, { dev: !app.isPackaged })
+  Menu.setApplicationMenu(menu && Menu.buildFromTemplate(menu))
   const servers = createServerManager({
     home: resolveHome({ env: process.env, cwd: process.cwd(), homedir: homedir() }),
     spawn: () => launchServer(serverArgs(target)),
