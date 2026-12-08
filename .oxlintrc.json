@@ -9,7 +9,13 @@
   "ignorePatterns": ["**/node_modules/**", "**/dist/**", "**/out/**", "**/coverage/**"],
   "overrides": [
     {
-      "files": ["packages/contracts/**"],
+      "files": [
+        "packages/contracts/**",
+        "packages/i18n/**",
+        "packages/rpc/**",
+        "packages/core/**",
+        "packages/client-core/**"
+      ],
       "rules": {
         "import/no-nodejs-modules": "error"
       }
