@@ -4,11 +4,12 @@ import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { resolveHome } from '@braskit/server/home'
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, session } from 'electron'
 import { handleAppProtocol, registerAppScheme } from './app-protocol.ts'
 import { createFileStorage, type FileStorage } from './client-storage.ts'
 import { createFolderPicker, registerIpc } from './ipc.ts'
 import { buildMenuTemplate } from './menu.ts'
+import { popoutWindowOptions } from './popout.ts'
 import {
   createProbe,
   createServerManager,
@@ -20,6 +21,7 @@ import { ServerStartError, startServerProcess, type ServerProcess } from './serv
 import {
   attachPermissionHandlers,
   hardenWebContents,
+  isPopoutUrl,
   redactToken,
   rendererUrl,
   resolveWebTarget,
@@ -78,6 +80,15 @@ async function openMainWindow(target: WebTarget): Promise<void> {
   window.on('closed', () => {
     mainWindow = undefined
   })
+  // Replaces the deny-all handler that every web contents starts with.
+  window.webContents.setWindowOpenHandler(({ url, features }) =>
+    isPopoutUrl(target, url)
+      ? {
+          action: 'allow',
+          overrideBrowserWindowOptions: popoutWindowOptions(window, features, screen),
+        }
+      : { action: 'deny' },
+  )
   // In development the web dev server may still be starting.
   const retryMs = target.kind === 'url' ? LOAD_TIMEOUT_MS : 0
   await loadRenderer(window, rendererUrl(target), retryMs)

@@ -77,6 +77,22 @@ export function attachPermissionHandlers(
   )
 }
 
+/**
+ * The one page the main window may open in a window of its own, exactly as it is: the popout
+ * takes nothing from the query or the fragment, so neither is let through, not even an empty one.
+ */
+export function isPopoutUrl(target: WebTarget, url: string): boolean {
+  const next = URL.parse(url)
+  return (
+    !!next &&
+    isAllowedNavigation(target, url) &&
+    next.pathname === '/popout.html' &&
+    // The URL object hides an empty query or fragment, the string does not.
+    !next.href.includes('?') &&
+    !next.href.includes('#')
+  )
+}
+
 /** The defaults for every web contents the app ever creates. */
 export function hardenWebContents(
   contents: Pick<WebContents, 'on' | 'setWindowOpenHandler'>,
