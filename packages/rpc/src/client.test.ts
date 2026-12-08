@@ -9,8 +9,10 @@ const def = defineMethod({
   result: z.number(),
 })
 function setup() {
+  const logger = { warn: vi.fn(), error: vi.fn() }
   const callbacks = new Set<() => void>()
   const client = createRpcClient({
+    logger,
     timers: {
       setTimeout: (fn) => {
         callbacks.add(fn)
@@ -26,6 +28,7 @@ function setup() {
   const receive = (msg: unknown) => client.receive(JSON.stringify(msg))
   return {
     client,
+    logger,
     messages,
     attach,
     receive,
@@ -121,4 +124,21 @@ test('unsubscribe stops delivery and dispose rejects pending calls', async () =>
   const call = h.client.call(def, 1)
   h.client.dispose()
   await expect(call).rejects.toMatchObject({ code: 'unavailable' })
+})
+test('keeps the subscription when a listener throws', () => {
+  const h = setup()
+  h.attach()
+  const l = listener()
+  const cause = new Error('store failed')
+  l.snapshot.mockImplementation(() => {
+    throw cause
+  })
+  h.client.subscribe(topic, 1, l)
+  const sub = h.messages[0]?.id
+  h.receive({ type: 'snapshot', sub, seq: 1, data: 1 })
+  expect(h.logger.error).toHaveBeenCalledWith('RPC listener failed', { cause })
+  expect(h.messages).toHaveLength(1)
+  expect(l.end).not.toHaveBeenCalled()
+  h.receive({ type: 'delta', sub, seq: 2, data: 2 })
+  expect(l.delta).toHaveBeenCalledWith(2, 2)
 })

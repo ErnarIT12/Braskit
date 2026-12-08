@@ -132,20 +132,22 @@ export function createRpcClient(options: {
             return
           }
           if (msg.type === 'delta' && seq !== undefined && msg.seq <= seq) return
+          let deliver: () => void
           try {
             if (msg.type === 'delta') {
               const data = validate(def.delta, msg.data, 'internal')
-              seq = msg.seq
-              listener.delta(data, seq)
+              deliver = () => listener.delta(data, msg.seq)
             } else {
               const data = validate(def.snapshot, msg.data, 'internal')
-              seq = msg.seq
-              listener.snapshot(data, seq)
+              deliver = () => listener.snapshot(data, msg.seq)
             }
           } catch {
             unsubscribe()
             listener.end?.({ code: 'internal', message: 'Internal error' })
+            return
           }
+          seq = msg.seq
+          deliver()
         },
       })
       send()
