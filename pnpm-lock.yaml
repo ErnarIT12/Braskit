@@ -351,6 +351,9 @@ importers:
       '@braskit/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@braskit/rpc':
+        specifier: workspace:*
+        version: link:../../packages/rpc
       '@hono/node-server':
         specifier: 'catalog:'
         version: 2.1.11(hono@4.13.23)

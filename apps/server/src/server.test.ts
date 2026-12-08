@@ -1,18 +1,30 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { get, request } from 'node:http'
 import { once } from 'node:events'
-import { createServer } from 'node:net'
-import { afterEach, expect, test } from 'vitest'
+import { mkdir, mkdtemp, rm, rmdir, stat } from 'node:fs/promises'
+import { createServer, type Socket } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, test, vi } from 'vitest'
 import WebSocket from 'ws'
 import { startServer, type RunningServer, type StartServerOptions } from './server.ts'
 const servers: RunningServer[] = []
+const homes: string[] = []
+async function temporaryHome() {
+  const home = await mkdtemp(join(tmpdir(), 'braskit-'))
+  homes.push(home)
+  return home
+}
 async function start(options: Partial<StartServerOptions> = {}) {
-  const server = await startServer({ version: '0.0.0', ...options })
+  const home = options.home ?? (await temporaryHome())
+  const server = await startServer({ version: '0.0.0', ...options, home })
   servers.push(server)
   return server
 }
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.close()))
+  // Without retries: on Windows a handle left open by a closed server would make this fail.
+  await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })))
 })
 test('serves health on loopback', async () => {
   const server = await start()
@@ -114,19 +126,120 @@ test('shares the shutdown promise across repeated calls', async () => {
   expect(server.close()).toBe(closing)
 })
 
-test('ignores messages after welcome and keeps the socket open', async () => {
-  const server = await start()
+async function session(server: RunningServer) {
   const socket = await connect(server.wsUrl)
+  const welcome = nextMessage(socket)
   socket.send(hello(server.token))
-  expect(JSON.parse(await nextMessage(socket))).toMatchObject({ type: 'welcome' })
-  const replies: unknown[] = []
-  socket.on('message', (message) => replies.push(message))
-  socket.send(hello(server.token, 2))
-  const pong = once(socket, 'pong')
-  socket.ping()
-  await pong
-  expect(replies).toHaveLength(0)
-  expect(socket.readyState).toBe(WebSocket.OPEN)
+  expect(JSON.parse(await welcome)).toMatchObject({ type: 'welcome' })
+  async function ask(message: object) {
+    const reply = nextMessage(socket)
+    socket.send(JSON.stringify(message))
+    return JSON.parse(await reply) as unknown
+  }
+  const projects = () => ask({ type: 'subscribe', id: 1, topic: 'projects', params: {} })
+  return { socket, ask, projects }
+}
+const call = (id: number, method: string, input: object) => ({
+  type: 'call',
+  id,
+  method,
+  params: { commandId: randomUUID(), input },
+})
+test('serves the protocol after welcome', async () => {
+  const server = await start()
+  const client = await session(server)
+  expect(await client.projects()).toEqual({
+    type: 'snapshot',
+    sub: 1,
+    seq: 0,
+    data: { items: [] },
+  })
+})
+test.each([
+  { name: 'a second hello', frame: (token: string) => hello(token) },
+  { name: 'a binary frame', frame: () => Buffer.from('{}') },
+])('closes a session that sends $name with 4400', async ({ frame }) => {
+  const server = await start()
+  const client = await session(server)
+  const closing = closed(client.socket)
+  client.socket.send(frame(server.token))
+  expect(await closing).toEqual({ code: 4400 })
+})
+test('ignores what follows a binary frame', async () => {
+  const server = await start()
+  const client = await session(server)
+  const added = await client.ask(call(1, 'project.add', { path: await temporaryHome() }))
+  expect(added).toMatchObject({ ok: true })
+  const { projectId } = (added as { value: { projectId: string } }).value
+  const closing = closed(client.socket)
+  client.socket.send(Buffer.from('{}'))
+  client.socket.send(JSON.stringify(call(2, 'project.remove', { projectId })))
+  await closing
+  const next = await session(server)
+  expect(await next.projects()).toMatchObject({ data: { items: [{ id: projectId }] } })
+})
+test('closes sessions with 1001 on shutdown', async () => {
+  const server = await start()
+  const client = await session(server)
+  const closing = closed(client.socket)
+  await server.close()
+  expect(await closing).toEqual({ code: 1001 })
+})
+// A raw upgrade: a client that never answers the close frame, unlike the WebSocket client.
+function silentClient(url: string): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const upgrade = request(url, {
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': randomBytes(16).toString('base64'),
+      },
+    })
+    upgrade.on('upgrade', (_, socket: Socket) => resolve(socket))
+    upgrade.on('error', reject)
+    upgrade.end()
+  })
+}
+test('terminates a client that does not answer the close within 500 ms', async ({
+  onTestFinished,
+}) => {
+  const server = await start()
+  const socket = await silentClient(server.httpUrl + '/ws')
+  socket.on('error', () => {})
+  const terminate = vi.spyOn(WebSocket.prototype, 'terminate')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+    terminate.mockRestore()
+    socket.destroy()
+  })
+  const frame = once(socket, 'data')
+  const closing = server.close()
+  const [data] = (await frame) as [Buffer]
+  expect(data.readUInt8(0)).toBe(0x88)
+  expect(data.readUInt16BE(2)).toBe(1001)
+  await expect(connect(server.wsUrl)).rejects.toThrow('ECONNREFUSED')
+  await vi.advanceTimersByTimeAsync(499)
+  expect(terminate).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(terminate).toHaveBeenCalledOnce()
+  await closing
+  expect(vi.getTimerCount()).toBe(0)
+})
+test('releases the data directory when the port is busy', async () => {
+  const first = await start()
+  const home = await temporaryHome()
+  await expect(start({ home, port: first.port })).rejects.toMatchObject({ code: 'EADDRINUSE' })
+  await expect(stat(join(home, 'server.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await start({ home })
+})
+test('releases the data directory when server.json cannot be written', async () => {
+  const home = await temporaryHome()
+  await mkdir(join(home, 'server.json'))
+  await expect(start({ home })).rejects.toMatchObject({ syscall: 'rename' })
+  await rmdir(join(home, 'server.json'))
+  await start({ home })
 })
 test('rejects a binary first frame with 4400', async () => {
   const server = await start()

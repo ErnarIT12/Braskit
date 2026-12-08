@@ -11,7 +11,9 @@ test('publishes only the current instance until shutdown', async ({ onTestFinish
   const server = await startServer({ home, version: '0' })
   try {
     await removeServerInfo(home, 'another')
-    expect(await readdir(home)).toEqual([SERVER_INFO_FILE])
+    const names = await readdir(home)
+    expect(names).toContain(SERVER_INFO_FILE)
+    expect(names.filter((name) => name.endsWith('.tmp'))).toEqual([])
     const file = join(home, SERVER_INFO_FILE)
     expect(parseServerInfo(await readFile(file, 'utf8'))).toMatchObject({
       token: server.token,
@@ -22,5 +24,6 @@ test('publishes only the current instance until shutdown', async ({ onTestFinish
   } finally {
     await server.close()
   }
-  expect(await readdir(home)).toEqual([])
+  const left = await readdir(home)
+  expect(left.filter((name) => name.startsWith(SERVER_INFO_FILE))).toEqual([])
 })
