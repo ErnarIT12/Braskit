@@ -116,14 +116,17 @@ export function createRpcClient(options: {
         listener.end?.({ code: 'unavailable', message: 'Client disposed' })
         return unsubscribe
       }
-      let checked
+      let request: object
       try {
-        checked = validate(def.params, params, 'bad_request')
-      } catch {
-        listener.end?.({ code: 'bad_request', message: 'Invalid parameters' })
+        const checked = validate(def.params, params, 'bad_request')
+        request = { type: 'subscribe', topic: def.name, id, params: checked }
+        // Params that cannot be serialized must fail here, not on every later attach.
+        JSON.stringify(request)
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message.slice(0, 500) : ''
+        listener.end?.({ code: 'bad_request', message: message || 'Invalid parameters' })
         return unsubscribe
       }
-      const request = { type: 'subscribe', topic: def.name, id, params: checked }
       function send() {
         transmit(JSON.stringify({ ...request, resumeFrom: seq }))
       }
