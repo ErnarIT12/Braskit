@@ -1,5 +1,5 @@
 import type { TextFile, Violation } from './workspace.ts'
-const CYRILLIC_ALLOWED = ['README.ru.md']
+const CYRILLIC_ALLOWED = ['README.ru.md', 'packages/i18n/src/locales/ru.json']
 export function checkLanguage(files: TextFile[]): Violation[] {
   const violations: Violation[] = []
   for (const { path, text } of files) {
@@ -11,7 +11,7 @@ export function checkLanguage(files: TextFile[]): Violation[] {
           check: 'language',
           line: index + 1,
           message:
-            'Cyrillic text in a public file; public texts are English (only README.ru.md may be Russian)',
+            'Cyrillic text in a public file; public texts are English (only README.ru.md and the Russian locale may be Russian)',
         })
     }
   }
