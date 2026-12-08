@@ -240,6 +240,9 @@ catalogs:
     hono:
       specifier: 4.13.23
       version: 4.13.23
+    i18next:
+      specifier: 27.2.11
+      version: 27.2.11
     jsdom:
       specifier: 31.0.1
       version: 31.0.1
@@ -367,6 +370,9 @@ importers:
       '@braskit/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@braskit/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@braskit/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -423,6 +429,19 @@ importers:
       zod:
         specifier: 'catalog:'
         version: 4.6.7
+    devDependencies:
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0))
+
+  packages/i18n:
+    dependencies:
+      i18next:
+        specifier: 'catalog:'
+        version: 27.2.11(typescript@7.0.2)
     devDependencies:
       typescript:
         specifier: 'catalog:'
@@ -2345,6 +2364,15 @@ packages:
   html-encoding-sniffer@7.0.0:
     resolution: {integrity: sha512-UikN5yr7xsCDAq87Or5or0PAlD3HJJOKVzM05az588WnpDJ4Ux7a2A53Qi6gofGg2/EtvF/H4hCi/TXfCW4Y6w==}
     engines: {node: ^22.13.0 || >=24.0.0}
+
+  i18next@27.2.11:
+    resolution: {integrity: sha512-eVp93JFGHkDvTGnshSzDC+R3Vj1xx4F1Zj8q18CDbt9jeh/chIpKMTQ9Ho8oQTs0gJfJRkQtySk/eUVD2PsooQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      typescript: ^5 || ^6 || ^7
+    peerDependenciesMeta:
+      typescript:
+        optional: true
 
   is-alphabetical@2.0.1:
     resolution: {integrity: sha512-FWyyY60MeTNyeSRpkM2Iry0G9hpr7/9kD40mD/cGQEuilcZYS4okz8SN2Q6rLCJ8gbCt6fN+rC+6tMGS99LaxQ==}
@@ -4426,6 +4454,10 @@ snapshots:
       '@exodus/bytes': 1.16.0
     transitivePeerDependencies:
       - '@noble/hashes'
+
+  i18next@27.2.11(typescript@7.0.2):
+    optionalDependencies:
+      typescript: 7.0.2
 
   is-alphabetical@2.0.1: {}
 

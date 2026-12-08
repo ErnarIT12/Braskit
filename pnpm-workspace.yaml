@@ -30,6 +30,7 @@ catalog:
   electron: 45.6.1
   electron-vite: 6.0.0
   hono: 4.13.23
+  i18next: 27.2.11
   jsdom: 31.0.1
   lucide-react: 1.87.0
   oxfmt: 0.81.0
