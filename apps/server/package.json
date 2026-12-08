@@ -10,7 +10,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "dev": "node --watch src/main.ts serve --port 47821",
+    "dev": "node --watch src/main.ts serve --port 47821 --home ../../.braskit-dev --allow-origin http://127.0.0.1:5173 --print-login http://127.0.0.1:5173",
     "start": "node src/main.ts serve",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
