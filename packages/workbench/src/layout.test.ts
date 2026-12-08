@@ -142,3 +142,15 @@ test('leaves valid panels untouched', () => {
   expect(result.unavailable).toEqual([])
   expect(result.layout).toStrictEqual(layout)
 })
+
+test.each([
+  ['an array', Object.assign([], { version: 1 })],
+  ['null', null],
+  ['a primitive', 1],
+])('fails a migration that returns %s', (_name, returned) => {
+  const migrate = () => returned as unknown as Record<string, unknown>
+  expect(migrateLayout({ ...valid, version: 0 }, [{ from: 0, migrate }])).toEqual({
+    ok: false,
+    reason: 'migration_failed',
+  })
+})
