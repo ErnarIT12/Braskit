@@ -1,9 +1,10 @@
+import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { resolveHome } from '@braskit/server/home'
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session } from 'electron'
 import { handleAppProtocol, registerAppScheme } from './app-protocol.ts'
 import { createFileStorage, type FileStorage } from './client-storage.ts'
 import { createFolderPicker, registerIpc } from './ipc.ts'
@@ -17,7 +18,8 @@ import {
 } from './server-discovery.ts'
 import { ServerStartError, startServerProcess, type ServerProcess } from './server-process.ts'
 import {
-  isAllowedNavigation,
+  attachPermissionHandlers,
+  hardenWebContents,
   redactToken,
   rendererUrl,
   resolveWebTarget,
@@ -76,10 +78,6 @@ async function openMainWindow(target: WebTarget): Promise<void> {
   window.on('closed', () => {
     mainWindow = undefined
   })
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  window.webContents.on('will-navigate', (event) => {
-    if (!isAllowedNavigation(target, event.url)) event.preventDefault()
-  })
   // In development the web dev server may still be starting.
   const retryMs = target.kind === 'url' ? LOAD_TIMEOUT_MS : 0
   await loadRenderer(window, rendererUrl(target), retryMs)
@@ -106,6 +104,10 @@ async function start(): Promise<void> {
   const target = resolveWebTarget(process.env, distDir)
   const menu = buildMenuTemplate(process.platform, { dev: !app.isPackaged })
   Menu.setApplicationMenu(menu && Menu.buildFromTemplate(menu))
+  app.on('web-contents-created', (_event, contents) => hardenWebContents(contents, target))
+  attachPermissionHandlers(session.defaultSession, target, (line) =>
+    process.stderr.write(`${line}\n`),
+  )
   const servers = createServerManager({
     home: resolveHome({ env: process.env, cwd: process.cwd(), homedir: homedir() }),
     spawn: () => launchServer(serverArgs(target)),
@@ -130,6 +132,18 @@ async function start(): Promise<void> {
   } catch (error) {
     quitWithError('Braskit failed to load the interface', error)
   }
+}
+
+// A separate profile, for tests and development. It also gets its own single-instance lock,
+// so it has to be in place before that lock is requested.
+const userDataDir = process.env.BRASKIT_USER_DATA_DIR
+if (userDataDir) {
+  const dir = resolve(userDataDir)
+  // setPath throws for a directory that does not exist.
+  mkdirSync(dir, { recursive: true })
+  app.setPath('userData', dir)
+  // Without this, Chromium would keep its caches in the default profile.
+  app.setPath('sessionData', dir)
 }
 
 // Electron accepts scheme privileges only before it is ready.
