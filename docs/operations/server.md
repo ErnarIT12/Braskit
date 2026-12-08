@@ -34,15 +34,49 @@ Use a directory that holds nothing else, because the server restricts its permis
 - On Linux and macOS, it removes access for the group and for other users.
 - On Windows, the first start removes inherited permissions and grants access to your account and the system account only. A `.braskit-home` file records that this was done.
 
+### Contents
+
+- `state.sqlite` holds the server's state, such as your projects. The server keeps the database locked while it runs, so other programs cannot read it.
+- `state.sqlite-wal` sits next to it while the server runs. A clean shutdown removes it. After a crash it stays and may hold changes that are not in `state.sqlite` yet, so do not delete it. To copy the state, stop the server first and copy both files if both are there.
+- `logs/server.log` and `logs/server.prev.log` are the [logs](#logs).
+- `server.json` describes the running server. See [server.json](#serverjson).
+
+### Logs
+
+The server writes its log entries to standard error and to `logs/server.log`. When a server writes its first entry, the previous `server.log` becomes `server.prev.log` and replaces the older one. A server that is refused because the directory is in use writes no entry, so it does not rotate the files.
+
+The file holds log entries only. The login link from `--print-login`, and a crash reported by Node.js itself, appear on standard error alone.
+
+The server does not log the token. The logger also writes `[redacted]` in place of:
+
+- the token of the running server, wherever it appears in an entry: in the message, in the details, and in the message, stack and cause of an error;
+- the value of any field in the details whose name contains `token`, `authorization`, `secret`, `password` or `cookie`;
+- the value of an `Authorization`, `Cookie` or `Set-Cookie` header that appears in text: to the end of the line, or to the closing quote when the value is quoted;
+- the word after `Bearer`;
+- the word after `=` or `:` when the text before it ends in `token`, `secret`, `password`, `cookie` or `authorization`, such as `access_token=...` or `"password":"..."`. A phrase such as `Invalid token: x` is cut too, because it looks the same. `tokenizer: x` is not.
+
+Apart from the token of the server itself, a string is never recognized by its shape. Other secrets are found by the words next to them, so a secret written without such a word stays in the log. The log also contains local paths, such as the data directory, which often include your user name. Read a log before you attach it to a bug report.
+
 ## server.json
 
 A running server describes itself in `server.json` in the data directory, so that local clients can find it. The file holds the addresses, the port, the process ID, the protocol and server versions, the start time, an instance ID and the token. It is private to your account (and, on Windows, the system account). Do not copy it into bug reports.
 
-The server removes the file when it shuts down cleanly. A file left behind by a crashed or forcibly ended process is stale; check the process ID it records. A second server started on the same directory replaces the file.
+One data directory serves one server at a time. A second server started on the same directory does not start: it writes `Another Braskit server is using <file>` to standard error and exits with code 3. It does not touch the `server.json` of the running server.
+
+The server removes the file when it shuts down cleanly. A file left behind by a crashed or forcibly ended process is stale, so a client should check that the process ID it records is still running. You do not need to delete it: the lock on the database ends with the process, and the next server replaces the file.
 
 ## Shutting down
 
-Press Ctrl+C, or send `SIGINT` or `SIGTERM`. Windows ends a process at once on `SIGTERM` sent by another program, so a parent process should start the server with `--lifeline stdin` and close its standard input instead. The desktop app does this. A shutdown that takes longer than four seconds ends with exit code 1.
+Press Ctrl+C, or send `SIGINT` or `SIGTERM`. Windows ends a process at once on `SIGTERM` sent by another program, so a parent process should start the server with `--lifeline stdin` and close its standard input instead. The desktop app does this.
+
+## Exit codes
+
+| Code | Meaning                                                                              |
+| ---- | ------------------------------------------------------------------------------------ |
+| 0    | The server shut down cleanly.                                                        |
+| 1    | The server could not start, or its shutdown failed or took longer than four seconds. |
+| 2    | The command line is invalid.                                                         |
+| 3    | Another server is using the data directory.                                          |
 
 ## Developing the web client
 
