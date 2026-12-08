@@ -17,6 +17,11 @@ test('allows inline styles, which the interface libraries insert, and nothing el
   expect(directive('style-src')).toBe("style-src 'self' 'unsafe-inline'")
   expect(PRODUCTION_CSP.match(/unsafe-inline/g)).toHaveLength(1)
 })
+test('connects only to loopback sources that browsers accept', () => {
+  // Chromium rejects IPv6 literals in a source list.
+  expect(directive('connect-src')).toBe('connect-src ws://127.0.0.1:* ws://localhost:*')
+  expect(PRODUCTION_CSP).not.toMatch(/[[\]]/)
+})
 test('keeps head attributes and injects a custom policy first', () => {
   expect(injectCsp('<head lang="en"><title>Braskit</title>', "default-src 'none'")).toBe(
     `<head lang="en"><meta http-equiv="Content-Security-Policy" content="default-src 'none'"><title>Braskit</title>`,
