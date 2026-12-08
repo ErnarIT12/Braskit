@@ -45,7 +45,8 @@ export function migrateLayout(
     if (!step) return { ok: false, reason: 'migration_failed' }
     try {
       current = step.migrate(current)
-      if (current.version !== from + 1) return { ok: false, reason: 'migration_failed' }
+      if (!isRecord(current) || current.version !== from + 1)
+        return { ok: false, reason: 'migration_failed' }
     } catch {
       return { ok: false, reason: 'migration_failed' }
     }
