@@ -1,4 +1,4 @@
-import { APP_ORIGIN, type Endpoint } from '@braskit/contracts'
+import { APP_ORIGIN } from '@braskit/contracts'
 import { isAppUrl } from './app-protocol.ts'
 
 export type WebTarget = { kind: 'url'; url: string } | { kind: 'app'; distDir: string }
@@ -15,14 +15,11 @@ export function resolveWebTarget(env: NodeJS.ProcessEnv, distDir: string): WebTa
   return url ? { kind: 'url', url } : { kind: 'app', distDir }
 }
 
-export function rendererUrl(target: WebTarget, endpoint: Endpoint): string {
-  const url = new URL(target.kind === 'url' ? target.url : `${APP_ORIGIN}/index.html`)
-  url.searchParams.set('server', endpoint.wsUrl)
-  url.hash = new URLSearchParams({ token: endpoint.token }).toString()
-  return url.href
+export function rendererUrl(target: WebTarget): string {
+  return new URL(target.kind === 'url' ? target.url : `${APP_ORIGIN}/index.html`).href
 }
 
-/** Electron quotes the page URL in its load errors, which end up in dialogs. */
+/** Keeps a token out of dialogs, which quote page URLs and server output. */
 export function redactToken(text: string): string {
   return text.replace(/#token=[^\s'"]*/g, '#token=[redacted]')
 }

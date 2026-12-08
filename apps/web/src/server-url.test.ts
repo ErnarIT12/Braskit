@@ -78,38 +78,82 @@ function fakeStorage(entries: [string, string][] = []) {
     setItem: (key: string, value: string) => void values.set(key, value),
   }
 }
-test('takes the token from the fragment and keeps it for reloads', () => {
+test('takes the token from the fragment and keeps it for reloads', async () => {
   const storage = fakeStorage([['braskit.token', 'stale']])
-  expect(resolveEndpoint({ search: '', hash: '#token=' + token, storage })).toEqual({
+  await expect(resolveEndpoint({ search: '', hash: '#token=' + token, storage })).resolves.toEqual({
     ok: true,
     url,
     token,
   })
   expect([...storage.values]).toEqual([['braskit.token', token]])
 })
-test.each(['', '#', '#token=', '#section'])('falls back to the stored token for "%s"', (hash) => {
-  const storage = fakeStorage([['braskit.token', token]])
-  expect(resolveEndpoint({ search: '', hash, storage })).toEqual({ ok: true, url, token })
-  expect([...storage.values]).toEqual([['braskit.token', token]])
+test.each(['', '#', '#token=', '#section'])(
+  'falls back to the stored token for "%s"',
+  async (hash) => {
+    const storage = fakeStorage([['braskit.token', token]])
+    await expect(resolveEndpoint({ search: '', hash, storage })).resolves.toEqual({
+      ok: true,
+      url,
+      token,
+    })
+    expect([...storage.values]).toEqual([['braskit.token', token]])
+  },
+)
+test('asks for a token when there is none', async () => {
+  await expect(resolveEndpoint({ search: '', hash: '', storage: fakeStorage() })).resolves.toEqual(
+    missing,
+  )
 })
-test('asks for a token when there is none', () => {
-  expect(resolveEndpoint({ search: '', hash: '', storage: fakeStorage() })).toEqual(missing)
-})
-test('uses the endpoint from the query or the environment', () => {
+test('uses the endpoint from the query or the environment', async () => {
   const storage = fakeStorage([['braskit.token', token]])
   const envUrl = 'ws://localhost:1/ws'
-  expect(resolveEndpoint({ search: '', hash: '', envUrl, storage })).toMatchObject({ url: envUrl })
-  expect(
+  await expect(resolveEndpoint({ search: '', hash: '', envUrl, storage })).resolves.toMatchObject({
+    url: envUrl,
+  })
+  await expect(
     resolveEndpoint({ search: '?server=ws://[::1]:2/ws', hash: '', envUrl, storage }),
-  ).toMatchObject({ url: 'ws://[::1]:2/ws' })
+  ).resolves.toMatchObject({ url: 'ws://[::1]:2/ws' })
 })
-test('refuses a foreign server before the token is read or stored', () => {
+test('refuses a foreign server before the token is read or stored', async () => {
   const storage = { getItem: vi.fn(() => token), setItem: vi.fn() }
   const search = '?server=ws://evil.example/ws'
-  expect(resolveEndpoint({ search, hash: '#token=' + token, storage })).toEqual({
+  await expect(resolveEndpoint({ search, hash: '#token=' + token, storage })).resolves.toEqual({
     ok: false,
     error: 'Refusing non-loopback server URL: ws://evil.example/ws',
   })
   expect(storage.setItem).not.toHaveBeenCalled()
   expect(storage.getItem).not.toHaveBeenCalled()
+})
+
+const bridged = { wsUrl: 'ws://127.0.0.1:5000/ws', token: 'b'.repeat(43) }
+const untouched = () => ({ getItem: vi.fn(() => token), setItem: vi.fn() })
+test('takes the address and the token from the desktop bridge, not from the page URL', async () => {
+  const storage = untouched()
+  const bridge = { connection: vi.fn(async () => bridged) }
+  const search = '?server=ws://localhost:1/ws'
+  await expect(
+    resolveEndpoint({ search, hash: '#token=' + token, envUrl: url, storage, bridge }),
+  ).resolves.toEqual({ ok: true, url: bridged.wsUrl, token: bridged.token })
+  expect(bridge.connection).toHaveBeenCalledTimes(1)
+  expect(storage.getItem).not.toHaveBeenCalled()
+  expect(storage.setItem).not.toHaveBeenCalled()
+})
+test('refuses a foreign server from the bridge', async () => {
+  const bridge = { connection: async () => ({ ...bridged, wsUrl: 'ws://evil.example/ws' }) }
+  await expect(
+    resolveEndpoint({ search: '', hash: '', storage: untouched(), bridge }),
+  ).resolves.toEqual({
+    ok: false,
+    error: 'Refusing non-loopback server URL: ws://evil.example/ws',
+  })
+})
+test('reports a desktop app that cannot provide a server', async () => {
+  const bridge = {
+    connection: async (): Promise<typeof bridged> => {
+      throw new Error('internal detail')
+    },
+  }
+  await expect(
+    resolveEndpoint({ search: '', hash: '', storage: untouched(), bridge }),
+  ).resolves.toEqual({ ok: false, error: 'The desktop app could not provide a Braskit server' })
 })
