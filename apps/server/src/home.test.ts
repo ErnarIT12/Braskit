@@ -26,6 +26,29 @@ test.for([
   ])
   expect(files.every((file) => win32.isAbsolute(file))).toBe(true)
 })
+// The marker means "already protected", so a failed attempt must not leave one behind.
+test('does not mark the directory when the owner is unknown', async ({ onTestFinished }) => {
+  const dir = await mkdtemp(join(tmpdir(), 'braskit-'))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
+  const run = vi.fn(async () => 'no security identifier here\r\n')
+  await expect(ensurePrivateDir(dir, { platform: 'win32', run })).rejects.toThrow(
+    'Unable to identify home directory owner',
+  )
+  expect(run).toHaveBeenCalledOnce()
+  await expect(stat(join(dir, '.braskit-home'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+test('does not mark the directory when icacls fails', async ({ onTestFinished }) => {
+  const dir = await mkdtemp(join(tmpdir(), 'braskit-'))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
+  const run = async (_file: string, args: string[]) => {
+    if (args.includes('/user')) return '"host\\user","S-1-5-21-1-2-3-1001"\r\n'
+    throw new Error('Access is denied')
+  }
+  await expect(ensurePrivateDir(dir, { platform: 'win32', run })).rejects.toThrow(
+    'Access is denied',
+  )
+  await expect(stat(join(dir, '.braskit-home'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
 test('resolves home against the caller working directory', () => {
   const cwd = resolve('work'),
     homedir = resolve('user')
