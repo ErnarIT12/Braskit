@@ -1,21 +1,26 @@
 import { randomUUID } from 'node:crypto'
 import { EventEmitter, on, once } from 'node:events'
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   PROTOCOL_VERSION,
   addProject,
+  parseServerInfo,
   projectsTopic,
   removeProject,
   renameProject,
   type CollectionDelta,
   type Project,
 } from '@braskit/contracts'
+import { createEventCore, projectsModule } from '@braskit/core'
 import { createRpcClient, type RpcClient } from '@braskit/rpc'
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import WebSocket from 'ws'
+import { inspectProjectHandler } from './projects/inspect.ts'
 import { startServer, type RunningServer } from './server.ts'
+import { StateLockedError, openStateDatabase } from './storage/database.ts'
+import { createSqliteStorage } from './storage/sqlite-storage.ts'
 
 let root: string
 let home: string
@@ -173,4 +178,64 @@ test('applies a command once when the connection drops before the result', async
   expect(await projects.delta()).toEqual(inspected)
   expect(await result).toEqual({ position: 2, projectId: added.upsert[0]?.id })
   expect((await watch((await connect()).client)).snapshot.items).toHaveLength(1)
+})
+
+async function restart() {
+  await server.close()
+  server = await startServer({ home, version: '0' })
+}
+
+test('keeps projects and command outcomes across a restart', async () => {
+  const path = await folder()
+  const request = command({ path }, randomUUID())
+  const before = await connect()
+  const projects = await watch(before.client)
+  const ack = await before.client.call(addProject, request)
+  await projects.delta()
+  const [inspected] = (await projects.delta()).upsert
+  await restart()
+  const after = await connect()
+  expect((await watch(after.client)).snapshot).toEqual({ items: [inspected] })
+  expect(await after.client.call(addProject, request)).toEqual(ack)
+})
+
+test('writes off an inspection that a previous process left running', async () => {
+  const path = await folder()
+  await server.close()
+  // What a process that died during an inspection leaves behind: a claimed outbox row.
+  const state = openStateDatabase(join(home, 'state.sqlite'))
+  const storage = createSqliteStorage(state.db)
+  const core = createEventCore({
+    storage,
+    modules: [projectsModule],
+    clock: { now: () => Date.now() },
+    newId: randomUUID,
+  })
+  core.execute({
+    id: randomUUID(),
+    type: 'project.add',
+    payload: { path, pathKey: path, name: 'Interrupted' },
+    actor: { kind: 'user', id: 'test' },
+  })
+  expect(storage.claimEffects({ now: Date.now(), limit: 1 })).toHaveLength(1)
+  state.close()
+  const run = vi.spyOn(inspectProjectHandler, 'run')
+  try {
+    server = await startServer({ home, version: '0' })
+    const { client } = await connect()
+    expect((await watch(client)).snapshot.items).toMatchObject([
+      { inspection: { status: 'error', message: 'Inspection was interrupted' } },
+    ])
+    expect(run).not.toHaveBeenCalled()
+  } finally {
+    run.mockRestore()
+  }
+})
+
+test('refuses a second server on the same data directory', async () => {
+  await expect(startServer({ home, version: '0' })).rejects.toBeInstanceOf(StateLockedError)
+  const info = parseServerInfo(await readFile(join(home, 'server.json'), 'utf8'))
+  expect(info?.instanceId).toBe(server.instanceId)
+  const { client } = await connect()
+  expect((await watch(client)).snapshot).toEqual({ items: [] })
 })
