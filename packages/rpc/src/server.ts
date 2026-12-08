@@ -55,8 +55,26 @@ export function createRpcServer(options: {
     publish: hub.publish,
     connect(connection, session) {
       let open = true
+      function closeConnection(code: number, reason: string) {
+        try {
+          connection.close(code, reason)
+        } catch (cause) {
+          options.logger?.warn('RPC close failed', { cause })
+        }
+      }
       function send(message: RpcServerMessage) {
-        if (open) connection.send(JSON.stringify(message))
+        if (!open) return
+        // Outside the try: a value that cannot be serialized is the handler's failure,
+        // reported by the caller. Only the transport costs the connection.
+        const text = JSON.stringify(message)
+        try {
+          connection.send(text)
+        } catch (cause) {
+          // The stream now has a gap, so drop the connection and let the client resume.
+          options.logger?.error('RPC send failed', { cause })
+          close()
+          closeConnection(1011, 'Internal error')
+        }
       }
       async function call(msg: Extract<RpcClientMessage, { type: 'call' }>) {
         try {
@@ -83,7 +101,7 @@ export function createRpcServer(options: {
         const msg = decodeRpcClientMessage(text)
         if (!msg) {
           close()
-          connection.close(WS_CLOSE_BAD_MESSAGE, 'Malformed message')
+          closeConnection(WS_CLOSE_BAD_MESSAGE, 'Malformed message')
           return
         }
         if (msg.type === 'call') void call(msg)
