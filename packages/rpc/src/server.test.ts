@@ -14,9 +14,14 @@ function wire() {
     },
     disconnect = () => {}
   const messages: RpcServerMessage[] = []
+  const waiting: ((message: RpcServerMessage) => void)[] = []
   const close = vi.fn()
   const connection: RpcConnection = {
-    send: (text) => messages.push(JSON.parse(text)),
+    send: (text) => {
+      const message: RpcServerMessage = JSON.parse(text)
+      messages.push(message)
+      waiting.shift()?.(message)
+    },
     close,
     onMessage: (fn) => {
       receive = fn
@@ -29,6 +34,8 @@ function wire() {
     connection,
     messages,
     close,
+    // Resolves on the next send. Ask before triggering it: some replies are synchronous.
+    next: () => new Promise<RpcServerMessage>((resolve) => waiting.push(resolve)),
     raw: (text: string) => receive(text),
     send: (value: unknown) => receive(JSON.stringify(value)),
     disconnect: () => disconnect(),
@@ -43,31 +50,55 @@ const def = defineMethod({
 const session: SessionInfo = { id: 's', scopes: ['read'] }
 function setup(handler: MethodHandler) {
   const link = wire()
-  createRpcServer({ methods: [handler], topics: [], position: () => 0 }).connect(
+  const logger = { warn: vi.fn(), error: vi.fn() }
+  createRpcServer({ methods: [handler], topics: [], position: () => 0, logger }).connect(
     link.connection,
     session,
   )
-  return link
+  return { ...link, logger }
 }
 const call = { type: 'call', id: 1, method: 'echo', params: 'x' }
 test('scope precedes parameter validation', async () => {
   const link = setup(method({ ...def, scope: 'write', params: z.number() }, () => 'ok'))
+  const reply = link.next()
   link.send(call)
-  await Promise.resolve()
-  expect(link.messages[0]).toMatchObject({ error: { code: 'forbidden' } })
+  expect(await reply).toMatchObject({ error: { code: 'forbidden' } })
 })
-test('validates results', async () => {
+test('rejects unknown methods', async () => {
+  const link = setup(method(def, () => 'ok'))
+  const reply = link.next()
+  link.send({ ...call, method: 'missing' })
+  expect(await reply).toMatchObject({ id: 1, ok: false, error: { code: 'unknown_method' } })
+})
+test('names invalid fields of object params within the message limit', async () => {
+  const params = z.object({ filter: z.record(z.string(), z.number()) })
+  const link = setup(method({ ...def, params }, () => 'ok'))
+  const filter = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`field${i}`, 'x']))
+  const reply = link.next()
+  link.send({ ...call, params: { filter } })
+  const message = await reply
+  expect(message).toMatchObject({
+    error: { code: 'bad_request', message: expect.stringContaining('filter.field0: ') },
+  })
+  expect(message).toHaveProperty('error.message.length', 500)
+})
+test('validates results and logs the failure', async () => {
   const link = setup(method(def, () => ''))
+  const reply = link.next()
   link.send(call)
-  await vi.waitFor(() => expect(link.messages[0]).toMatchObject({ error: { code: 'internal' } }))
+  expect(await reply).toMatchObject({ error: { code: 'internal' } })
+  expect(link.logger.error).toHaveBeenCalledWith('RPC call failed', {
+    cause: expect.any(RpcFailure),
+  })
 })
 test('rejects deeply nested params and keeps processing calls', async () => {
   const link = setup(method(def, () => 'ok'))
+  const replies = Promise.all([link.next(), link.next()])
   link.raw(
     '{"type":"call","id":1,"method":"echo","params":' + '['.repeat(10000) + ']'.repeat(10000) + '}',
   )
   link.send(call)
-  await vi.waitFor(() => expect(link.messages).toHaveLength(2))
+  await replies
   expect(link.messages).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ error: expect.objectContaining({ code: 'bad_request' }) }),
@@ -78,31 +109,39 @@ test('rejects deeply nested params and keeps processing calls', async () => {
 })
 test('drops late responses', async () => {
   const pending = Promise.withResolvers<string>()
-  const link = setup(method(def, () => pending.promise))
-  link.send(call)
-  link.disconnect()
-  pending.resolve('ok')
-  await pending.promise
-  await Promise.resolve()
-  expect(link.messages).toEqual([])
+  const handler = method(def, (params) => (params === 'slow' ? pending.promise : 'ok'))
+  const server = createRpcServer({ methods: [handler], topics: [], position: () => 0 })
+  const gone = wire(),
+    witness = wire()
+  server.connect(gone.connection, session)
+  server.connect(witness.connection, session)
+  gone.send({ ...call, params: 'slow' })
+  gone.disconnect()
+  pending.resolve('late')
+  // Calls with ready results finish in order, so this reply comes after the late one.
+  const reply = witness.next()
+  witness.send(call)
+  await reply
+  expect(gone.messages).toEqual([])
 })
 test.each([
   [
     new RpcFailure('rejected', 'Project already added', { reason: 'project_path_exists' }),
     { code: 'rejected', message: 'Project already added', data: { reason: 'project_path_exists' } },
+    false,
   ],
-  [new Error('boom C:/secret'), { code: 'internal', message: 'Internal error' }],
-  [new RpcFailure('internal', 'C:/secret'), { code: 'internal', message: 'Internal error' }],
-] as const)('maps handler errors', async (cause, error) => {
+  [new Error('boom C:/secret'), { code: 'internal', message: 'Internal error' }, true],
+  [new RpcFailure('internal', 'C:/secret'), { code: 'internal', message: 'Internal error' }, true],
+] as const)('maps handler errors', async (cause, error, logged) => {
   const link = setup(
     method(def, () => {
       throw cause
     }),
   )
+  const reply = link.next()
   link.send(call)
-  await vi.waitFor(() =>
-    expect(link.messages).toEqual([{ type: 'result', id: 1, ok: false, error }]),
-  )
+  expect(await reply).toEqual({ type: 'result', id: 1, ok: false, error })
+  expect(link.logger.error.mock.calls).toEqual(logged ? [['RPC call failed', { cause }]] : [])
 })
 test('closes malformed input', () => {
   const link = setup(method(def, () => 'ok'))
