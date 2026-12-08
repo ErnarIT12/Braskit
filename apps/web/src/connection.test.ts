@@ -3,7 +3,9 @@ import pkg from '../package.json' with { type: 'json' }
 import { openConnection, reduceConnection, type ConnectionState } from './connection.ts'
 const start: ConnectionState = { status: 'connecting' }
 const server = { name: 'braskit-server', version: '0.0.0' }
-const welcome = JSON.stringify({ type: 'welcome', protocol: 1, server })
+const session = { id: 'session-1', scopes: ['read'] }
+const welcome = JSON.stringify({ type: 'welcome', protocol: 1, server, session })
+const token = 'x'.repeat(43)
 const failed = { status: 'failed', message: 'Cannot reach the Braskit server' }
 test('accepts welcome and reports subsequent closure', () => {
   const state = reduceConnection(start, { type: 'message', raw: welcome })
@@ -23,6 +25,17 @@ test('preserves negotiation errors through closure', () => {
   const state = reduceConnection(start, { type: 'message', raw })
   expect(state).toEqual({ status: 'incompatible', message: 'Unsupported protocol', supported: [1] })
   expect(reduceConnection(state, { type: 'close', code: 4426 })).toBe(state)
+})
+test('reports a rejected token through the closure that follows', () => {
+  const raw = JSON.stringify({
+    type: 'error',
+    code: 'unauthorized',
+    message: 'Invalid token',
+    supported: [1],
+  })
+  const state = reduceConnection(start, { type: 'message', raw })
+  expect(state).toEqual({ status: 'unauthorized', message: 'Invalid token' })
+  expect(reduceConnection(state, { type: 'close', code: 4401 })).toBe(state)
 })
 test('rejects malformed messages', () =>
   expect(reduceConnection(start, { type: 'message', raw: 'nope' })).toEqual({
@@ -84,15 +97,14 @@ function mockConnection() {
     },
   )
   const onState = vi.fn()
-  const cleanup = openConnection(
-    'ws://localhost/ws',
-    onState,
-    Socket as unknown as typeof WebSocket,
-  )
-  return { socket, onState, cleanup }
+  const endpoint = { url: 'ws://localhost/ws', token }
+  const cleanup = openConnection(endpoint, onState, Socket as unknown as typeof WebSocket)
+  return { Socket, socket, onState, cleanup }
 }
-test('announces connecting and sends the versioned hello on open', () => {
-  const { socket, onState } = mockConnection()
+test('announces connecting and sends the versioned hello with the token on open', () => {
+  const { Socket, socket, onState } = mockConnection()
+  // The token travels in the first message only, never in the URL.
+  expect(Socket.mock.calls).toEqual([['ws://localhost/ws']])
   expect(onState.mock.calls).toEqual([[start]])
   expect(socket.send).not.toHaveBeenCalled()
   socket.onopen?.()
@@ -100,6 +112,7 @@ test('announces connecting and sends the versioned hello on open', () => {
   expect(socket.send).toHaveBeenCalledWith(
     JSON.stringify({
       type: 'hello',
+      token,
       protocol: 1,
       client: { name: 'braskit-web', version: pkg.version },
     }),
@@ -120,7 +133,8 @@ test('reports a socket constructor failure', () => {
     }
   }
   const onState = vi.fn()
-  openConnection('ws://localhost/ws', onState, BrokenSocket as unknown as typeof WebSocket)
+  const endpoint = { url: 'ws://localhost/ws', token }
+  openConnection(endpoint, onState, BrokenSocket as unknown as typeof WebSocket)
   expect(onState.mock.calls).toEqual([[start], [failed]])
 })
 test('clears listeners and closes on cleanup', () => {

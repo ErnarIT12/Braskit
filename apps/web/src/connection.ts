@@ -1,8 +1,10 @@
 import { decodeServerMessage, PROTOCOL_VERSION, type ClientHello } from '@braskit/contracts'
+import type { ServerEndpoint } from './server-url.ts'
 export type ConnectionState =
   | { status: 'connecting' }
   | { status: 'connected'; server: { name: string; version: string }; protocol: number }
   | { status: 'incompatible'; message: string; supported: number[] }
+  | { status: 'unauthorized'; message: string }
   | { status: 'failed'; message: string }
   | { status: 'closed'; code: number }
 export type ConnectionEvent =
@@ -21,10 +23,11 @@ export function reduceConnection(state: ConnectionState, event: ConnectionEvent)
     return { status: 'connected', server: message.server, protocol: message.protocol }
   if (message.code === 'protocol_mismatch')
     return { status: 'incompatible', message: message.message, supported: message.supported }
+  if (message.code === 'unauthorized') return { status: 'unauthorized', message: message.message }
   return { status: 'failed', message: message.message }
 }
 export function openConnection(
-  url: string,
+  { url, token }: ServerEndpoint,
   onState: (state: ConnectionState) => void,
   WebSocketImpl: typeof WebSocket = WebSocket,
 ): () => void {
@@ -46,6 +49,7 @@ export function openConnection(
   socket.onopen = () => {
     const hello: ClientHello = {
       type: 'hello',
+      token,
       protocol: PROTOCOL_VERSION,
       client: { name: 'braskit-web', version: __BRASKIT_WEB_VERSION__ },
     }

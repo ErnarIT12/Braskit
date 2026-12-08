@@ -1,27 +1,34 @@
 import { useEffect, useMemo, useState } from 'react'
-import { resolveServerUrl } from './server-url.ts'
+import { resolveEndpoint } from './server-url.ts'
 import { openConnection, type ConnectionState } from './connection.ts'
 const labels = {
   connecting: 'Connecting…',
   connected: 'Connected',
   incompatible: 'Incompatible server',
+  unauthorized: 'Unauthorized',
   failed: 'Connection failed',
   closed: 'Disconnected',
 }
+function readEndpoint() {
+  const { pathname, search, hash } = window.location
+  const endpoint = resolveEndpoint({
+    search,
+    hash,
+    envUrl: import.meta.env.VITE_BRASKIT_SERVER_URL,
+    storage: window.sessionStorage,
+  })
+  // The token must not stay in the address bar or the history.
+  if (new URLSearchParams(hash.slice(1)).has('token'))
+    window.history.replaceState(window.history.state, '', pathname + search)
+  return endpoint
+}
 export function App() {
-  const endpoint = useMemo(
-    () =>
-      resolveServerUrl({
-        search: window.location.search,
-        envUrl: import.meta.env.VITE_BRASKIT_SERVER_URL,
-      }),
-    [],
-  )
+  const endpoint = useMemo(readEndpoint, [])
   const [state, setState] = useState<ConnectionState>(() =>
     endpoint.ok ? { status: 'connecting' } : { status: 'failed', message: endpoint.error },
   )
   useEffect(() => {
-    if (endpoint.ok) return openConnection(endpoint.url, setState)
+    if (endpoint.ok) return openConnection(endpoint, setState)
   }, [endpoint])
   return (
     <main>
@@ -34,9 +41,7 @@ export function App() {
               {state.server.name} {state.server.version} · protocol {state.protocol}
             </p>
           )}
-          {(state.status === 'incompatible' || state.status === 'failed') && (
-            <p data-testid="connection-detail">{state.message}</p>
-          )}
+          {'message' in state && <p data-testid="connection-detail">{state.message}</p>}
         </div>
       </section>
     </main>
