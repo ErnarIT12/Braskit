@@ -7,6 +7,7 @@ export type CommandOutcome =
   | { status: 'rejected'; code: string; message: string; duplicate: boolean }
 export type CommitBatch = { position: number; events: StoredEvent[]; ops: CollectionOp[] }
 export interface EventCore {
+  findOutcome(commandId: string, type: string): CommandOutcome | null
   execute(command: CommandInput): CommandOutcome
   position(): number
 }
@@ -20,7 +21,23 @@ export function createEventCore(options: {
   const { storage, modules, clock, newId } = options
   const commands = new Map(modules.flatMap((m) => Object.entries(m.commands)))
   const schemas = new Map(modules.flatMap((m) => Object.entries(m.events)))
+  function findOutcome(commandId: string, type: string): CommandOutcome | null {
+    const r = storage.findReceipt(commandId)
+    if (!r) return null
+    if (r.type !== type)
+      return {
+        status: 'rejected',
+        code: 'duplicate_command_id',
+        message: 'Command ID belongs to another command type',
+        duplicate: true,
+      }
+    return r.outcome === 'accepted'
+      ? { status: 'accepted', position: r.position, result: r.result, duplicate: true }
+      : { status: 'rejected', code: r.code, message: r.message, duplicate: true }
+  }
   function execute({ id, type, payload, actor }: CommandInput): CommandOutcome {
+    const previous = findOutcome(id, type)
+    if (previous) return previous
     const spec = commands.get(type)
     if (!spec)
       return {
@@ -67,5 +84,5 @@ export function createEventCore(options: {
       return { status: 'accepted', position, result, duplicate: false }
     })
   }
-  return { execute, position: () => storage.position() }
+  return { findOutcome, execute, position: () => storage.position() }
 }
