@@ -1,3 +1,5 @@
+import { isAllowedHost, isAllowedOrigin } from './auth/origin.ts'
+import { APP_ORIGIN } from '@braskit/contracts'
 import { randomUUID } from 'node:crypto'
 import { createLaunchToken, tokensEqual } from './auth/token.ts'
 import { WebSocketServer } from 'ws'
@@ -10,6 +12,7 @@ import { createApp } from './http.ts'
 import { isLoopbackHost, refuseHost } from './loopback.ts'
 
 export type StartServerOptions = {
+  allowedOrigins?: string[]
   token?: string
   host?: string
   port?: number
@@ -28,7 +31,19 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   const { host = '127.0.0.1', port = 0, version } = options
   if (!isLoopbackHost(host)) throw new Error(refuseHost(host))
   const address = host === 'localhost' ? '127.0.0.1' : host
-  const server = createServer(getRequestListener(createApp(version).fetch))
+  const listener = getRequestListener(createApp(version).fetch)
+  let boundPort = 0
+  const origins = [APP_ORIGIN, ...(options.allowedOrigins ?? [])]
+  function permitted(headers: import('node:http').IncomingHttpHeaders) {
+    return isAllowedHost(headers.host, boundPort) && isAllowedOrigin(headers.origin, origins)
+  }
+  const server = createServer({ requireHostHeader: false }, (req, res) => {
+    if (!permitted(req.headers)) {
+      res.writeHead(403).end()
+      return
+    }
+    void listener(req, res)
+  })
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 })
   const token = options.token ?? createLaunchToken()
   const instanceId = randomUUID()
@@ -40,6 +55,11 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     helloTimeoutMs: options.helloTimeoutMs ?? 5000,
   })
   server.on('upgrade', (request, socket, head) => {
+    if (!permitted(request.headers)) {
+      socket.on('error', () => socket.destroy())
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+      return
+    }
     if (request.url?.split('?')[0] !== WS_PATH) {
       socket.on('error', () => socket.destroy())
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
@@ -56,6 +76,9 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   }
   const bound = server.address()
   if (!bound || typeof bound === 'string') throw new Error('Missing server address')
+  boundPort = bound.port
+  origins.push('http://localhost:' + boundPort, 'http://127.0.0.1:' + boundPort)
+  if (address === '::1') origins.push('http://[::1]:' + boundPort)
   let closing: Promise<void> | undefined
   async function shutdown() {
     for (const client of wss.clients) client.terminate()
