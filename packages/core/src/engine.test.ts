@@ -1,0 +1,72 @@
+import { test, expect, vi } from 'vitest'
+import { z } from 'zod'
+import { command, type DomainModule } from './types.ts'
+import { createMemoryStorage } from './memory-storage.ts'
+import { createEventCore } from './engine.ts'
+function setup() {
+  const storage = createMemoryStorage(),
+    logger = { warn: vi.fn(), error: vi.fn() }
+  const counter: DomainModule = {
+    name: 'counter',
+    events: { increment: { version: 2, data: z.number() } },
+    commands: {
+      count: command(z.string(), (mode) => {
+        if (mode === 'throw') throw Error('decision')
+        if (mode === 'reject') return { kind: 'reject', code: 'denied', message: 'Denied' }
+        return {
+          kind: 'accept',
+          events: (mode === 'empty' ? [] : [1, mode === 'invalid' ? 'bad' : 2]).map((data) => ({
+            type: 'increment',
+            stream: 'total',
+            data,
+          })),
+          result: 3,
+        }
+      }),
+    },
+    project(_, read) {
+      return [
+        {
+          op: 'upsert',
+          collection: 'counts',
+          entity: { id: 'one', count: Number(read.get('counts', 'one')?.count ?? 0) + 1 },
+        },
+      ]
+    },
+  }
+  const core = createEventCore({
+    storage,
+    modules: [counter],
+    clock: { now: () => 10 },
+    newId: () => '',
+    logger,
+  })
+  const run = (payload: unknown, type = 'count', id = 'one') =>
+    core.execute({ id, type, payload, actor: { kind: 'user', id: 'me' } })
+  return { storage, core, run, logger }
+}
+test('projects consecutive events before storing the receipt', () => {
+  const { run, storage } = setup()
+  expect(run('ok')).toEqual({ status: 'accepted', position: 2, result: 3, duplicate: false })
+  expect(storage.get('counts', 'one')?.count).toBe(2)
+  expect(storage.findReceipt('one')).toMatchObject({ outcome: 'accepted', position: 2 })
+})
+test('records a domain rejection', () => {
+  const { run, storage } = setup()
+  expect(run('reject')).toMatchObject({ code: 'denied' })
+  expect(storage.findReceipt('one')?.outcome).toBe('rejected')
+  expect(storage.position()).toBe(0)
+})
+test('declines invalid input before recording a receipt', () => {
+  const { run, storage } = setup()
+  expect(run(null)).toMatchObject({ code: 'invalid_payload' })
+  expect(run('ok', 'missing')).toMatchObject({ code: 'unknown_command' })
+  expect(storage.findReceipt('one')).toBeNull()
+})
+test.each(['throw', 'invalid'])('rolls back %s', (mode) => {
+  const { run, storage } = setup()
+  expect(() => run(mode)).toThrow()
+  expect(storage.position()).toBe(0)
+  expect(storage.list('counts')).toEqual([])
+  expect(storage.findReceipt('one')).toBeNull()
+})
