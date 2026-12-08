@@ -15,6 +15,7 @@ const LOAD_TIMEOUT_MS = 30_000
 
 let mainWindow: BrowserWindow | undefined
 let server: Promise<ServerProcess> | undefined
+let stoppingServer = false
 let serverStopped = false
 let quitting = false
 
@@ -114,6 +115,8 @@ if (app.requestSingleInstanceLock()) {
   app.on('will-quit', (event) => {
     if (!server || serverStopped) return
     event.preventDefault()
+    if (stoppingServer) return
+    stoppingServer = true
     void server
       .then((running) => running.stop())
       .catch(() => {}) // A server that never started has nothing to stop.
