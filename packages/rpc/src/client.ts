@@ -48,6 +48,14 @@ export function createRpcClient(options: {
   >()
   let nextId = 1
   const pending = new Map<number, Pending>()
+  // A link that throws counts as absent: pending work stays for the next attach.
+  function transmit(text: string) {
+    try {
+      link?.send(text)
+    } catch (cause) {
+      options.logger?.warn('RPC send failed', { cause })
+    }
+  }
   function take(id: number) {
     const call = pending.get(id)
     if (call) {
@@ -95,14 +103,14 @@ export function createRpcClient(options: {
             }
           },
         })
-        link?.send(text)
+        transmit(text)
       })
     },
     subscribe(def, params, listener) {
       const id = nextId++
       let seq: number | undefined
       function unsubscribe() {
-        if (subs.delete(id)) link?.send(JSON.stringify({ type: 'unsubscribe', id }))
+        if (subs.delete(id)) transmit(JSON.stringify({ type: 'unsubscribe', id }))
       }
       if (disposed) {
         listener.end?.({ code: 'unavailable', message: 'Client disposed' })
@@ -117,7 +125,7 @@ export function createRpcClient(options: {
       }
       const request = { type: 'subscribe', topic: def.name, id, params: checked }
       function send() {
-        link?.send(JSON.stringify({ ...request, resumeFrom: seq }))
+        transmit(JSON.stringify({ ...request, resumeFrom: seq }))
       }
       subs.set(id, {
         send,
@@ -168,7 +176,7 @@ export function createRpcClient(options: {
       const resend = [...pending]
       for (const [id, sub] of resubscribe) if (link === newLink && subs.get(id) === sub) sub.send()
       for (const [id, call] of resend)
-        if (link === newLink && pending.get(id) === call) newLink.send(call.text)
+        if (link === newLink && pending.get(id) === call) transmit(call.text)
     },
     detach() {
       link = undefined

@@ -32,6 +32,7 @@ function setup() {
     messages,
     attach,
     receive,
+    timers: () => callbacks.size,
     expire: () => {
       for (const fn of callbacks) fn()
     },
@@ -195,4 +196,51 @@ test('skips work that a listener removed during attach', async () => {
     ['unsubscribe', 2],
   ])
   await expect(call).rejects.toMatchObject({ code: 'timeout' })
+})
+// A link whose transport fails after the client has handed it a frame.
+function failingLink() {
+  const attempted: RpcClientMessage[] = []
+  const cause = new Error('socket closed')
+  const link = {
+    send(text: string) {
+      attempted.push(JSON.parse(text))
+      throw cause
+    },
+  }
+  return { attempted, cause, link }
+}
+test('keeps a call pending when the link fails to send', async () => {
+  const h = setup()
+  const failing = failingLink()
+  h.client.attach(failing.link)
+  const call = h.client.call(def, 1)
+  expect(h.logger.warn).toHaveBeenCalledWith('RPC send failed', { cause: failing.cause })
+  expect(h.timers()).toBe(1)
+  h.attach()
+  expect(h.messages).toEqual(failing.attempted)
+  h.receive({ type: 'result', id: h.messages[0]?.id, ok: true, value: 3 })
+  await expect(call).resolves.toBe(3)
+  expect(h.timers()).toBe(0)
+})
+test('does not let transport errors interrupt attach or subscriptions', () => {
+  const h = setup()
+  h.client.subscribe(topic, 1, listener())
+  h.client.subscribe(topic, 2, listener())
+  void h.client.call(def, 1)
+  const failing = failingLink()
+  expect(() => h.client.attach(failing.link)).not.toThrow()
+  expect(sent(failing.attempted)).toEqual([
+    ['subscribe', 1],
+    ['subscribe', 2],
+    ['call', 3],
+  ])
+  let unsubscribe = () => {}
+  expect(() => {
+    unsubscribe = h.client.subscribe(topic, 3, listener())
+  }).not.toThrow()
+  expect(() => unsubscribe()).not.toThrow()
+  expect(sent(failing.attempted).slice(3)).toEqual([
+    ['subscribe', 4],
+    ['unsubscribe', 4],
+  ])
 })
