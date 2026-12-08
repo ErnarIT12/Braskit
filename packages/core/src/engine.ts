@@ -97,6 +97,8 @@ export function createEventCore(options: {
         storage.saveReceipt({ ...meta, outcome: 'rejected', code, message })
         return { status: 'rejected', code, message, duplicate: false }
       }
+      if (decision.effects?.length && !decision.events.length)
+        throw Error('Effects require at least one event')
       for (const event of decision.events) {
         const schema = schemas.get(event.type)
         if (!schema) throw Error('Unknown event: ' + event.type)
