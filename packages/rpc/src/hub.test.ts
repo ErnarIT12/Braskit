@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import {
+  decodeRpcServerMessage,
   defineCollectionTopic,
   defineTopic,
   type RpcServerMessage,
@@ -7,6 +8,7 @@ import {
 } from '@braskit/contracts'
 import { z } from 'zod'
 import { collectionTopic, createRpcServer, topic, type TopicHandler } from './server.ts'
+import { RpcFailure } from './errors.ts'
 const def = defineTopic({
   name: 'numbers',
   scope: 'read',
@@ -108,4 +110,22 @@ test('collection snapshot lists entities', () => {
   const h = setup(['read'], [collectionTopic(projects, { list: () => [{ id: 'x' }] })])
   h.send({ type: 'subscribe', id: 1, params: {}, topic: 'projects' })
   expect(h.messages).toMatchObject([{ data: { items: [{ id: 'x' }] } }])
+})
+test.each([
+  [
+    new RpcFailure('rejected', 'x'.repeat(600), { reason: 'too_big' }),
+    { code: 'rejected', message: 'x'.repeat(500), data: { reason: 'too_big' } },
+  ],
+  [new RpcFailure('rejected', ''), { code: 'rejected', message: 'rejected' }],
+])('sends topic handler failures that the client can decode', (cause, error) => {
+  const failing = topic(def, {
+    snapshot: () => {
+      throw cause
+    },
+    delta: () => null,
+  })
+  const h = setup(['read'], [failing])
+  h.sub(1)
+  expect(h.messages).toEqual([{ type: 'sub_end', sub: 1, error }])
+  expect(decodeRpcServerMessage(JSON.stringify(h.messages[0]))).not.toBeNull()
 })

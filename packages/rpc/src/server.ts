@@ -10,7 +10,7 @@ import {
   type RpcClientMessage,
   type Scope,
 } from '@braskit/contracts'
-import { validate, RpcFailure } from './errors.ts'
+import { validate, toRpcError, RpcFailure } from './errors.ts'
 export { collectionTopic, topic, type TopicHandler } from './hub.ts'
 export type CallContext = { session: SessionInfo }
 export type PublishBatch = { position: number; ops: readonly CollectionOp[] }
@@ -67,16 +67,8 @@ export function createRpcServer(options: {
           const value = await handler.invoke(msg.params, { session })
           send({ type: 'result', id: msg.id, ok: true, value })
         } catch (cause) {
-          if (!(cause instanceof RpcFailure) || cause.code === 'internal')
-            options.logger?.error('RPC call failed', { cause })
-          const error =
-            cause instanceof RpcFailure
-              ? {
-                  code: cause.code,
-                  message: cause.message.slice(0, 500) || cause.code,
-                  data: cause.data,
-                }
-              : { code: 'internal' as const, message: 'Internal error' }
+          const error = toRpcError(cause)
+          if (error.code === 'internal') options.logger?.error('RPC call failed', { cause })
           send({ type: 'result', id: msg.id, ok: false, error })
         }
       }
