@@ -2,19 +2,23 @@ import { test, expect, vi } from 'vitest'
 import { z } from 'zod'
 import { defineMethod, defineTopic, type RpcClientMessage } from '@braskit/contracts'
 import { createRpcClient } from './client.ts'
+import { RpcCallError } from './errors.ts'
 const def = defineMethod({
   name: 'number',
   scope: 'read',
   params: z.number().positive(),
   result: z.number(),
 })
-function setup() {
+function setup(options: { callTimeoutMs?: number } = {}) {
   const logger = { warn: vi.fn(), error: vi.fn() }
   const callbacks = new Set<() => void>()
+  const delays: number[] = []
   const client = createRpcClient({
+    ...options,
     logger,
     timers: {
-      setTimeout: (fn) => {
+      setTimeout: (fn, ms) => {
+        delays.push(ms)
         callbacks.add(fn)
         return fn
       },
@@ -32,6 +36,7 @@ function setup() {
     messages,
     attach,
     receive,
+    delays,
     timers: () => callbacks.size,
     expire: () => {
       for (const fn of callbacks) fn()
@@ -271,4 +276,58 @@ test('rejects subscription parameters that cannot be serialized', () => {
   h.client.subscribe(topic, 1, listener())
   expect(() => h.attach()).not.toThrow()
   expect(sent(h.messages)).toEqual([['subscribe', 2]])
+})
+test('rejects with the code, message and data of a failed reply', async () => {
+  const h = setup()
+  h.attach()
+  const call = h.client.call(def, 1)
+  const error = { code: 'rejected', message: 'Declined', data: { reason: 'busy' } }
+  h.receive({ type: 'result', id: h.messages[0]?.id, ok: false, error })
+  await expect(call).rejects.toBeInstanceOf(RpcCallError)
+  await expect(call).rejects.toMatchObject(error)
+  expect(h.timers()).toBe(0)
+})
+test('clears the timer once the reply arrives', async () => {
+  const h = setup()
+  h.attach()
+  const call = h.client.call(def, 1)
+  expect(h.timers()).toBe(1)
+  h.receive({ type: 'result', id: h.messages[0]?.id, ok: true, value: 2 })
+  expect(h.timers()).toBe(0)
+  await expect(call).resolves.toBe(2)
+})
+test.each([
+  [{}, 30_000],
+  [{ callTimeoutMs: 5 }, 5],
+])('arms the call timer from options %o', (options, delay) => {
+  const h = setup(options)
+  void h.client.call(def, 1)
+  expect(h.delays).toEqual([delay])
+})
+test('clears pending timers on dispose', async () => {
+  const h = setup()
+  const call = h.client.call(def, 1)
+  h.client.dispose()
+  expect(h.timers()).toBe(0)
+  await expect(call).rejects.toMatchObject({ code: 'unavailable' })
+})
+test('passes the error of sub_end to the listener', () => {
+  const h = setup()
+  h.attach()
+  const l = listener()
+  h.client.subscribe(topic, 1, l)
+  const error = { code: 'forbidden', message: 'Forbidden' }
+  h.receive({ type: 'sub_end', sub: h.messages[0]?.id, error })
+  expect(l.end).toHaveBeenCalledWith(error)
+})
+test('refuses new work after dispose', async () => {
+  const h = setup()
+  h.client.dispose()
+  h.attach()
+  await expect(h.client.call(def, 1)).rejects.toMatchObject({ code: 'unavailable' })
+  const l = listener()
+  h.client.subscribe(topic, 1, l)
+  expect(l.end).toHaveBeenCalledWith({ code: 'unavailable', message: expect.any(String) })
+  expect(h.messages).toEqual([])
+  expect(h.timers()).toBe(0)
 })
