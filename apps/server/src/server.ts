@@ -1,26 +1,44 @@
+import { randomUUID } from 'node:crypto'
+import { createLaunchToken, tokensEqual } from './auth/token.ts'
 import { WebSocketServer } from 'ws'
 import { attachHandshake } from './handshake.ts'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { getRequestListener } from '@hono/node-server'
-import { WS_PATH } from '@braskit/contracts'
+import { ALL_SCOPES, WS_PATH } from '@braskit/contracts'
 import { createApp } from './http.ts'
 import { isLoopbackHost, refuseHost } from './loopback.ts'
 
 export type StartServerOptions = {
+  token?: string
   host?: string
   port?: number
   version: string
   helloTimeoutMs?: number
 }
-export type RunningServer = { port: number; httpUrl: string; wsUrl: string; close(): Promise<void> }
+export type RunningServer = {
+  token: string
+  instanceId: string
+  port: number
+  httpUrl: string
+  wsUrl: string
+  close(): Promise<void>
+}
 export async function startServer(options: StartServerOptions): Promise<RunningServer> {
   const { host = '127.0.0.1', port = 0, version } = options
   if (!isLoopbackHost(host)) throw new Error(refuseHost(host))
   const address = host === 'localhost' ? '127.0.0.1' : host
   const server = createServer(getRequestListener(createApp(version).fetch))
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 })
-  attachHandshake(wss, { version, helloTimeoutMs: options.helloTimeoutMs ?? 5000 })
+  const token = options.token ?? createLaunchToken()
+  const instanceId = randomUUID()
+  attachHandshake(wss, {
+    verifyToken: (value) =>
+      tokensEqual(token, value) ? { id: randomUUID(), scopes: ALL_SCOPES } : null,
+    onSession: () => {},
+    version,
+    helloTimeoutMs: options.helloTimeoutMs ?? 5000,
+  })
   server.on('upgrade', (request, socket, head) => {
     if (request.url?.split('?')[0] !== WS_PATH) {
       socket.on('error', () => socket.destroy())
@@ -53,6 +71,8 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   }
   const authority = `${address === '::1' ? '[::1]' : address}:${bound.port}`
   return {
+    token,
+    instanceId,
     port: bound.port,
     httpUrl: 'http://' + authority,
     wsUrl: 'ws://' + authority + WS_PATH,

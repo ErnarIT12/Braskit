@@ -47,21 +47,24 @@ function nextMessage(socket: WebSocket): Promise<string> {
 function closed(socket: WebSocket): Promise<{ code: number }> {
   return new Promise((resolve) => socket.once('close', (code) => resolve({ code })))
 }
-const hello = (protocol = 1) =>
-  JSON.stringify({ type: 'hello', protocol, client: { name: 'test', version: '0' } })
+const hello = (token?: string, protocol = 1) =>
+  JSON.stringify({ type: 'hello', token, protocol, client: { name: 'test', version: '0' } })
 test('answers hello with welcome', async () => {
-  const socket = await connect((await start()).wsUrl)
-  socket.send(hello())
+  const server = await start()
+  const socket = await connect(server.wsUrl)
+  socket.send(hello(server.token))
   expect(JSON.parse(await nextMessage(socket))).toEqual({
     type: 'welcome',
+    session: { id: expect.any(String), scopes: ['read', 'write', 'terminal', 'admin'] },
     protocol: 1,
     server: { name: 'braskit-server', version: '0.0.0' },
   })
 })
 test('rejects another protocol version with 4426', async () => {
-  const socket = await connect((await start()).wsUrl)
+  const server = await start()
+  const socket = await connect(server.wsUrl)
   const closing = closed(socket)
-  socket.send(hello(2))
+  socket.send(hello(server.token, 2))
   expect(JSON.parse(await nextMessage(socket))).toMatchObject({
     type: 'error',
     code: 'protocol_mismatch',
@@ -77,7 +80,7 @@ test('rejects malformed messages with 4400 and keeps serving others', async () =
   expect(JSON.parse(await nextMessage(bad))).toMatchObject({ code: 'bad_message' })
   expect(await closing).toEqual({ code: 4400 })
   const good = await connect(server.wsUrl)
-  good.send(hello())
+  good.send(hello(server.token))
   expect(JSON.parse(await nextMessage(good))).toMatchObject({ type: 'welcome' })
 })
 test('closes silent clients after the hello timeout with 4408', async () => {
@@ -91,7 +94,8 @@ test('refuses WebSocket upgrades outside /ws', async () => {
   )
 })
 test('rejects messages larger than one MiB', async () => {
-  const socket = await connect((await start()).wsUrl)
+  const server = await start()
+  const socket = await connect(server.wsUrl)
   socket.send(Buffer.alloc(1024 * 1024 + 1))
   expect(await closed(socket)).toEqual({ code: 1009 })
 })
@@ -109,12 +113,13 @@ test('shares the shutdown promise across repeated calls', async () => {
 })
 
 test('ignores messages after welcome and keeps the socket open', async () => {
-  const socket = await connect((await start()).wsUrl)
-  socket.send(hello())
+  const server = await start()
+  const socket = await connect(server.wsUrl)
+  socket.send(hello(server.token))
   expect(JSON.parse(await nextMessage(socket))).toMatchObject({ type: 'welcome' })
   const replies: unknown[] = []
   socket.on('message', (message) => replies.push(message))
-  socket.send(hello(2))
+  socket.send(hello(server.token, 2))
   const pong = once(socket, 'pong')
   socket.ping()
   await pong
@@ -122,9 +127,10 @@ test('ignores messages after welcome and keeps the socket open', async () => {
   expect(socket.readyState).toBe(WebSocket.OPEN)
 })
 test('rejects a binary first frame with 4400', async () => {
-  const socket = await connect((await start()).wsUrl)
+  const server = await start()
+  const socket = await connect(server.wsUrl)
   const closing = closed(socket)
-  socket.send(Buffer.from(hello()))
+  socket.send(Buffer.from(hello(server.token)))
   expect(JSON.parse(await nextMessage(socket))).toMatchObject({
     type: 'error',
     code: 'bad_message',
@@ -161,4 +167,15 @@ test.skipIf(!(await hasIPv6Loopback()))('uses bracketed IPv6 loopback URLs', asy
   expect(server.httpUrl).toBe(`http://[::1]:${server.port}`)
   expect(server.wsUrl).toBe(`ws://[::1]:${server.port}/ws`)
   expect((await fetch(server.httpUrl + '/health')).status).toBe(200)
+})
+test.each([
+  [undefined, 4400, 'bad_message'],
+  ['x'.repeat(43), 4401, 'unauthorized'],
+] as const)('refuses invalid credentials with %i', async (token, code, error) => {
+  const server = await start()
+  const socket = await connect(server.wsUrl)
+  const closing = closed(socket)
+  socket.send(hello(token))
+  expect(JSON.parse(await nextMessage(socket))).toMatchObject({ code: error })
+  expect(await closing).toEqual({ code })
 })
