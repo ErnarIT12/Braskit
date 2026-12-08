@@ -39,9 +39,14 @@ export function createHub(options: {
   logger?: Logger
 }) {
   const topics = new Map(options.topics.map((t) => [t.name, t]))
+  const buffer: PublishBatch[] = []
+  let floor = options.position()
+  const capacity = options.bufferSize ?? 2048
   const sinks = new Set<(batch: PublishBatch) => void>()
   return {
     publish(batch: PublishBatch) {
+      buffer.push(batch)
+      if (buffer.length > capacity) floor = buffer.shift()!.position
       for (const deliver of sinks) deliver(batch)
     },
     connect(ctx: CallContext, send: (m: RpcServerMessage) => void) {
@@ -96,7 +101,20 @@ export function createHub(options: {
               throw new RpcFailure('bad_request', 'Duplicate or excess subscription')
             const subscription = handler.bind(msg.params, ctx)
             subs.set(sub, subscription)
-            send({ type: 'snapshot', seq: options.position(), sub, data: subscription.snapshot() })
+            const position = options.position()
+            if (
+              msg.resumeFrom !== undefined &&
+              msg.resumeFrom >= floor &&
+              msg.resumeFrom <= position
+            ) {
+              send({ type: 'resumed', sub, from: msg.resumeFrom })
+              for (const batch of buffer) {
+                if (subs.get(sub) !== subscription) break
+                if (batch.position > msg.resumeFrom) deliver(sub, subscription, batch)
+              }
+              return
+            }
+            send({ type: 'snapshot', seq: position, sub, data: subscription.snapshot() })
           } catch (cause) {
             end(sub, cause)
           }
