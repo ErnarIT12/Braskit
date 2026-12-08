@@ -3,6 +3,7 @@ import { checkHello, decodeClientMessage, decodeServerMessage } from './protocol
 
 const hello = {
   type: 'hello',
+  token: 'a'.repeat(43),
   protocol: 1,
   client: { name: 'braskit-web', version: '0.0.0' },
 } as const
@@ -71,6 +72,7 @@ describe('checkHello', () => {
 describe('decodeServerMessage', () => {
   const welcome = {
     type: 'welcome',
+    session: { id: 'owner', scopes: ['read'] },
     protocol: 1,
     server: { name: 'braskit-server', version: '1' },
   }
