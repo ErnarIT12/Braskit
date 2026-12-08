@@ -9,7 +9,13 @@ const STOP_GRACE_MS = 5_000
 const STDERR_TAIL_BYTES = 2048
 const STDERR_DRAIN_MS = 500
 
-export type ServerProcess = { ready: ServerReady; pid: number; stop(): Promise<void> }
+export type ServerProcess = {
+  ready: ServerReady
+  pid: number
+  stop(): Promise<void>
+  /** Resolves when the process is gone, whether stop() was called or not. */
+  exited: Promise<void>
+}
 
 export class ServerStartError extends Error {
   override readonly name = 'ServerStartError'
@@ -124,6 +130,7 @@ export function startServerProcess(options: {
     // the pipes open and delay it indefinitely, so "exit" only allows a short wait for it.
     child.once('close', failExited)
     child.once('exit', onExit)
+    const exited = new Promise<void>((done) => child.once('exit', () => done()))
 
     let stopping: Promise<void> | undefined
     function stop(): Promise<void> {
@@ -156,7 +163,7 @@ export function startServerProcess(options: {
       cleanup()
       child.stdout.resume()
       child.stderr.resume()
-      resolve({ ready, pid: child.pid, stop })
+      resolve({ ready, pid: child.pid, stop, exited })
     })
   })
 }

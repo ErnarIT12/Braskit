@@ -1,6 +1,7 @@
 import type { BrowserWindow, Dialog, IpcMain, IpcMainInvokeEvent } from 'electron'
-import type { BraskitBridge } from '@braskit/contracts'
 import { IPC } from '../shared/ipc-channels.ts'
+import type { FileStorage } from './client-storage.ts'
+import type { ServerManager } from './server-discovery.ts'
 import { isAllowedNavigation, type WebTarget } from './window.ts'
 export type SenderLike = { senderFrame: { url: string } | null; sender: { mainFrame: unknown } }
 export function isTrustedSender(event: SenderLike, target: WebTarget): boolean {
@@ -25,8 +26,8 @@ export function registerIpc(
   ipcMain: Pick<IpcMain, 'handle'>,
   deps: {
     target: WebTarget
-    servers: { ensure: BraskitBridge['connection'] }
-    storage: BraskitBridge['storage']
+    servers: ServerManager
+    storage: FileStorage
     pickFolder(event: IpcMainInvokeEvent): Promise<string | null>
   },
 ): void {
