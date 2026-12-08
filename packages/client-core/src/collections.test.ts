@@ -173,3 +173,68 @@ it.each(['loading', 'failed', 'ended', 'ready'])(
     expect(f.sockets.every((x) => x.closed)).toBe(true)
   },
 )
+it('retains the newer layer after the older command settles and through a base delta', async () => {
+  const f = fixture(),
+    s = createClientSession(f.options),
+    store = s.collection(topic)
+  await Promise.resolve()
+  const socket = f.sockets[0]!
+  socket.message(welcome)
+  socket.message({ type: 'snapshot', sub: 1, seq: 0, data: { items: [{ id: 'a' }] } })
+  const first = s.dispatch(
+    addProject,
+    { path: '/1' },
+    { optimistic: [optimistic(topic, { remove: ['a'] })] },
+  )
+  const second = s.dispatch(
+    addProject,
+    { path: '/2' },
+    { optimistic: [optimistic(topic, { upsert: [{ id: 'a' }] })] },
+  )
+  socket.message({ type: 'delta', sub: 1, seq: 1, data: { remove: ['a'], upsert: [{ id: 'b' }] } })
+  await Promise.resolve()
+  expect(store.getState().ids).toEqual(['b', 'a'])
+  socket.message({
+    type: 'result',
+    id: 2,
+    ok: true,
+    value: { position: 1, projectId: f.options.newId() },
+  })
+  await first
+  expect(store.getState().ids).toEqual(['b', 'a'])
+  socket.message({
+    type: 'result',
+    id: 3,
+    ok: false,
+    error: { code: 'rejected', message: 'Denied' },
+  })
+  await expect(second).rejects.toBeInstanceOf(RpcCallError)
+  expect(store.getState().ids).toEqual(['b'])
+  s.dispose()
+  expect(f.jobs.size).toBe(0)
+  expect(socket.closed).toBe(true)
+})
+it('ignores a patch for an unopened collection', async () => {
+  const f = fixture(),
+    s = createClientSession(f.options)
+  await Promise.resolve()
+  const socket = f.sockets[0]!
+  socket.message(welcome)
+  const call = s.dispatch(
+    addProject,
+    { path: '/x' },
+    { optimistic: [optimistic(topic, { upsert: [{ id: 'a' }] })] },
+  )
+  expect(socket.sent.map((text) => JSON.parse(text).type)).toEqual(['call'])
+  expect(s.collection(topic).getState().ids).toEqual([])
+  socket.message({
+    type: 'result',
+    id: 1,
+    ok: true,
+    value: { position: 0, projectId: f.options.newId() },
+  })
+  await call
+  s.dispose()
+  expect(socket.closed).toBe(true)
+  expect(f.jobs.size).toBe(0)
+})
