@@ -3,8 +3,8 @@ import type { z } from 'zod'
 export class RpcFailure extends Error {
   readonly code: RpcErrorCode
   readonly data?: JsonValue
-  constructor(code: RpcErrorCode, message: string, data?: JsonValue) {
-    super(message)
+  constructor(code: RpcErrorCode, message: string, data?: JsonValue, options?: ErrorOptions) {
+    super(message, options)
     this.code = code
     if (data !== undefined) this.data = data
   }
@@ -30,17 +30,23 @@ export function validate<T>(
   code: 'bad_request' | 'internal',
 ): T {
   let message = 'Invalid parameters'
+  let failure: unknown
   try {
     const parsed = schema.safeParse(value)
     if (parsed.success) return parsed.data
+    failure = parsed.error
     message = parsed.error.issues
       .map((issue) => [issue.path.join('.'), issue.message].filter(Boolean).join(': '))
       .join(', ')
       .slice(0, 500)
-  } catch {}
+  } catch (cause) {
+    failure = cause
+  }
   throw new RpcFailure(
     code,
     code === 'internal' ? 'Internal error' : message || 'Invalid parameters',
+    undefined,
+    { cause: failure },
   )
 }
 export class RpcCallError extends Error {

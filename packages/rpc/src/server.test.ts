@@ -7,7 +7,7 @@ import {
   type SessionInfo,
 } from '@braskit/contracts'
 import { createRpcServer, method, topic, type RpcConnection, type MethodHandler } from './server.ts'
-import { RpcFailure } from './errors.ts'
+import { RpcFailure, validate } from './errors.ts'
 function wire() {
   let receive = (text: string) => {
       void text
@@ -157,4 +157,25 @@ test('keeps publishing to other connections when one cannot send', () => {
   expect(broken.close).toHaveBeenCalledWith(1011, 'Internal error')
   server.publish({ position: 2, ops: [] })
   expect(send).toHaveBeenCalledTimes(2)
+})
+const refinementBug = new RangeError('refinement bug')
+test.each([
+  ['a rejected value', z.number(), expect.any(z.ZodError)],
+  [
+    'a throwing schema',
+    z.string().refine(() => {
+      throw refinementBug
+    }),
+    refinementBug,
+  ],
+])('keeps %s as the cause of an internal error', (_, schema, cause) => {
+  let failure: unknown
+  try {
+    validate<unknown>(schema, 'x', 'internal')
+  } catch (thrown) {
+    failure = thrown
+  }
+  expect(failure).toBeInstanceOf(RpcFailure)
+  expect(failure).toMatchObject({ code: 'internal', message: 'Internal error' })
+  expect((failure as RpcFailure).cause).toEqual(cause)
 })
