@@ -1,4 +1,5 @@
-import { get } from 'node:http'
+import { randomBytes } from 'node:crypto'
+import { get, request } from 'node:http'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { afterEach, expect, test } from 'vitest'
@@ -195,6 +196,42 @@ test('checks HTTP headers before routing', async () => {
     )
     expect(status).toBe(403)
   }
+})
+// A plain HTTP client, because the WebSocket client cannot leave the Host header out.
+function upgradeStatus(url: string, host: string | undefined): Promise<number | undefined> {
+  return new Promise((resolve, reject) => {
+    const upgrade = request(url, {
+      setHost: false,
+      headers: {
+        ...(host !== undefined && { Host: host }),
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': randomBytes(16).toString('base64'),
+      },
+    })
+    upgrade.on('upgrade', (response, socket) => {
+      socket.destroy()
+      resolve(response.statusCode)
+    })
+    upgrade.on('response', (response) => {
+      response.resume()
+      resolve(response.statusCode)
+    })
+    upgrade.on('error', reject)
+    upgrade.end()
+  })
+}
+test.for([
+  { name: 'a foreign', host: (port: number) => `evil.example:${port}` },
+  { name: 'an empty', host: () => '' },
+  { name: 'no', host: () => undefined },
+])('refuses a WebSocket upgrade with $name Host', async ({ host }) => {
+  const server = await start()
+  const url = server.httpUrl + '/ws'
+  // The control: this request is accepted, so only the Host header decides the next one.
+  expect(await upgradeStatus(url, `127.0.0.1:${server.port}`)).toBe(101)
+  expect(await upgradeStatus(url, host(server.port))).toBe(403)
 })
 test('checks origin before upgrading', async () => {
   const server = await start()
