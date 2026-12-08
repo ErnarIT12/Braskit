@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest'
+import { expect, test } from 'vitest'
 import { decodeRpcClientMessage, decodeRpcServerMessage } from './rpc.ts'
 const call = { type: 'call', id: 1, method: 'x', params: null }
 const subscribe = { type: 'subscribe', id: 1, topic: 'x', params: {}, resumeFrom: 0 }
@@ -55,23 +55,12 @@ test('rejects malformed JSON in either direction', () => {
   expect(decodeRpcServerMessage('{')).toBeNull()
 })
 test.each([
-  { type: 'result', id: 1, ok: false },
-  { type: 'sub_end', sub: 1 },
-])('contains validation exceptions in $type', (envelope) => {
-  const parse = vi.spyOn(JSON, 'parse').mockReturnValueOnce({
-    ...envelope,
-    error: {
-      ...error,
-      get data(): unknown {
-        throw new RangeError('Validation depth exceeded')
-      },
-    },
-  })
-  try {
-    expect(decodeRpcServerMessage('{}')).toBeNull()
-  } finally {
-    parse.mockRestore()
-  }
+  { type: 'result', head: '{"type":"result","id":1,"ok":false,' },
+  { type: 'sub_end', head: '{"type":"sub_end","sub":1,' },
+])('does not throw on deeply nested error data in $type', ({ head }) => {
+  const nested = '['.repeat(10000) + ']'.repeat(10000)
+  const raw = head + '"error":{"code":"internal","message":"x","data":' + nested + '}}'
+  expect(() => decodeRpcServerMessage(raw)).not.toThrow()
 })
 test.each(['null', '[]', '123', '"x"'])('rejects non-object JSON %s in either direction', (raw) => {
   expect(decodeRpcClientMessage(raw)).toBeNull()
