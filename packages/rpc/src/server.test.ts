@@ -318,3 +318,21 @@ test.each([
   expect(await reply).toEqual({ type: 'result', id: 1, ok: false, error })
   expect(link.close).not.toHaveBeenCalled()
 })
+test.each([
+  ['a malformed message', 'not json'],
+  ['a failed send', JSON.stringify(subscribe(1, 'missing'))],
+])('survives a transport that throws on close after %s', (_, text) => {
+  const link = wire()
+  const logger = { warn: vi.fn(), error: vi.fn() }
+  const cause = new Error('already closed')
+  link.close.mockImplementation(() => {
+    throw cause
+  })
+  const send = () => {
+    throw new Error('socket closed')
+  }
+  const server = createRpcServer({ methods: [], topics: [], position: () => 0, logger })
+  server.connect({ ...link.connection, send }, session)
+  expect(() => link.raw(text)).not.toThrow()
+  expect(logger.warn).toHaveBeenCalledWith('RPC close failed', { cause })
+})
