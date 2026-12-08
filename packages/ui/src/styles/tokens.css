@@ -1,0 +1,53 @@
+/* The only file with color values. Every other style refers to these variables. */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bk-color-bg: #14191f;
+  --bk-color-surface: #1a2028;
+  --bk-color-surface-raised: #232b35;
+  --bk-color-fg: #eff2f5;
+  --bk-color-muted: #a1acbb;
+  --bk-color-border: #2e3844;
+  --bk-color-border-strong: #66758a;
+  --bk-color-accent: #8ab0ff;
+  --bk-color-accent-fg: #0d1522;
+  --bk-color-ok: #7bdba6;
+  --bk-color-warn: #f8c67d;
+  --bk-color-error: #ff9292;
+  --bk-color-focus: #8ab0ff;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bk-color-bg: #ffffff;
+  --bk-color-surface: #f4f6f8;
+  --bk-color-surface-raised: #e9edf2;
+  --bk-color-fg: #17202a;
+  --bk-color-muted: #4f5b6b;
+  --bk-color-border: #d6dce4;
+  --bk-color-border-strong: #7a8698;
+  --bk-color-accent: #2457c5;
+  --bk-color-accent-fg: #ffffff;
+  --bk-color-ok: #1b7346;
+  --bk-color-warn: #885800;
+  --bk-color-error: #b42318;
+  --bk-color-focus: #2457c5;
+}
+
+@theme inline {
+  /* Without the stock palette, color utilities exist only for the tokens. */
+  --color-*: initial;
+  --color-bg: var(--bk-color-bg);
+  --color-surface: var(--bk-color-surface);
+  --color-surface-raised: var(--bk-color-surface-raised);
+  --color-fg: var(--bk-color-fg);
+  --color-muted: var(--bk-color-muted);
+  --color-border: var(--bk-color-border);
+  --color-border-strong: var(--bk-color-border-strong);
+  --color-accent: var(--bk-color-accent);
+  --color-accent-fg: var(--bk-color-accent-fg);
+  --color-ok: var(--bk-color-ok);
+  --color-warn: var(--bk-color-warn);
+  --color-error: var(--bk-color-error);
+  --color-focus: var(--bk-color-focus);
+}
