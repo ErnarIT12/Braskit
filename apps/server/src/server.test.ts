@@ -1,3 +1,4 @@
+import { get } from 'node:http'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { afterEach, expect, test } from 'vitest'
@@ -178,4 +179,29 @@ test.each([
   socket.send(hello(token))
   expect(JSON.parse(await nextMessage(socket))).toMatchObject({ code: error })
   expect(await closing).toEqual({ code })
+})
+test('checks HTTP headers before routing', async () => {
+  const server = await start()
+  for (const headers of [
+    { Host: 'evil.example:' + server.port },
+    { Host: '' },
+    { Origin: 'http://evil.example' },
+  ]) {
+    const status = await new Promise<number | undefined>((resolve, reject) =>
+      get(server.httpUrl + '/health', { headers, setHost: !('Host' in headers) }, (res) => {
+        res.resume()
+        resolve(res.statusCode)
+      }).on('error', reject),
+    )
+    expect(status).toBe(403)
+  }
+})
+test('checks origin before upgrading', async () => {
+  const server = await start()
+  const denied = new WebSocket(server.wsUrl, { origin: 'http://evil.example' })
+  expect((await once(denied, 'error'))[0].message).toContain('403')
+  const socket = new WebSocket(server.wsUrl, { origin: 'braskit://app' })
+  await once(socket, 'open')
+  socket.send(hello(server.token))
+  expect(JSON.parse(await nextMessage(socket)).type).toBe('welcome')
 })
