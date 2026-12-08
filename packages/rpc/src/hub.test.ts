@@ -1,0 +1,75 @@
+import { expect, test, vi } from 'vitest'
+import { defineTopic, type RpcServerMessage, type Scope } from '@braskit/contracts'
+import { z } from 'zod'
+import { createRpcServer, topic, type TopicHandler } from './server.ts'
+const def = defineTopic({
+  name: 'numbers',
+  scope: 'read',
+  params: z.number(),
+  snapshot: z.number(),
+  delta: z.number(),
+})
+const numbers = topic(def, { snapshot: (p) => p, delta: (p, b) => (p === 1 ? b.position : null) })
+function setup(scopes: Scope[] = ['read'], topics: TopicHandler[] = [numbers]) {
+  let position = 10
+  const server = createRpcServer({ topics, methods: [], position: () => position, bufferSize: 2 })
+  const messages: RpcServerMessage[] = []
+  let receive = (_text: string) => {},
+    close = () => {}
+  server.connect(
+    {
+      send: (text) => messages.push(JSON.parse(text)),
+      close: vi.fn(),
+      onMessage: (fn) => {
+        receive = fn
+      },
+      onClose: (fn) => {
+        close = fn
+      },
+    },
+    { id: 's', scopes },
+  )
+  const send = (msg: unknown) => receive(JSON.stringify(msg))
+  return {
+    messages,
+    send,
+    close,
+    sub: (id: number, params = 1, resumeFrom?: number) =>
+      send({ type: 'subscribe', id, params, topic: 'numbers', resumeFrom }),
+    publish: () => server.publish({ position: ++position, ops: [] }),
+  }
+}
+test('filters deltas and releases subscriptions', () => {
+  const h = setup()
+  h.sub(1)
+  h.sub(2, 0)
+  h.publish()
+  expect(h.messages).toEqual([
+    { type: 'snapshot', sub: 1, data: 1, seq: 10 },
+    { type: 'snapshot', sub: 2, data: 0, seq: 10 },
+    { type: 'delta', sub: 1, data: 11, seq: 11 },
+  ])
+  h.send({ type: 'unsubscribe', id: 1 })
+  h.publish()
+  expect(h.messages).toHaveLength(3)
+  h.sub(3)
+  h.close()
+  h.publish()
+  expect(h.messages).toHaveLength(4)
+})
+test('rejects unknown, forbidden, duplicate and excess subscriptions', () => {
+  const h = setup([])
+  h.sub(1)
+  h.send({ type: 'subscribe', id: 2, topic: 'missing', params: 1 })
+  expect(h.messages).toMatchObject([
+    { error: { code: 'forbidden' } },
+    { error: { code: 'unknown_topic' } },
+  ])
+  const full = setup()
+  for (let id = 1; id <= 257; id++) full.sub(id)
+  full.sub(1)
+  expect(full.messages.slice(-2)).toMatchObject([
+    { error: { code: 'bad_request' } },
+    { error: { code: 'bad_request' } },
+  ])
+})

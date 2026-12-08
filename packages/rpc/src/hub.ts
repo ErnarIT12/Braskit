@@ -1,0 +1,107 @@
+import type {
+  TopicDef,
+  Scope,
+  Logger,
+  RpcClientMessage,
+  RpcServerMessage,
+} from '@braskit/contracts'
+import type { CallContext, PublishBatch } from './server.ts'
+import { validate, RpcFailure } from './errors.ts'
+type Subscription = { snapshot(): unknown; delta(batch: PublishBatch): unknown }
+export type TopicHandler = {
+  name: string
+  scope: Scope
+  bind(raw: unknown, ctx: CallContext): Subscription
+}
+export function topic<P, S, D>(
+  def: TopicDef<P, S, D>,
+  impl: { snapshot(p: P, ctx: CallContext): S; delta(p: P, b: PublishBatch): D | null },
+): TopicHandler {
+  return {
+    name: def.name,
+    scope: def.scope,
+    bind(raw, ctx) {
+      const params = validate(def.params, raw, 'bad_request')
+      return {
+        snapshot: () => validate(def.snapshot, impl.snapshot(params, ctx), 'internal'),
+        delta(batch) {
+          const value = impl.delta(params, batch)
+          return value === null ? null : validate(def.delta, value, 'internal')
+        },
+      }
+    },
+  }
+}
+export function createHub(options: {
+  topics: TopicHandler[]
+  position(): number
+  bufferSize?: number
+  logger?: Logger
+}) {
+  const topics = new Map(options.topics.map((t) => [t.name, t]))
+  const sinks = new Set<(batch: PublishBatch) => void>()
+  return {
+    publish(batch: PublishBatch) {
+      for (const deliver of sinks) deliver(batch)
+    },
+    connect(ctx: CallContext, send: (m: RpcServerMessage) => void) {
+      const subs = new Map<number, Subscription>()
+      function end(sub: number, cause: unknown) {
+        subs.delete(sub)
+        const code = cause instanceof RpcFailure ? cause.code : 'internal'
+        if (code === 'internal') options.logger?.error('Subscription failed', { cause })
+        send({
+          type: 'sub_end',
+          sub,
+          error: {
+            code,
+            message:
+              code === 'internal'
+                ? 'Internal error'
+                : cause instanceof RpcFailure
+                  ? cause.message
+                  : code,
+          },
+        })
+      }
+      function deliver(sub: number, subscription: Subscription, batch: PublishBatch) {
+        try {
+          const data = subscription.delta(batch)
+          if (data !== null) send({ type: 'delta', sub, data, seq: batch.position })
+        } catch (cause) {
+          end(sub, cause)
+        }
+      }
+      function publish(batch: PublishBatch) {
+        for (const [sub, subscription] of subs) deliver(sub, subscription, batch)
+      }
+      sinks.add(publish)
+      return {
+        close() {
+          sinks.delete(publish)
+          subs.clear()
+        },
+        receive(msg: Exclude<RpcClientMessage, { type: 'call' }>) {
+          const sub = msg.id
+          if (msg.type === 'unsubscribe') {
+            subs.delete(sub)
+            return
+          }
+          try {
+            const handler = topics.get(msg.topic)
+            if (!handler) throw new RpcFailure('unknown_topic', 'Unknown topic')
+            if (!ctx.session.scopes.includes(handler.scope))
+              throw new RpcFailure('forbidden', 'Forbidden')
+            if (subs.has(sub) || subs.size >= 256)
+              throw new RpcFailure('bad_request', 'Duplicate or excess subscription')
+            const subscription = handler.bind(msg.params, ctx)
+            subs.set(sub, subscription)
+            send({ type: 'snapshot', seq: options.position(), sub, data: subscription.snapshot() })
+          } catch (cause) {
+            end(sub, cause)
+          }
+        },
+      }
+    },
+  }
+}

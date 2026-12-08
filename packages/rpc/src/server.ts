@@ -1,3 +1,5 @@
+import { createHub, type TopicHandler } from './hub.ts'
+export { topic, type TopicHandler } from './hub.ts'
 import {
   decodeRpcClientMessage,
   type CollectionOp,
@@ -41,14 +43,15 @@ export interface RpcServer {
 }
 export function createRpcServer(options: {
   methods: MethodHandler[]
-  topics: never[]
+  topics: TopicHandler[]
   position(): number
   bufferSize?: number
   logger?: Logger
 }): RpcServer {
   const methods = new Map(options.methods.map((m) => [m.name, m]))
+  const hub = createHub(options)
   return {
-    publish() {},
+    publish: hub.publish,
     connect(connection, session) {
       let open = true
       function send(message: RpcServerMessage) {
@@ -76,18 +79,22 @@ export function createRpcServer(options: {
           send({ type: 'result', id: msg.id, ok: false, error })
         }
       }
-      connection.onClose(() => {
+      const subscriptions = hub.connect({ session }, send)
+      function close() {
         open = false
-      })
+        subscriptions.close()
+      }
+      connection.onClose(close)
       connection.onMessage((text) => {
         if (!open) return
         const msg = decodeRpcClientMessage(text)
         if (!msg) {
-          open = false
+          close()
           connection.close(4400, 'Malformed message')
           return
         }
         if (msg.type === 'call') void call(msg)
+        else subscriptions.receive(msg)
       })
     },
   }
