@@ -92,6 +92,11 @@ const PAIRS: [foreground: string, background: string, minimum: number][] = [
   ['fg', 'surface-raised', 4.5],
   ['muted', 'surface-raised', 4.5],
   ['bg', 'error', 4.5],
+  // Focus marks and control borders on panels, popovers and hovered controls.
+  ['focus', 'surface', 3],
+  ['focus', 'surface-raised', 3],
+  ['border-strong', 'surface', 3],
+  ['border-strong', 'surface-raised', 3],
 ]
 
 test('measures black on white as 21 to 1', () => {
