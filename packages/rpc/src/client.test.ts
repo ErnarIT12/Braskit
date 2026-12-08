@@ -244,3 +244,31 @@ test('does not let transport errors interrupt attach or subscriptions', () => {
     ['unsubscribe', 4],
   ])
 })
+test('names the invalid field of subscription parameters', () => {
+  const h = setup()
+  h.attach()
+  const l = listener()
+  const nested = defineTopic({
+    ...topic,
+    params: z.object({ filter: z.object({ limit: z.number() }) }),
+  })
+  h.client.subscribe(nested, { filter: { limit: 'many' as unknown as number } }, l)
+  expect(l.end).toHaveBeenCalledWith({
+    code: 'bad_request',
+    message: expect.stringContaining('filter.limit'),
+  })
+  expect(h.messages).toEqual([])
+})
+test('rejects subscription parameters that cannot be serialized', () => {
+  const h = setup()
+  const l = listener()
+  const loose = defineTopic({ ...topic, params: z.unknown() })
+  const cyclic: Record<string, unknown> = {}
+  cyclic['k'.repeat(600)] = cyclic
+  expect(() => h.client.subscribe(loose, cyclic, l)).not.toThrow()
+  expect(l.end).toHaveBeenCalledWith({ code: 'bad_request', message: expect.any(String) })
+  expect(l.end.mock.calls[0]?.[0].message).toHaveLength(500)
+  h.client.subscribe(topic, 1, listener())
+  expect(() => h.attach()).not.toThrow()
+  expect(sent(h.messages)).toEqual([['subscribe', 2]])
+})
