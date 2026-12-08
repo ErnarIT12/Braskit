@@ -1,3 +1,5 @@
+import { writeServerInfo, removeServerInfo } from './server-info.ts'
+import { PROTOCOL_VERSION } from '@braskit/contracts'
 import { isAllowedHost, isAllowedOrigin } from './auth/origin.ts'
 import { APP_ORIGIN } from '@braskit/contracts'
 import { randomUUID } from 'node:crypto'
@@ -13,6 +15,7 @@ import { isLoopbackHost, refuseHost } from './loopback.ts'
 
 export type StartServerOptions = {
   allowedOrigins?: string[]
+  home?: string
   token?: string
   host?: string
   port?: number
@@ -91,14 +94,36 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
         server.closeAllConnections()
       }),
     ])
+    if (options.home) await removeServerInfo(options.home, instanceId)
   }
   const authority = `${address === '::1' ? '[::1]' : address}:${bound.port}`
+  const httpUrl = 'http://' + authority,
+    wsUrl = 'ws://' + authority + WS_PATH
+  if (options.home) {
+    try {
+      await writeServerInfo(options.home, {
+        version: 1,
+        instanceId,
+        token,
+        httpUrl,
+        wsUrl,
+        pid: process.pid,
+        port: bound.port,
+        protocol: PROTOCOL_VERSION,
+        serverVersion: version,
+        startedAt: new Date().toISOString(),
+      })
+    } catch (error) {
+      await shutdown()
+      throw error
+    }
+  }
   return {
     token,
     instanceId,
     port: bound.port,
-    httpUrl: 'http://' + authority,
-    wsUrl: 'ws://' + authority + WS_PATH,
+    httpUrl,
+    wsUrl,
     close() {
       return (closing ??= shutdown())
     },
