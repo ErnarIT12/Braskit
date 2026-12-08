@@ -1,1 +1,5 @@
+export { Badge, type BadgeProps } from './components/badge.tsx'
+export { Button, type ButtonProps } from './components/button.tsx'
+export { Input } from './components/input.tsx'
+export { Kbd } from './components/kbd.tsx'
 export { cn } from './lib/cn.ts'
