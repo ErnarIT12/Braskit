@@ -381,9 +381,15 @@ importers:
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.65.2
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
       electron:
         specifier: 'catalog:'
         version: 45.6.1
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
 
 packages:
 
