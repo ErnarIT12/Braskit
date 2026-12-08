@@ -162,8 +162,13 @@ export function createRpcClient(options: {
     attach(newLink) {
       if (disposed) return
       link = newLink
-      for (const sub of subs.values()) sub.send()
-      for (const call of pending.values()) link.send(call.text)
+      // A synchronous link runs listeners from inside send, so both copies are taken
+      // before the first send and every entry is rechecked before its own.
+      const resubscribe = [...subs]
+      const resend = [...pending]
+      for (const [id, sub] of resubscribe) if (link === newLink && subs.get(id) === sub) sub.send()
+      for (const [id, call] of resend)
+        if (link === newLink && pending.get(id) === call) newLink.send(call.text)
     },
     detach() {
       link = undefined
