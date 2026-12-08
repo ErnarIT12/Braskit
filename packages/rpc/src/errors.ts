@@ -28,3 +28,12 @@ export function validate<T>(
     code === 'internal' ? 'Internal error' : message || 'Invalid parameters',
   )
 }
+export class RpcCallError extends Error {
+  readonly code: RpcErrorCode
+  readonly data?: unknown
+  constructor(code: RpcErrorCode, message: string, data?: unknown) {
+    super(message)
+    this.code = code
+    this.data = data
+  }
+}
