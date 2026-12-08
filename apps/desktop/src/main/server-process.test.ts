@@ -3,16 +3,33 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, test } from 'vitest'
-import { ServerStartError, startServerProcess } from './server-process.ts'
+import { ServerStartError, startServerProcess, type ServerProcess } from './server-process.ts'
 
 const node = process.execPath
 const fixture = (name: string) =>
   fileURLToPath(new URL(`../../test/fixtures/${name}`, import.meta.url))
 
+const running: ServerProcess[] = []
+const grandchildPidFiles: string[] = []
 const temporary: string[] = []
 afterEach(async () => {
+  await Promise.allSettled(running.splice(0).map((p) => p.stop()))
+  for (const pidFile of grandchildPidFiles.splice(0)) {
+    try {
+      const pid = Number(await readFile(pidFile, 'utf8'))
+      // Zero would signal this process's own group.
+      if (pid > 0) process.kill(pid)
+    } catch {
+      // The grandchild never started or is already gone.
+    }
+  }
   for (const dir of temporary.splice(0)) await rm(dir, { recursive: true, force: true })
 })
+async function start(options: Parameters<typeof startServerProcess>[0]) {
+  const proc = await startServerProcess(options)
+  running.push(proc)
+  return proc
+}
 async function temporaryDir(prefix = 'braskit-') {
   const dir = await mkdtemp(join(tmpdir(), prefix))
   temporary.push(dir)
@@ -27,7 +44,7 @@ const readyLine =
   'BRASKIT_SERVER_READY {"wsUrl":"ws://127.0.0.1:41234/ws","httpUrl":"http://127.0.0.1:41234","port":41234,"protocol":1}'
 
 test('resolves with the ready info', async () => {
-  const proc = await startServerProcess({ nodePath: node, entry: fixture('ready-server.mjs') })
+  const proc = await start({ nodePath: node, entry: fixture('ready-server.mjs') })
   expect(proc.ready).toEqual({
     wsUrl: 'ws://127.0.0.1:41234/ws',
     httpUrl: 'http://127.0.0.1:41234',
@@ -41,7 +58,7 @@ test('starts a server whose entry path has spaces and Cyrillic', async () => {
   const dir = await temporaryDir('Braskit \u0442\u0435\u0441\u0442 ')
   const entry = join(dir, 'ready server.mjs')
   await copyFile(fixture('ready-server.mjs'), entry)
-  const proc = await startServerProcess({ nodePath: node, entry })
+  const proc = await start({ nodePath: node, entry })
   expect(proc.ready.port).toBe(41234)
   await proc.stop()
 })
@@ -56,7 +73,7 @@ test('passes the serve command, a random port and extra arguments', async () => 
     }
     setInterval(() => {}, 1000)
   `)
-  const proc = await startServerProcess({ nodePath: node, entry, args: ['--host', '::1'] })
+  const proc = await start({ nodePath: node, entry, args: ['--host', '::1'] })
   await proc.stop()
 })
 
@@ -67,13 +84,13 @@ test('skips unrelated output and joins a ready line split across writes', async 
     setTimeout(() => process.stdout.write(line.slice(10) + '\\n'), 50)
     setInterval(() => {}, 1000)
   `)
-  const proc = await startServerProcess({ nodePath: node, entry })
+  const proc = await start({ nodePath: node, entry })
   expect(proc.ready.port).toBe(41234)
   await proc.stop()
 })
 
 test('rejects with exit code and stderr when the server dies before ready', async () => {
-  const err = await startServerProcess({
+  const err = await start({
     nodePath: node,
     entry: fixture('crash-server.mjs'),
   }).catch((e: unknown) => e)
@@ -81,45 +98,61 @@ test('rejects with exit code and stderr when the server dies before ready', asyn
   expect(err).toMatchObject({ exitCode: 3, stderrTail: expect.stringContaining('boom') })
 })
 
-// A grandchild that inherits the pipes keeps them open after the server has died.
-test.each([
-  ['well before the timeout', 15_000],
-  ['just before the timeout', 400],
-])(
-  'reports a crash %s even while the pipes stay open',
-  async (_name, timeoutMs) => {
-    const entry = await script(`
+// A server that dies while a grandchild still holds its pipes. The grandchild outlives the
+// test, and its pid is recorded before the server exits so that afterEach can kill it.
+async function crashLeavingPipesOpen() {
+  const pidFile = join(await temporaryDir(), 'grandchild.pid')
+  grandchildPidFiles.push(pidFile)
+  return script(`
     import { spawn } from 'node:child_process'
-    spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], {
+    import { writeFileSync } from 'node:fs'
+    const grandchild = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], {
       stdio: 'inherit',
       detached: true,
       windowsHide: true,
-    }).unref()
+    })
+    writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.pid))
+    grandchild.unref()
     process.stderr.write('boom')
     process.exitCode = 3
   `)
-    const started = Date.now()
-    const err = await startServerProcess({ nodePath: node, entry, timeoutMs }).catch(
-      (e: unknown) => e,
-    )
-    expect(Date.now() - started).toBeLessThan(3000)
-    expect(err).toMatchObject({ exitCode: 3, stderrTail: 'boom' })
-  },
-  10_000,
-)
+}
+const crashed = {
+  message: 'Server exited before reporting readiness (exit code 3)',
+  exitCode: 3,
+  stderrTail: 'boom',
+}
+
+// The readiness timeout is longer than the test's own, so only the drain delay can end it.
+test('reports a crash even while the pipes stay open', async () => {
+  const entry = await crashLeavingPipesOpen()
+  const err = await start({ nodePath: node, entry, timeoutMs: 60_000 }).catch((e: unknown) => e)
+  expect(err).toMatchObject(crashed)
+}, 20_000)
+
+test('reports the crash when the timeout fires while stderr is still draining', async () => {
+  const entry = await crashLeavingPipesOpen()
+  const err = await start({
+    nodePath: node,
+    entry,
+    timeoutMs: 3000,
+    stderrDrainMs: 60_000,
+  }).catch((e: unknown) => e)
+  expect(err).toMatchObject(crashed)
+}, 20_000)
 
 test('keeps only the last 2 KB of stderr', async () => {
   const entry = await script(`
     process.stderr.write('first' + 'x'.repeat(5000) + 'last')
     process.exitCode = 1
   `)
-  const err = await startServerProcess({ nodePath: node, entry }).catch((e: unknown) => e)
+  const err = await start({ nodePath: node, entry }).catch((e: unknown) => e)
   expect(err).toBeInstanceOf(ServerStartError)
   expect((err as ServerStartError).stderrTail).toBe('x'.repeat(2044) + 'last')
 })
 
 test('rejects when the node executable cannot be started', async () => {
-  const err = await startServerProcess({
+  const err = await start({
     nodePath: join(await temporaryDir(), 'missing-node'),
     entry: fixture('ready-server.mjs'),
   }).catch((e: unknown) => e)
@@ -128,7 +161,7 @@ test('rejects when the node executable cannot be started', async () => {
 })
 
 test('times out on a silent server', async () => {
-  const err = await startServerProcess({
+  const err = await start({
     nodePath: node,
     entry: fixture('silent-server.mjs'),
     timeoutMs: 300,
@@ -139,7 +172,7 @@ test('times out on a silent server', async () => {
 
 test('kills the silent server before reporting the timeout', async () => {
   const pidFile = join(await temporaryDir(), 'pid')
-  await startServerProcess({
+  await start({
     nodePath: node,
     entry: fixture('silent-server.mjs'),
     args: [pidFile],
@@ -151,7 +184,7 @@ test('kills the silent server before reporting the timeout', async () => {
 })
 
 test('stop() ends the process', async () => {
-  const proc = await startServerProcess({ nodePath: node, entry: fixture('ready-server.mjs') })
+  const proc = await start({ nodePath: node, entry: fixture('ready-server.mjs') })
   await proc.stop()
   expect(() => process.kill(proc.pid, 0)).toThrow()
 })
@@ -163,7 +196,7 @@ test('stop() ends a server that ignores SIGTERM and can be called again', async 
     console.log(${JSON.stringify(readyLine)})
     setInterval(() => {}, 1000)
   `)
-  const proc = await startServerProcess({ nodePath: node, entry })
+  const proc = await start({ nodePath: node, entry })
   await Promise.all([proc.stop(), proc.stop()])
   expect(() => process.kill(proc.pid, 0)).toThrow()
   await proc.stop()
@@ -171,7 +204,7 @@ test('stop() ends a server that ignores SIGTERM and can be called again', async 
 
 test('stop() resolves when the server has already exited', async () => {
   const entry = await script(`console.log(${JSON.stringify(readyLine)})`)
-  const proc = await startServerProcess({ nodePath: node, entry })
+  const proc = await start({ nodePath: node, entry })
   await expect
     .poll(() => {
       try {

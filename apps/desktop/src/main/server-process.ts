@@ -35,6 +35,8 @@ export function startServerProcess(options: {
   nodePath: string
   entry: string
   args?: readonly string[]
+  // Tests can extend the drain beyond the readiness deadline.
+  stderrDrainMs?: number
   timeoutMs?: number
   env?: NodeJS.ProcessEnv
 }): Promise<ServerProcess> {
@@ -63,7 +65,7 @@ export function startServerProcess(options: {
     const rl = createInterface({ input: child.stdout })
     let drain: NodeJS.Timeout | undefined
     function onExit() {
-      drain = setTimeout(failExited, STDERR_DRAIN_MS)
+      drain = setTimeout(failExited, options.stderrDrainMs ?? STDERR_DRAIN_MS)
     }
     function cleanup() {
       settled = true
