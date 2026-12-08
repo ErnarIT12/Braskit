@@ -73,4 +73,6 @@
   --color-warn: var(--bk-color-warn);
   --color-error: var(--bk-color-error);
   --color-focus: var(--bk-color-focus);
+  --font-sans: 'Inter Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
 }
