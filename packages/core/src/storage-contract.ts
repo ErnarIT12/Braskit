@@ -82,6 +82,8 @@ export const storageContractCases: ReadonlyArray<{
     name: 'validates lookup identifiers',
     run(s) {
       throws(() => s.findOne('items', 'a.b', 'x'))
+      for (const field of ['', '1a', "a'b", 'a_b']) throws(() => s.findOne('items', field, 'x'))
+      throws(() => s.applyOps([{ op: 'upsert', collection: 'Bad Name', entity: { id: 'x' } }]))
       throws(() => s.get('Bad Name', 'x'))
       throws(() => s.list('Bad Name'))
       throws(() => s.findOne('Bad Name', 'id', 'x'))
