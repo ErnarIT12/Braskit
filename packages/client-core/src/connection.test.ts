@@ -1,4 +1,4 @@
-import { projectsTopic } from '@braskit/contracts'
+import { addProject, projectsTopic } from '@braskit/contracts'
 import { expect, it } from 'vitest'
 import { createClientSession, reconnectDelay } from './index.ts'
 import { fixture, welcome } from './test/fake-websocket.ts'
@@ -167,3 +167,127 @@ it.each(['open', 'welcome', 'close', 'error'])(
     expect(socket.closed).toBe(true)
   },
 )
+it('resets the authentication streak on transport failure and welcome', async () => {
+  const f = fixture(),
+    s = createClientSession(f.options)
+  const deny = { type: 'error', code: 'unauthorized', message: 'Denied', supported: [1] }
+  await Promise.resolve()
+  f.sockets[0]!.message(deny)
+  await Promise.resolve()
+  f.sockets[1]!.close()
+  f.advance(500)
+  await Promise.resolve()
+  f.sockets[2]!.message(deny)
+  await Promise.resolve()
+  f.sockets[3]!.message(welcome)
+  expect(f.jobs.size).toBe(0)
+  f.advance(10000)
+  f.sockets[3]!.close()
+  expect(s.connection.getState()).toMatchObject({ status: 'reconnecting', attempt: 1 })
+  f.advance(250)
+  await Promise.resolve()
+  f.sockets[4]!.message(deny)
+  await Promise.resolve()
+  expect(f.sockets).toHaveLength(6)
+  s.dispose()
+  expect(f.jobs.size).toBe(0)
+  expect(f.sockets.every((x) => x.closed)).toBe(true)
+})
+it('ignores opens and endpoint resolutions from old generations', async () => {
+  const f = fixture()
+  const pending = Promise.withResolvers<{ token: string; wsUrl: string }>()
+  let calls = 0
+  const s = createClientSession({
+    ...f.options,
+    endpoint: (r) => (++calls === 1 ? pending.promise : f.options.endpoint(r)),
+  })
+  s.reconnectNow()
+  await Promise.resolve()
+  pending.resolve({ token: 'old', wsUrl: 'ws://old' })
+  await Promise.resolve()
+  expect(f.sockets).toHaveLength(1)
+  const old = f.sockets[0]!
+  s.reconnectNow()
+  await Promise.resolve()
+  old.open()
+  expect(old.sent).toHaveLength(0)
+  expect(f.sockets[1]!.sent).toHaveLength(0)
+  s.dispose()
+  expect(f.jobs.size).toBe(0)
+  expect(f.sockets.every((x) => x.closed)).toBe(true)
+})
+it('keeps a disposed session closed while endpoint resolves', async () => {
+  const f = fixture(),
+    s = createClientSession(f.options)
+  s.dispose()
+  await Promise.resolve()
+  expect(f.sockets).toHaveLength(0)
+  expect(f.jobs.size).toBe(0)
+})
+it('abandons a retry when a connecting subscriber disposes it', async () => {
+  const f = fixture(),
+    s = createClientSession({
+      ...f.options,
+      endpoint(r) {
+        f.requests.push(r)
+        return Promise.reject(Error('Unavailable'))
+      },
+    })
+  await Promise.resolve()
+  expect(s.connection.getState().status).toBe('reconnecting')
+  s.connection.subscribe((state) => {
+    if (state.status === 'connecting') s.dispose()
+  })
+  f.advance(250)
+  await Promise.resolve()
+  expect(f.requests).toHaveLength(1)
+  expect(f.sockets).toHaveLength(0)
+  expect(f.jobs.size).toBe(0)
+})
+it('accepts a validated welcome and forwards RPC listener failures to the logger', async () => {
+  const f = fixture(),
+    errors: string[] = [],
+    codes: number[] = []
+  const s = createClientSession({
+    ...f.options,
+    endpoint: () => Promise.resolve({ token: '', wsUrl: 'ws://local' }),
+    logger: {
+      warn() {},
+      error(msg) {
+        errors.push(msg)
+      },
+    },
+    WebSocket(url, h) {
+      const socket = f.options.WebSocket(url, h)
+      return {
+        send: (text) => socket.send(text),
+        close(code, reason) {
+          if (code !== undefined) codes.push(code)
+          socket.close(code, reason)
+        },
+      }
+    },
+  })
+  await Promise.resolve()
+  const socket = f.sockets[0]!
+  socket.message(welcome)
+  expect(s.connection.getState().status).toBe('open')
+  s.rpc.subscribe(
+    projectsTopic,
+    {},
+    {
+      snapshot() {
+        throw Error('listener')
+      },
+      delta() {},
+    },
+  )
+  socket.message({ type: 'snapshot', sub: 1, seq: 0, data: { items: [] } })
+  expect(errors).toContain('RPC listener failed')
+  const pending = s.dispatch(addProject, { path: '/example' })
+  s.dispose()
+  await expect(pending).rejects.toMatchObject({ code: 'unavailable' })
+  expect(codes).toEqual([1000])
+  expect(socket.closed).toBe(true)
+  expect(f.jobs.size).toBe(0)
+})
