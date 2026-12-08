@@ -1,0 +1,42 @@
+import { execFile } from 'node:child_process'
+import { mkdir, chmod, stat, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
+export function resolveHome(input: {
+  flag?: string
+  env: Record<string, string | undefined>
+  homedir: string
+  cwd: string
+}): string {
+  return resolve(input.cwd, input.flag || input.env.BRASKIT_HOME || join(input.homedir, '.braskit'))
+}
+export async function ensurePrivateDir(
+  dir: string,
+  options: { platform?: NodeJS.Platform; run?(file: string, args: string[]): Promise<string> } = {},
+): Promise<void> {
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  if ((options.platform ?? process.platform) !== 'win32') {
+    if ((await stat(dir)).mode & 0o077) await chmod(dir, 0o700)
+    return
+  }
+  const marker = join(dir, '.braskit-home')
+  try {
+    await stat(marker)
+    return
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+  }
+  const run =
+    options.run ??
+    (async (file, args) => (await promisify(execFile)(file, args, { windowsHide: true })).stdout)
+  const sid = /"(S-1-[\d-]+)"\s*$/i.exec(await run('whoami', ['/user', '/fo', 'csv', '/nh']))?.[1]
+  if (!sid) throw Error('Unable to identify home directory owner')
+  await run('icacls', [
+    dir,
+    '/inheritance:r',
+    '/grant:r',
+    '*' + sid + ':(OI)(CI)F',
+    '*S-1-5-18:(OI)(CI)F',
+  ])
+  await writeFile(marker, '')
+}

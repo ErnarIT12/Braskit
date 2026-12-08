@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./home": "./src/home.ts",
+    "./server": "./src/server.ts",
     "./main": "./src/main.ts",
     "./package.json": "./package.json"
   },
