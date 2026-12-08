@@ -1,4 +1,10 @@
-import type { Entity, CollectionSnapshot, CollectionDelta, RpcError } from '@braskit/contracts'
+import type {
+  Entity,
+  CollectionTopicDef,
+  CollectionSnapshot,
+  CollectionDelta,
+  RpcError,
+} from '@braskit/contracts'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 export type CollectionState<E> = {
   status: 'loading' | 'ready' | 'stale' | 'error'
@@ -21,28 +27,51 @@ export function createCollection<E extends Entity>() {
     ids: [],
     byId: Object.create(null) as Record<string, E>,
   }))
-  function publish(seq: number) {
-    const order = [...base.keys()]
+  const layers = new Map<object, Change<E>>()
+  function publish(seq: number, status = store.getState().status) {
+    const visible = layers.size ? new Map(base) : base
+    for (const layer of layers.values()) apply(visible, layer)
+    const order = [...visible.keys()]
     const previous = store.getState().ids
     const ids =
       previous.length === order.length && previous.every((id, index) => id === order[index])
         ? previous
         : order
     const byId: Record<string, E> = Object.create(null) as Record<string, E>
-    for (const [id, value] of base) byId[id] = value
-    store.setState({ status: 'ready', seq, ids, byId }, true)
+    for (const [id, value] of visible) byId[id] = value
+    store.setState({ status, seq, ids, byId })
   }
   return {
     store,
+    layer(change: Change<E>) {
+      const key = {}
+      layers.set(key, change)
+      publish(store.getState().seq)
+      return () => {
+        layers.delete(key)
+        publish(store.getState().seq)
+      }
+    },
     snapshot({ items }: CollectionSnapshot<E>, seq: number) {
       base.clear()
       for (const item of items) base.set(item.id, item)
-      publish(seq)
+      publish(seq, 'ready')
     },
     delta(change: CollectionDelta<E>, seq: number) {
-      for (const item of change.upsert) base.set(item.id, item)
-      for (const id of change.remove) base.delete(id)
-      publish(seq)
+      apply(base, change)
+      publish(seq, 'ready')
     },
   }
+}
+type Change<E> = { upsert?: E[]; remove?: string[] }
+export type OptimisticPatch = { readonly topic: string; readonly change: Change<Entity> }
+export function optimistic<E extends Entity>(
+  topic: CollectionTopicDef<E>,
+  change: Change<E>,
+): OptimisticPatch {
+  return { topic: topic.name, change }
+}
+function apply<E extends Entity>(target: Map<string, E>, change: Change<E>) {
+  for (const item of change.upsert ?? []) target.set(item.id, item)
+  for (const id of change.remove ?? []) target.delete(id)
 }

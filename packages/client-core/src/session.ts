@@ -2,13 +2,17 @@ import type { StoreApi } from 'zustand/vanilla'
 import type { RpcClient } from '@braskit/rpc'
 import type { Entity, CollectionTopicDef, DomainCommandDef, CommandAck } from '@braskit/contracts'
 import { createConnection, type SessionOptions, type ConnectionState } from './connection.ts'
-import { createCollection, type CollectionStore } from './collections.ts'
+import { createCollection, type CollectionStore, type OptimisticPatch } from './collections.ts'
 export interface ClientSession {
   connection: StoreApi<ConnectionState>
   rpc: RpcClient
   reconnectNow(): void
   dispose(): void
-  dispatch<I, R>(def: DomainCommandDef<I, R>, input: I): Promise<CommandAck & R>
+  dispatch<I, R>(
+    def: DomainCommandDef<I, R>,
+    input: I,
+    options?: { optimistic?: OptimisticPatch[] },
+  ): Promise<CommandAck & R>
   collection<E extends Entity>(topic: CollectionTopicDef<E>): CollectionStore<E>
 }
 export function createClientSession(options: SessionOptions): ClientSession {
@@ -26,8 +30,17 @@ export function createClientSession(options: SessionOptions): ClientSession {
   })
   return {
     ...transport,
-    dispatch(def, input) {
-      return transport.rpc.call(def, { commandId: options.newId(), input })
+    async dispatch(def, input, settings) {
+      const undo: (() => void)[] = []
+      try {
+        for (const patch of settings?.optimistic ?? []) {
+          const entry = cache.get(patch.topic)
+          if (entry) undo.push(entry.layer(patch.change))
+        }
+        return await transport.rpc.call(def, { commandId: options.newId(), input })
+      } finally {
+        for (const remove of undo) remove()
+      }
     },
     collection<E extends Entity>(topic: CollectionTopicDef<E>) {
       let entry = cache.get(topic.name)
