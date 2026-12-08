@@ -1,12 +1,15 @@
 import { test, expect } from 'vitest'
 import { parseServeArgs } from './cli.ts'
 test('defaults to loopback and a random port', () => {
-  expect(parseServeArgs(['serve'])).toEqual({ ok: true, options: { host: '127.0.0.1', port: 0 } })
+  expect(parseServeArgs(['serve'])).toEqual({
+    ok: true,
+    options: { allowOrigins: [], lifeline: null, printLogin: null, host: '127.0.0.1', port: 0 },
+  })
 })
 test('accepts an explicit port', () => {
   expect(parseServeArgs(['serve', '--port', '47821'])).toEqual({
     ok: true,
-    options: { host: '127.0.0.1', port: 47821 },
+    options: { allowOrigins: [], lifeline: null, printLogin: null, host: '127.0.0.1', port: 47821 },
   })
 })
 test('accepts loopback hosts', () => {
@@ -48,3 +51,34 @@ test.each([['--host=0.0.0.0'], ['--host', '::1', '--host', '0.0.0.0']])(
     })
   },
 )
+test('parses launch options', () => {
+  expect(
+    parseServeArgs([
+      'serve',
+      '--home',
+      'dir',
+      '--allow-origin',
+      'https://a',
+      '--allow-origin',
+      'https://b',
+      '--lifeline',
+      'stdin',
+      '--print-login',
+      'http://localhost:5173',
+    ]),
+  ).toMatchObject({
+    ok: true,
+    options: {
+      home: 'dir',
+      allowOrigins: ['https://a', 'https://b'],
+      lifeline: 'stdin',
+      printLogin: 'http://localhost:5173',
+    },
+  })
+})
+test.each([
+  ['--allow-origin', 'null'],
+  ['--lifeline', 'file'],
+  ['--home', ''],
+  ['--print-login', 'javascript:foo'],
+])('rejects invalid %s', (...args) => expect(parseServeArgs(['serve', ...args]).ok).toBe(false))
