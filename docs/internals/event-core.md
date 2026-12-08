@@ -31,7 +31,7 @@ Decisions do not perform side effects. They request them, and the request commit
 
 Every effect belongs to a lane. Effects in one lane run strictly in the order they were queued. Different lanes run in parallel, up to the worker's `concurrency` (4 by default).
 
-The worker does not watch storage for new rows. The host calls `wake` after commands that may have queued effects. The worker also wakes itself when an effect finishes and when a delayed retry becomes due.
+Every effect is queued together with at least one event. A decision that requests effects without events throws and rolls back. The worker does not watch storage for new rows, so the host calls `wake` from an `onCommit` listener, and listeners run only when events were written. An effect without an event would wait until some later commit. The worker also wakes itself when an effect finishes and when a delayed retry becomes due.
 
 A handler's `run` returns commands that report the result. The core marks the effect `done` and executes those commands in one transaction, and listeners receive a single batch for all of them. The commands get the IDs `effect:<effectId>:<index>` and an `effect` actor. A command that is rejected does not undo the settlement; it is logged instead. An unknown type, an invalid payload or a reused command ID points to a bug in the handler and is logged as an error. A domain rejection is logged as a warning. If settlement throws, nothing from it is kept and the effect is marked `failed` with `settle_failed`.
 

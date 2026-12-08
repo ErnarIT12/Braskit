@@ -13,6 +13,12 @@ function setup() {
       count: command(z.string(), (mode) => {
         if (mode === 'throw') throw Error('decision')
         if (mode === 'reject') return { kind: 'reject', code: 'denied', message: 'Denied' }
+        if (mode === 'effect-only')
+          return {
+            kind: 'accept',
+            events: [],
+            effects: [{ lane: 'a', type: 'work', payload: null }],
+          }
         return {
           kind: 'accept',
           events: (mode === 'empty' ? [] : [1, mode === 'invalid' ? 'bad' : 2]).map((data) => ({
@@ -147,4 +153,11 @@ test('logs a reused effect command ID as an error', () => {
     expect.any(String),
     expect.objectContaining({ code: 'duplicate_command_id' }),
   )
+})
+test('refuses to enqueue an effect without an event', () => {
+  const { run, storage } = setup()
+  expect(() => run('effect-only')).toThrow('Effects require at least one event')
+  expect(storage.findReceipt('one')).toBeNull()
+  expect(storage.nextEffectDueAt()).toBeNull()
+  expect(storage.position()).toBe(0)
 })
