@@ -1,17 +1,23 @@
+import { storageContractCases } from '@braskit/core'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, it, expect } from 'vitest'
 import { openStateDatabase, type StateDatabase } from './database.ts'
 import { createSqliteStorage } from './sqlite-storage.ts'
-let state: StateDatabase
+let connection: StateDatabase | undefined
+function currentState(): StateDatabase {
+  if (!connection) throw Error('Expected an open state database')
+  return connection
+}
 let dir: string
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'braskit-'))
-  state = openStateDatabase(join(dir, 'state.sqlite'))
+  connection = openStateDatabase(join(dir, 'state.sqlite'))
 })
 afterEach(() => {
-  state.close()
+  connection?.close()
+  connection = undefined
   rmSync(dir, { recursive: true, force: true })
 })
 const event = { stream: 's', type: 'created', version: 1, data: { value: 1 } }
@@ -25,7 +31,7 @@ const receipt = {
   result: { ok: true },
 } as const
 it('commits events and receipts together', () => {
-  const s = createSqliteStorage(state.db)
+  const s = createSqliteStorage(currentState().db)
   s.transaction(() => {
     expect(s.appendEvents([event], meta)).toEqual([{ ...event, ...meta, position: 1 }])
     s.saveReceipt(receipt)
@@ -34,7 +40,7 @@ it('commits events and receipts together', () => {
   expect(s.position()).toBe(1)
 })
 it('looks up strings while preserving insertion order on upsert', () => {
-  const s = createSqliteStorage(state.db)
+  const s = createSqliteStorage(currentState().db)
   for (const id of ['b', 'a', 'b'])
     s.applyOps([{ op: 'upsert', collection: 'items', entity: { id, value: "O'Brien", number: 1 } }])
   expect(s.findOne('items', 'value', "O'Brien")?.id).toBe('b')
@@ -42,7 +48,7 @@ it('looks up strings while preserving insertion order on upsert', () => {
   expect(s.list('items').map((x) => x.id)).toEqual(['b', 'a'])
 })
 it('retains a lane until its running effect finishes', () => {
-  const s = createSqliteStorage(state.db)
+  const s = createSqliteStorage(currentState().db)
   s.enqueueEffects(
     ['first', 'second'].map((type) => ({ lane: 'work', type, payload: null })),
     { now: 1 },
@@ -51,4 +57,36 @@ it('retains a lane until its running effect finishes', () => {
   expect(s.nextEffectDueAt()).toBeNull()
   s.completeEffect(1)
   expect(s.nextEffectDueAt()).toBe(1)
+})
+for (const { name, run } of storageContractCases) {
+  it(name, () => run(createSqliteStorage(currentState().db)))
+}
+it('restores committed state after reopening the file', () => {
+  const s = createSqliteStorage(currentState().db)
+  const entity = { id: 'a', name: 'first' }
+  s.transaction(() => {
+    s.appendEvents([event], meta)
+    s.applyOps([{ op: 'upsert', collection: 'items', entity }])
+    s.saveReceipt(receipt)
+    s.enqueueEffects([{ type: 'work', lane: 'a', payload: entity }], { now: 13 })
+  })
+  const state = currentState()
+  state.close()
+  connection = openStateDatabase(state.file)
+  const reopened = createSqliteStorage(currentState().db)
+  expect(reopened.position()).toBe(1)
+  expect(reopened.list('items')).toEqual([entity])
+  expect(reopened.findReceipt('c')).toEqual(receipt)
+  expect(reopened.claimEffects({ now: 13, limit: 1 })).toEqual([
+    {
+      id: 1,
+      type: 'work',
+      lane: 'a',
+      payload: entity,
+      status: 'running',
+      attempts: 1,
+      nextAttemptAt: 13,
+      lastError: null,
+    },
+  ])
 })
