@@ -81,3 +81,24 @@ test.each(['ok', 'reject'])('replays the receipt for %s', (mode) => {
   expect(core.findOutcome('one', 'other')).toMatchObject({ code: 'duplicate_command_id' })
   expect(run('ok', 'other')).toMatchObject({ code: 'duplicate_command_id' })
 })
+test('publishes committed changes and isolates listener errors', () => {
+  const { core, run, logger, storage } = setup()
+  const listener = vi.fn(() => expect(storage.findReceipt('one')).toBeTruthy())
+  core.onCommit(() => {
+    throw Error('listener')
+  })
+  const off = core.onCommit(listener)
+  run('reject', 'count', 'reject')
+  run('empty', 'count', 'empty')
+  expect(listener).not.toHaveBeenCalled()
+  run('ok')
+  expect(listener).toHaveBeenCalledExactlyOnceWith({
+    position: 2,
+    events: [expect.objectContaining({ position: 1 }), expect.objectContaining({ position: 2 })],
+    ops: [expect.anything(), expect.anything()],
+  })
+  expect(logger.error).toHaveBeenCalledOnce()
+  off()
+  run('ok', 'count', 'two')
+  expect(listener).toHaveBeenCalledOnce()
+})
