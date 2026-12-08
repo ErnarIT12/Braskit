@@ -44,3 +44,15 @@ test('requires dependencies to be registered', () =>
   expect(
     checkBoundaries([pkg('@braskit/high', ['@braskit/ghost'])], rules).map((v) => v.message),
   ).toEqual(['@braskit/ghost is not registered in boundary rules']))
+test.each([
+  ['client-core', 'core', 2, 2],
+  ['rpc', 'ui', 1, 2],
+] as const)('rejects dependencies from %s to %s', (source, target, a, b) => {
+  expect(
+    checkBoundaries([pkg('@braskit/' + source, ['@braskit/' + target])], RULES)[0]?.message,
+  ).toBe(`@braskit/${source} (layer ${a}) must not depend on @braskit/${target} (layer ${b})`)
+})
+test('allows workbench dependencies on ui and i18n', () =>
+  expect(
+    checkBoundaries([pkg('@braskit/workbench', ['@braskit/ui', '@braskit/i18n'])], RULES),
+  ).toEqual([]))

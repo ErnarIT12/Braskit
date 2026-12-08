@@ -3,13 +3,25 @@ export type BoundaryRules = { layers: Record<string, number>; pure: string[] }
 export const RULES: BoundaryRules = {
   layers: {
     '@braskit/contracts': 0,
+    '@braskit/i18n': 1,
+    '@braskit/rpc': 1,
+    '@braskit/core': 2,
+    '@braskit/client-core': 2,
+    '@braskit/ui': 2,
+    '@braskit/workbench': 3,
     '@braskit/server': 4,
     '@braskit/web': 4,
     '@braskit/desktop': 5,
     '@braskit/repo-scripts': 9,
     '@braskit/e2e': 9,
   },
-  pure: ['@braskit/contracts'],
+  pure: [
+    '@braskit/contracts',
+    '@braskit/i18n',
+    '@braskit/rpc',
+    '@braskit/core',
+    '@braskit/client-core',
+  ],
 }
 export function checkBoundaries(pkgs: WorkspacePackage[], rules: BoundaryRules): Violation[] {
   const violations: Violation[] = []
