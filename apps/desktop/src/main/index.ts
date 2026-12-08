@@ -1,14 +1,18 @@
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import type { Endpoint } from '@braskit/contracts'
 import { app, BrowserWindow, dialog, net, protocol } from 'electron'
 import { handleAppProtocol, registerAppScheme } from './app-protocol.ts'
 import { ServerStartError, startServerProcess, type ServerProcess } from './server-process.ts'
 import {
   isAllowedNavigation,
-  rendererLocation,
+  redactToken,
+  rendererUrl,
   resolveWebTarget,
   SECURE_WEB_PREFERENCES,
+  serverArgs,
+  type WebTarget,
 } from './window.ts'
 
 const LOAD_RETRY_MS = 500
@@ -20,10 +24,11 @@ let stoppingServer = false
 let serverStopped = false
 let quitting = false
 
-async function launchServer(): Promise<ServerProcess> {
+async function launchServer(args: string[]): Promise<ServerProcess> {
   return startServerProcess({
     nodePath: process.env.BRASKIT_NODE || 'node',
     entry: fileURLToPath(import.meta.resolve('@braskit/server/main')),
+    args,
   })
 }
 
@@ -46,8 +51,7 @@ async function loadRenderer(window: BrowserWindow, url: string, retryMs: number)
   }
 }
 
-async function openMainWindow(serverWsUrl: string): Promise<void> {
-  const target = resolveWebTarget(process.env, webDistDir())
+async function openMainWindow(target: WebTarget, endpoint: Endpoint): Promise<void> {
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -65,7 +69,7 @@ async function openMainWindow(serverWsUrl: string): Promise<void> {
   })
   // In development the web dev server may still be starting.
   const retryMs = target.kind === 'url' ? LOAD_TIMEOUT_MS : 0
-  await loadRenderer(window, rendererLocation(target, serverWsUrl), retryMs)
+  await loadRenderer(window, rendererUrl(target, endpoint), retryMs)
 }
 
 function describeError(error: unknown): string {
@@ -77,25 +81,28 @@ function describeError(error: unknown): string {
 
 function quitWithError(title: string, error: unknown): void {
   if (quitting) return
-  dialog.showErrorBox(title, describeError(error))
+  dialog.showErrorBox(title, redactToken(describeError(error)))
   app.quit()
 }
 
 async function start(): Promise<void> {
   await app.whenReady()
   if (quitting) return
-  handleAppProtocol({ protocol, net }, webDistDir())
-  server = launchServer()
-  let serverWsUrl: string
+  const distDir = webDistDir()
+  handleAppProtocol({ protocol, net }, distDir)
+  const target = resolveWebTarget(process.env, distDir)
+  server = launchServer(serverArgs(target))
+  let endpoint: Endpoint
   try {
-    serverWsUrl = (await server).ready.wsUrl
+    const { wsUrl, token } = (await server).ready
+    endpoint = { wsUrl, token }
   } catch (error) {
     quitWithError('Braskit server failed to start', error)
     return
   }
   if (quitting) return
   try {
-    await openMainWindow(serverWsUrl)
+    await openMainWindow(target, endpoint)
   } catch (error) {
     quitWithError('Braskit failed to load the interface', error)
   }

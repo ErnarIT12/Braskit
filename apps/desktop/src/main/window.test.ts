@@ -1,9 +1,11 @@
 import { expect, test } from 'vitest'
 import {
   isAllowedNavigation,
-  rendererLocation,
+  redactToken,
+  rendererUrl,
   resolveWebTarget,
   SECURE_WEB_PREFERENCES,
+  serverArgs,
 } from './window.ts'
 
 const app = { kind: 'app', distDir: '/app/web/dist' } as const
@@ -20,12 +22,33 @@ test('falls back to the built web UI', () => {
   expect(resolveWebTarget({}, '/app/web/dist')).toEqual(app)
 })
 
-test('passes the server URL as a query parameter', () => {
-  expect(
-    rendererLocation({ kind: 'url', url: 'http://127.0.0.1:5173' }, 'ws://127.0.0.1:5000/ws'),
-  ).toBe('http://127.0.0.1:5173/?server=ws%3A%2F%2F127.0.0.1%3A5000%2Fws')
-  expect(rendererLocation(app, 'ws://127.0.0.1:5000/ws')).toBe(
-    'braskit://app/index.html?server=ws%3A%2F%2F127.0.0.1%3A5000%2Fws',
+const endpoint = { wsUrl: 'ws://127.0.0.1:5000/ws', token: 'secret-_'.repeat(5) }
+
+test.each([
+  [app, 'braskit://app/index.html'],
+  [{ kind: 'url', url: 'http://127.0.0.1:5173' } as const, 'http://127.0.0.1:5173/'],
+])('passes the server URL in the query and the token in the fragment', (target, page) => {
+  const url = rendererUrl(target, endpoint)
+  expect(url).toBe(`${page}?server=ws%3A%2F%2F127.0.0.1%3A5000%2Fws#token=${endpoint.token}`)
+  // Unlike the query, the fragment is never sent to the server of the page.
+  expect(new URL(url).search).not.toContain(endpoint.token)
+})
+
+test('allows the origin of the dev server on the bundled server', () => {
+  expect(serverArgs({ kind: 'url', url: 'http://127.0.0.1:5173/index.html?x=1' })).toEqual([
+    '--allow-origin',
+    'http://127.0.0.1:5173',
+  ])
+  // The server accepts the app scheme by itself.
+  expect(serverArgs(app)).toEqual([])
+  expect(serverArgs({ kind: 'url', url: 'invalid' })).toEqual([])
+  expect(serverArgs({ kind: 'url', url: 'file:///app/index.html' })).toEqual([])
+})
+
+test('removes the token from error messages that quote the page URL', () => {
+  const message = `ERR_FAILED (-2) loading '${rendererUrl(app, endpoint)}'`
+  expect(redactToken(message)).toBe(
+    "ERR_FAILED (-2) loading 'braskit://app/index.html?server=ws%3A%2F%2F127.0.0.1%3A5000%2Fws#token=[redacted]'",
   )
 })
 
