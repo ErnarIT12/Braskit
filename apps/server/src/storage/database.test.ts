@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -51,4 +51,14 @@ it('allows closing the database twice', () => {
   state = undefined
   expect(connection.db.isOpen).toBe(false)
   expect(() => connection.close()).not.toThrow()
+})
+
+it('keeps the WAL index in memory across opens', () => {
+  dir = mkdtempSync(join(tmpdir(), 'braskit-'))
+  const file = join(dir, 'state.sqlite')
+  state = openStateDatabase(file)
+  state.close()
+  state = openStateDatabase(file)
+  expect(state.db.prepare('PRAGMA locking_mode').get()?.locking_mode).toBe('exclusive')
+  expect(existsSync(file + '-shm')).toBe(false)
 })
