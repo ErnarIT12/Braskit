@@ -1,4 +1,5 @@
 import { test, expect, vi } from 'vitest'
+import { Project } from '@braskit/contracts'
 import { createEventCore, createMemoryStorage, projectsModule } from './index.ts'
 const projectId = '550e8400-e29b-41d4-a716-446655440000'
 function setup() {
@@ -56,6 +57,38 @@ test('renames, inspects and refreshes a project', () => {
   })
   run('refresh', { projectId })
   expect(storage.get('projects', projectId)?.inspection).toMatchObject({ status: 'pending' })
+})
+test('enqueues a new inspection on refresh', () => {
+  const { storage, add, run } = setup()
+  add()
+  const [first] = storage.claimEffects({ now: 2000, limit: 1 })
+  storage.completeEffect(first!.id)
+  run('refresh', { projectId })
+  expect(storage.claimEffects({ now: 2000, limit: 2 })).toEqual([
+    expect.objectContaining({
+      type: 'project.inspect',
+      lane: 'project:' + projectId,
+      payload: { projectId, path: '/A' },
+    }),
+  ])
+})
+test('updates only the modification time on rename', () => {
+  const { storage, add, run } = setup()
+  add()
+  run('rename', { projectId, name: 'New' })
+  expect(storage.get('projects', projectId)).toMatchObject({
+    addedAt: new Date(1001).toISOString(),
+    updatedAt: new Date(1002).toISOString(),
+  })
+})
+test('sets and clears the inspection message', () => {
+  const { storage, add, run } = setup()
+  add()
+  const message = () => Project.parse(storage.get('projects', projectId)).inspection.message
+  run('inspection.complete', { projectId, status: 'error', isGitRepo: false, message: 'Denied' })
+  expect(message()).toBe('Denied')
+  run('inspection.complete', { projectId, status: 'ok', isGitRepo: false })
+  expect(message()).toBeUndefined()
 })
 test.each(['remove', 'rename', 'refresh'])('rejects %s for an unknown project', (type) =>
   expect(setup().run(type, { projectId, name: 'X' })).toMatchObject({ code: 'project_not_found' }),
