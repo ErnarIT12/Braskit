@@ -1,5 +1,40 @@
 {
   "app": {
     "name": "Braskit"
+  },
+  "common": {
+    "ok": "OK",
+    "cancel": "Cancel",
+    "close": "Close",
+    "save": "Save",
+    "reset": "Reset",
+    "remove": "Remove",
+    "rename": "Rename",
+    "add": "Add",
+    "retry": "Retry",
+    "items_one": "{{count}} item",
+    "items_other": "{{count}} items"
+  },
+  "connection": {
+    "connecting": "Connecting…",
+    "open": "Connected",
+    "reconnecting": "Reconnecting…",
+    "incompatible": "Incompatible server",
+    "unauthorized": "Access denied",
+    "disposed": "Disconnected"
+  },
+  "theme": {
+    "system": "System",
+    "dark": "Dark",
+    "light": "Light"
+  },
+  "density": {
+    "comfortable": "Comfortable",
+    "compact": "Compact"
+  },
+  "language": {
+    "system": "System",
+    "en": "English",
+    "ru": "Russian"
   }
 }

@@ -8,8 +8,12 @@ test('reports Cyrillic in public files', () =>
       file: 'README.md',
       line: 2,
       message:
-        'Cyrillic text in a public file; public texts are English (only README.ru.md may be Russian)',
+        'Cyrillic text in a public file; public texts are English (only README.ru.md and the Russian locale may be Russian)',
     },
   ]))
 test('allows the Russian readme', () =>
   expect(checkLanguage([{ path: 'README.ru.md', text }])).toEqual([]))
+test('allows the Russian locale', () =>
+  expect(checkLanguage([{ path: 'packages/i18n/src/locales/ru.json', text }])).toEqual([]))
+test('reports Cyrillic in the English locale', () =>
+  expect(checkLanguage([{ path: 'packages/i18n/src/locales/en.json', text }])).toHaveLength(1))
