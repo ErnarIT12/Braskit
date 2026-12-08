@@ -2,6 +2,8 @@ import { z } from 'zod'
 
 export const READY_LINE_PREFIX = 'BRASKIT_SERVER_READY '
 export const ServerReady = z.object({
+  token: z.string().min(32).max(256),
+  pid: z.int().positive(),
   wsUrl: z.url({ protocol: /^ws$/ }),
   httpUrl: z.url({ protocol: /^http$/ }),
   port: z.int().min(1).max(65535),

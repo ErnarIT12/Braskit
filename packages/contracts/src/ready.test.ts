@@ -5,6 +5,8 @@ const ready = {
   wsUrl: 'ws://127.0.0.1:47821/ws',
   httpUrl: 'http://127.0.0.1:47821',
   port: 47821,
+  token: 't'.repeat(43),
+  pid: 1,
   protocol: 1,
 }
 
