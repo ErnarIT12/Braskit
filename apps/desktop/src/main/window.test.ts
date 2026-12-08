@@ -5,6 +5,7 @@ import {
   hardenWebContents,
   isAllowedNavigation,
   isPermissionAllowed,
+  isPopoutUrl,
   redactToken,
   rendererUrl,
   resolveWebTarget,
@@ -172,6 +173,22 @@ test('answers permission checks and requests alike, logging only the name of a r
     ['Denied permission: clipboard-sanitized-write'],
     ['Denied permission: loopback-network'],
   ])
+})
+
+test.each([
+  [app, 'braskit://app/popout.html', true],
+  [app, 'braskit://app/popout.html?x=1#y', false],
+  [app, 'braskit://app/index.html', false],
+  [app, 'braskit://app/popout.html/x', false],
+  [app, 'braskit://app/assets/popout.html', false],
+  [app, 'braskit://evil/popout.html', false],
+  [app, 'https://evil.example/popout.html', false],
+  [app, 'about:blank', false],
+  [devTarget, 'http://127.0.0.1:5173/popout.html', true],
+  [devTarget, 'http://127.0.0.1:5174/popout.html', false],
+  [devTarget, 'braskit://app/popout.html', false],
+] as const)('recognises the popout page %o %s', (target, url, expected) => {
+  expect(isPopoutUrl(target, url)).toBe(expected)
 })
 
 test('locks down navigation, new windows and webviews of any web contents', () => {
