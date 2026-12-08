@@ -21,3 +21,24 @@ it('opens a WAL database in a Unicode path and records the owner', () => {
     started_at: 123,
   })
 })
+it('creates core tables and lookup indexes', () => {
+  dir = mkdtempSync(join(tmpdir(), 'braskit-'))
+  state = openStateDatabase(join(dir, 'state.sqlite'))
+  const names = state.db
+    .prepare('SELECT name FROM sqlite_schema')
+    .all()
+    .map((row) => row.name)
+  expect(names).toEqual(
+    expect.arrayContaining([
+      'events',
+      'events_stream',
+      'command_receipts',
+      'outbox',
+      'outbox_due',
+      'outbox_lane',
+      'projection_rows',
+      'schema_migrations',
+      'server_instance',
+    ]),
+  )
+})
