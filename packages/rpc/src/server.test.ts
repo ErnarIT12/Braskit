@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   defineMethod,
   defineTopic,
+  type JsonValue,
   type RpcServerMessage,
   type SessionInfo,
 } from '@braskit/contracts'
@@ -217,4 +218,103 @@ test.each([
   expect(failure).toBeInstanceOf(RpcFailure)
   expect(failure).toMatchObject({ code: 'internal', message: 'Internal error' })
   expect((failure as RpcFailure).cause).toEqual(cause)
+})
+test('answers an unserializable result without closing the connection', async () => {
+  const loose = defineMethod({ ...def, params: z.string(), result: z.unknown() })
+  const link = setup(method(loose, (params) => (params === 'big' ? 1n : 'ok')))
+  const failed = link.next()
+  link.send({ ...call, params: 'big' })
+  expect(await failed).toEqual({ type: 'result', id: 1, ok: false, error: internal })
+  expect(link.close).not.toHaveBeenCalled()
+  expect(link.logger.error).toHaveBeenCalledWith('RPC call failed', {
+    cause: expect.any(TypeError),
+  })
+  const reply = link.next()
+  link.send({ ...call, id: 2 })
+  expect(await reply).toEqual({ type: 'result', id: 2, ok: true, value: 'ok' })
+})
+const internal = { code: 'internal', message: 'Internal error' }
+// A topic whose schemas let through values that JSON cannot carry.
+function looseTopic(name: string, values: { snapshot?: unknown; delta?: unknown } = {}) {
+  const loose = defineTopic({
+    name,
+    scope: 'read',
+    params: z.null(),
+    snapshot: z.unknown(),
+    delta: z.unknown(),
+  })
+  return topic(loose, {
+    snapshot: () => values.snapshot ?? 0,
+    delta: (_, batch) => values.delta ?? batch.position,
+  })
+}
+const subscribe = (id: number, name: string) => ({
+  type: 'subscribe',
+  id,
+  topic: name,
+  params: null,
+})
+test('ends only the subscription whose snapshot cannot be serialized', () => {
+  const cyclic: Record<string, unknown> = {}
+  cyclic['self'] = cyclic
+  const logger = { warn: vi.fn(), error: vi.fn() }
+  const topics = [looseTopic('good'), looseTopic('cyclic', { snapshot: cyclic })]
+  const server = createRpcServer({ methods: [], topics, position: () => 0, logger })
+  const link = wire()
+  server.connect(link.connection, session)
+  link.send(subscribe(1, 'good'))
+  link.send(subscribe(2, 'cyclic'))
+  server.publish({ position: 1, ops: [] })
+  expect(link.messages).toEqual([
+    { type: 'snapshot', sub: 1, seq: 0, data: 0 },
+    { type: 'sub_end', sub: 2, error: internal },
+    { type: 'delta', sub: 1, seq: 1, data: 1 },
+  ])
+  expect(link.close).not.toHaveBeenCalled()
+  expect(logger.error).toHaveBeenCalledWith('Subscription failed', {
+    cause: expect.any(TypeError),
+  })
+})
+test('ends only the subscription whose delta cannot be serialized', () => {
+  const topics = [looseTopic('good'), looseTopic('big', { delta: 1n })]
+  const server = createRpcServer({ methods: [], topics, position: () => 0 })
+  const first = wire(),
+    second = wire()
+  server.connect(first.connection, session)
+  server.connect(second.connection, session)
+  first.send(subscribe(1, 'big'))
+  first.send(subscribe(2, 'good'))
+  second.send(subscribe(1, 'good'))
+  expect(() => server.publish({ position: 1, ops: [] })).not.toThrow()
+  server.publish({ position: 2, ops: [] })
+  expect(first.messages.slice(2)).toEqual([
+    { type: 'sub_end', sub: 1, error: internal },
+    { type: 'delta', sub: 2, seq: 1, data: 1 },
+    { type: 'delta', sub: 2, seq: 2, data: 2 },
+  ])
+  expect(second.messages.slice(1)).toEqual([
+    { type: 'delta', sub: 1, seq: 1, data: 1 },
+    { type: 'delta', sub: 1, seq: 2, data: 2 },
+  ])
+  expect(first.close).not.toHaveBeenCalled()
+})
+const cycle: unknown[] = []
+cycle.push(cycle)
+let deep: unknown = 0
+for (let level = 0; level < 10_000; level++) deep = [deep]
+test.each([
+  ['a BigInt', { size: 1n }],
+  ['a cycle', cycle],
+  ['nesting the client cannot decode', deep],
+])('drops error data holding %s', async (_, data) => {
+  const link = setup(
+    method(def, () => {
+      throw new RpcFailure('rejected', 'x', data as JsonValue)
+    }),
+  )
+  const reply = link.next()
+  link.send(call)
+  const error = { code: 'rejected', message: 'x' }
+  expect(await reply).toEqual({ type: 'result', id: 1, ok: false, error })
+  expect(link.close).not.toHaveBeenCalled()
 })
