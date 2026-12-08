@@ -13,6 +13,23 @@ test('matches loopback with the bound port', () => {
   for (const host of [undefined, 'evil.example:4000', '127.0.0.1:4001'])
     expect(isAllowedHost(host, 4000)).toBe(false)
 })
+test.each([
+  'localhost.evil.example:4000',
+  '127.0.0.1.nip.io:4000',
+  '::1:4000',
+  '127.0.0.1:4000:4000',
+  '',
+])('refuses the lookalike Host "%s"', (host) => {
+  expect(isAllowedHost(host, 4000)).toBe(false)
+})
+test.each([
+  // "null" stays refused even when someone lists it.
+  ['null', 'null'],
+  ['braskit://app.evil', 'braskit://app'],
+  ['http://127.0.0.1:4000@evil', 'http://127.0.0.1:4000'],
+])('refuses the Origin "%s" while "%s" is listed', (origin, listed) => {
+  expect(isAllowedOrigin(origin, [listed])).toBe(false)
+})
 test('accepts only a scheme and authority', () => {
   expect(parseAllowedOrigin('http://127.0.0.1:5173')).toBe('http://127.0.0.1:5173')
   for (const origin of ['http://x/path', 'ftp://x', 'http://x/'])
