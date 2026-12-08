@@ -53,3 +53,12 @@ it('rolls back the failing migration', () => {
   expect(db.prepare("SELECT name FROM sqlite_schema WHERE name='partial'").all()).toEqual([])
   expect(db.prepare('SELECT version FROM schema_migrations').all()).toEqual([{ version: 1 }])
 })
+
+it('preserves the constraint error when SQLite rolls back the migration', () => {
+  write(
+    '0001_one.sql',
+    'CREATE TABLE items(id TEXT UNIQUE); INSERT OR ROLLBACK INTO items VALUES (1),(1)',
+  )
+  expect(run).toThrow(/UNIQUE constraint failed/)
+  expect(db.prepare('SELECT version FROM schema_migrations').all()).toEqual([])
+})
