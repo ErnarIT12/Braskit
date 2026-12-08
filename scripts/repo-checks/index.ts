@@ -7,12 +7,14 @@ import allowlist from './file-length-allowlist.json' with { type: 'json' }
 import { checkColors } from './colors.ts'
 import { checkLanguage } from './language.ts'
 import { checkLinks } from './links.ts'
+import { checkTailwind } from './tailwind.ts'
 const root = resolve(import.meta.dirname, '../..')
 const files = loadTrackedTextFiles(root)
 const violations = [
   ...checkBoundaries(loadWorkspacePackages(root), RULES),
   ...checkFileLength(files, allowlist),
   ...checkColors(files),
+  ...checkTailwind(files),
   ...checkLanguage(files),
   ...checkLinks(files, (path) => existsSync(resolve(root, path))),
 ]
