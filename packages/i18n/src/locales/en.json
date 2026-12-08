@@ -36,5 +36,11 @@
     "system": "System",
     "en": "English",
     "ru": "Russian"
+  },
+  "workbench": {
+    "palette": {
+      "openPanel": "Open: {{title}}",
+      "applyPreset": "Layout: {{title}}"
+    }
   }
 }
