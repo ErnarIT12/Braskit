@@ -111,3 +111,67 @@ export function chordFromEvent(event: KeyEventLike): KeyChord | null {
     meta: event.metaKey,
   }
 }
+
+/** A null key removes the shortcut of the command. */
+export type KeybindingOverride = { command: string; key: string | null }
+type Scope = NonNullable<KeybindingDef['when']>
+export type ResolvedBinding = { command: string; chord: KeyChord; when: Scope }
+
+/**
+ * Overrides come first in the result, so they win over a default that uses the same chord.
+ * An override that is not a chord leaves the defaults of its command in place.
+ */
+export function resolveKeybindings(
+  defaults: readonly KeybindingDef[],
+  overrides: readonly KeybindingOverride[],
+  platform: Platform,
+): {
+  bindings: ResolvedBinding[]
+  conflicts: Array<{ chord: string; commands: string[] }>
+  invalid: string[]
+} {
+  const bindings: ResolvedBinding[] = []
+  const invalid: string[] = []
+  const commandsByChord = new Map<string, Set<string>>()
+  function bind(command: string, text: string, when: Scope): boolean {
+    const chord = parseChord(text, platform)
+    if (!chord) {
+      invalid.push(text)
+      return false
+    }
+    const stored = serializeChord(chord)
+    const commands = commandsByChord.get(stored) ?? new Set<string>()
+    if (!commands.has(command)) bindings.push({ command, chord, when })
+    commandsByChord.set(stored, commands.add(command))
+    return true
+  }
+
+  const overridden = new Set<string>()
+  const latest = new Map(overrides.map((override) => [override.command, override.key]))
+  for (const [command, key] of latest) {
+    const when = defaults.find((def) => def.command === command)?.when ?? 'not-editable'
+    if (key === null || bind(command, key, when)) overridden.add(command)
+  }
+  for (const def of defaults)
+    if (!overridden.has(def.command)) bind(def.command, def.key, def.when ?? 'not-editable')
+
+  const conflicts = [...commandsByChord]
+    .filter(([, commands]) => commands.size > 1)
+    .map(([chord, commands]) => ({ chord, commands: [...commands] }))
+  return { bindings, conflicts, invalid }
+}
+
+export function matchBinding(
+  event: KeyEventLike,
+  bindings: readonly ResolvedBinding[],
+  context: { editable: boolean },
+): ResolvedBinding | null {
+  const pressed = chordFromEvent(event)
+  if (!pressed) return null
+  const stored = serializeChord(pressed)
+  const match = bindings.find(
+    (binding) =>
+      (!context.editable || binding.when === 'global') && serializeChord(binding.chord) === stored,
+  )
+  return match ?? null
+}

@@ -2,7 +2,9 @@ import { describe, expect, test } from 'vitest'
 import {
   chordFromEvent,
   formatChord,
+  matchBinding,
   parseChord,
+  resolveKeybindings,
   serializeChord,
   type KeyChord,
   type KeyEventLike,
@@ -130,5 +132,124 @@ describe('chordFromEvent', () => {
     press({ key: 'Unidentified', code: '' }),
   ])('returns null for $key ($code)', (event) => {
     expect(chordFromEvent(event)).toBeNull()
+  })
+})
+
+describe('resolveKeybindings', () => {
+  const defaults = [
+    { command: 'palette', key: 'Mod+K', when: 'global' as const },
+    { command: 'palette', key: 'Mod+Shift+P', when: 'global' as const },
+    { command: 'save', key: 'Mod+S' },
+  ]
+
+  test('applies the platform and the default scope', () => {
+    expect(resolveKeybindings(defaults, [], 'windows')).toEqual({
+      bindings: [
+        { command: 'palette', chord: chord('k', 'ctrl'), when: 'global' },
+        { command: 'palette', chord: chord('p', 'ctrl', 'shift'), when: 'global' },
+        { command: 'save', chord: chord('s', 'ctrl'), when: 'not-editable' },
+      ],
+      conflicts: [],
+      invalid: [],
+    })
+  })
+
+  test('replaces every default of a command and keeps its scope', () => {
+    const { bindings } = resolveKeybindings(
+      defaults,
+      [{ command: 'palette', key: 'F1' }],
+      'windows',
+    )
+    expect(bindings.filter((binding) => binding.command === 'palette')).toEqual([
+      { command: 'palette', chord: chord('f1'), when: 'global' },
+    ])
+  })
+
+  test('removes the chords of a command overridden with null', () => {
+    const { bindings } = resolveKeybindings(
+      defaults,
+      [{ command: 'palette', key: null }],
+      'windows',
+    )
+    expect(bindings.map((binding) => binding.command)).toEqual(['save'])
+  })
+
+  test('applies only the last override of a command', () => {
+    const { bindings } = resolveKeybindings(
+      defaults,
+      [
+        { command: 'save', key: 'F2' },
+        { command: 'save', key: 'F3' },
+      ],
+      'windows',
+    )
+    expect(bindings.filter((binding) => binding.command === 'save')).toEqual([
+      { command: 'save', chord: chord('f3'), when: 'not-editable' },
+    ])
+  })
+
+  test('binds a command that has no default outside text fields', () => {
+    const { bindings } = resolveKeybindings([], [{ command: 'reset', key: 'F4' }], 'linux')
+    expect(bindings).toEqual([{ command: 'reset', chord: chord('f4'), when: 'not-editable' }])
+  })
+
+  test('reports commands that share a chord and lets the override win', () => {
+    const result = resolveKeybindings(defaults, [{ command: 'reset', key: 'Ctrl+S' }], 'windows')
+    expect(result.conflicts).toEqual([{ chord: 'Ctrl+S', commands: ['reset', 'save'] }])
+    const event = press({ key: 's', code: 'KeyS', ctrlKey: true })
+    expect(matchBinding(event, result.bindings, { editable: false })?.command).toBe('reset')
+  })
+
+  test('does not report a command that repeats its own chord', () => {
+    const result = resolveKeybindings(
+      [
+        { command: 'save', key: 'Mod+S' },
+        { command: 'save', key: 'Ctrl+S' },
+      ],
+      [],
+      'windows',
+    )
+    expect(result.bindings).toHaveLength(1)
+    expect(result.conflicts).toEqual([])
+  })
+
+  test('reports text that is not a chord', () => {
+    const result = resolveKeybindings([{ command: 'save', key: 'Ctrl+' }], [], 'windows')
+    expect(result).toEqual({ bindings: [], conflicts: [], invalid: ['Ctrl+'] })
+  })
+
+  test('keeps the defaults when an override is not a chord', () => {
+    const result = resolveKeybindings(defaults, [{ command: 'save', key: 'Ctrl+' }], 'windows')
+    expect(result.invalid).toEqual(['Ctrl+'])
+    expect(result.bindings.filter((binding) => binding.command === 'save')).toHaveLength(1)
+  })
+})
+
+describe('matchBinding', () => {
+  const { bindings } = resolveKeybindings(
+    [
+      { command: 'palette', key: 'Mod+Shift+P', when: 'global' },
+      { command: 'preset', key: 'Ctrl+Alt+1' },
+    ],
+    [],
+    'windows',
+  )
+  const palette = press({ key: '\u0417', code: 'KeyP', ctrlKey: true, shiftKey: true })
+  const preset = press({ key: '1', code: 'Digit1', ctrlKey: true, altKey: true })
+
+  test('fires only global bindings in a text field', () => {
+    expect(matchBinding(preset, bindings, { editable: false })?.command).toBe('preset')
+    expect(matchBinding(preset, bindings, { editable: true })).toBeNull()
+    expect(matchBinding(palette, bindings, { editable: true })?.command).toBe('palette')
+  })
+
+  test('requires exactly the same modifiers', () => {
+    expect(matchBinding({ ...preset, shiftKey: true }, bindings, { editable: false })).toBeNull()
+    expect(matchBinding({ ...preset, ctrlKey: false }, bindings, { editable: false })).toBeNull()
+  })
+
+  test('leaves AltGr to the keyboard layout', () => {
+    const altGr = { ...preset, getModifierState: () => true }
+    expect(matchBinding(altGr, bindings, { editable: false })).toBeNull()
   })
 })
