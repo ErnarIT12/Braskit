@@ -110,7 +110,7 @@ export function createEffectWorker(options: {
         if (current !== generation) return
         settle(row, 'done', () => commands)
       } catch (cause) {
-        if (current !== generation) return
+        if (current !== generation || cancel.cancelled) return
         const error = cause instanceof Error ? cause.message : String(cause)
         if (row.attempts >= (handler.maxAttempts ?? 5))
           settle(row, 'failed', () => handler.onFailed?.(row.payload, error) ?? [], error)

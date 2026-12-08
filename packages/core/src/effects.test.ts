@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { command, type EffectCommand } from './types.ts'
 import { createEventCore } from './engine.ts'
 import { createMemoryStorage } from './memory-storage.ts'
-import { createEffectWorker, type EffectHandler } from './effects.ts'
+import { createEffectWorker, defaultBackoff, type EffectHandler } from './effects.ts'
 function setup(handler: EffectHandler, concurrency = 4) {
   const storage = createMemoryStorage(),
     logger = { warn: vi.fn(), error: vi.fn() }
@@ -101,7 +101,6 @@ test.each([1, 2])('claims lanes within concurrency %i', async (concurrency) => {
   expect(listener.mock.calls[0]?.[0].events).toHaveLength(2)
   expect(storage.findReceipt('effect:1:0')).toMatchObject({ result: { kind: 'effect', id: '1' } })
 })
-import { defaultBackoff } from './effects.ts'
 test('caps exponential retries at one minute', () =>
   expect(Array.from({ length: 8 }, (_, i) => defaultBackoff(i + 1))).toEqual([
     1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000,
@@ -189,4 +188,52 @@ test('cancels active work and ignores a result after the grace period', async ()
   expect(storage.listRunningEffects()).toHaveLength(1)
   expect(storage.findReceipt('effect:1:0')).toBeNull()
   expect(storage.nextEffectDueAt()).toBe(100)
+})
+test.each([1, 5])(
+  'leaves work that fails on cancellation for the next start, maxAttempts %i',
+  async (maxAttempts) => {
+    const onFailed = vi.fn(() => []),
+      onAbandoned = vi.fn(() => [{ type: 'finish', payload: 'abandoned' }])
+    const { worker, storage, enqueue, callbacks } = setup({
+      maxAttempts,
+      onFailed,
+      onAbandoned,
+      run: (_, ctx) =>
+        new Promise<EffectCommand[]>((_resolve, reject) =>
+          ctx.cancel.onCancel(() => reject(Error('cancelled'))),
+        ),
+    })
+    const retry = vi.spyOn(storage, 'retryEffect'),
+      fail = vi.spyOn(storage, 'failEffect')
+    enqueue('a')
+    worker.start()
+    await Promise.resolve()
+    await worker.stop(10)
+    expect(onFailed).not.toHaveBeenCalled()
+    expect(retry).not.toHaveBeenCalled()
+    expect(fail).not.toHaveBeenCalled()
+    expect(storage.listRunningEffects()).toHaveLength(1)
+    expect(callbacks.size).toBe(0)
+    worker.start()
+    expect(onAbandoned).toHaveBeenCalledExactlyOnceWith('a')
+    expect(storage.listRunningEffects()).toEqual([])
+    expect(storage.findReceipt('effect:1:0')?.outcome).toBe('accepted')
+  },
+)
+test('settles work that succeeds within the grace period', async () => {
+  const { worker, storage, enqueue, callbacks } = setup({
+    run: (_, ctx) =>
+      new Promise<EffectCommand[]>((resolve) =>
+        ctx.cancel.onCancel(() => resolve([{ type: 'finish', payload: 'done' }])),
+      ),
+  })
+  const complete = vi.spyOn(storage, 'completeEffect')
+  enqueue('a')
+  worker.start()
+  await Promise.resolve()
+  await worker.stop(10)
+  expect(complete).toHaveBeenCalledExactlyOnceWith(1)
+  expect(storage.listRunningEffects()).toEqual([])
+  expect(storage.findReceipt('effect:1:0')?.outcome).toBe('accepted')
+  expect(callbacks.size).toBe(0)
 })
