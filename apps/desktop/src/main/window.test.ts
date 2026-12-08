@@ -78,3 +78,12 @@ test('never treats opaque origins as the same origin', () => {
   const target = { kind: 'url', url: 'file:///app/index.html' } as const
   expect(isAllowedNavigation(target, 'data:text/html,x')).toBe(false)
 })
+
+test('rejects an invalid configured URL', () => {
+  expect(isAllowedNavigation({ kind: 'url', url: 'invalid' }, 'https://example.com/')).toBe(false)
+})
+
+test('compares file paths without case on Windows', () => {
+  const target = { kind: 'file', path: 'C:/Apps/Braskit/web/index.html' } as const
+  expect(isAllowedNavigation(target, 'file:///c:/apps/braskit/web/INDEX.html', 'win32')).toBe(true)
+})

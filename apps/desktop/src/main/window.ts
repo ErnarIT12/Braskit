@@ -1,4 +1,4 @@
-import { resolve } from 'node:path'
+import { posix, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export type WebTarget = { kind: 'url'; url: string } | { kind: 'file'; path: string }
@@ -26,16 +26,24 @@ export function rendererLocation(
 }
 
 /** The window may only reload or move within the interface it was opened with. */
-export function isAllowedNavigation(target: WebTarget, url: string): boolean {
+export function isAllowedNavigation(
+  target: WebTarget,
+  url: string,
+  platform = process.platform,
+): boolean {
   const next = URL.parse(url)
   if (!next) return false
   if (target.kind === 'url') {
-    const { origin } = new URL(target.url)
+    const origin = URL.parse(target.url)?.origin
     // "null" is the opaque origin of file: and data: URLs, so it must never match.
     return origin !== 'null' && next.origin === origin
   }
   try {
-    return fileURLToPath(next) === resolve(target.path)
+    const windows = platform === 'win32'
+    const path = fileURLToPath(next, { windows })
+    return windows
+      ? path.toLowerCase() === win32.resolve(target.path).toLowerCase()
+      : path === posix.resolve(target.path)
   } catch {
     return false
   }
