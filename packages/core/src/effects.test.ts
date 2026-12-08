@@ -139,3 +139,54 @@ test('fails unknown handlers immediately', async () => {
   await worker.idle()
   expect(fail).toHaveBeenCalledWith(1, 'no_handler')
 })
+test.each(['ok', 'throw'])(
+  'recovers interrupted work atomically with %s compensation',
+  async (payload) => {
+    const run = vi.fn(async () => [])
+    const { worker, storage, enqueue, core, logger } = setup({
+      run,
+      onAbandoned: () => ['ok', payload].map((p) => ({ type: 'finish', payload: p })),
+    })
+    const fail = vi.spyOn(storage, 'failEffect'),
+      abandon = vi.spyOn(storage, 'abandonEffect')
+    enqueue('a')
+    storage.claimEffects({ now: 100, limit: 1 })
+    worker.start()
+    await worker.idle()
+    expect(run).not.toHaveBeenCalled()
+    expect(abandon).toHaveBeenCalledWith(1)
+    if (payload === 'throw') {
+      expect(fail).toHaveBeenCalledWith(1, 'settle_failed')
+      expect(core.position()).toBe(0)
+      expect(storage.findReceipt('effect:1:0')).toBeNull()
+      expect(logger.error).toHaveBeenCalledOnce()
+    } else expect(core.position()).toBe(2)
+    expect(storage.listRunningEffects()).toEqual([])
+  },
+)
+test('cancels active work and ignores a result after the grace period', async () => {
+  const deferred = Promise.withResolvers<EffectCommand[]>(),
+    cancelled = vi.fn()
+  const { worker, storage, enqueue, advance } = setup(
+    {
+      run: (_, ctx) => {
+        ctx.cancel.onCancel(cancelled)
+        return deferred.promise
+      },
+    },
+    1,
+  )
+  enqueue('a')
+  enqueue('b')
+  worker.start()
+  await Promise.resolve()
+  const stopped = worker.stop(10)
+  expect(cancelled).toHaveBeenCalledOnce()
+  advance(10)
+  await stopped
+  deferred.resolve([{ type: 'finish', payload: 'late' }])
+  await Promise.resolve()
+  expect(storage.listRunningEffects()).toHaveLength(1)
+  expect(storage.findReceipt('effect:1:0')).toBeNull()
+  expect(storage.nextEffectDueAt()).toBe(100)
+})

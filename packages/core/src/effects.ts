@@ -33,6 +33,8 @@ export function createEffectWorker(options: {
 }): EffectWorker {
   const { core, storage, clock, handlers, concurrency = 4 } = options
   if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw Error('Invalid concurrency')
+  let generation = 0
+  let stopping: Promise<void> | undefined
   let started = false
   let timer: { at: number; handle: unknown } | undefined
   function schedule(at: number | null) {
@@ -72,6 +74,7 @@ export function createEffectWorker(options: {
   const active = new Map<number, () => void>(),
     waiters = new Set<() => void>()
   async function perform(row: OutboxRow) {
+    const current = generation
     const listeners = new Set<() => void>()
     const cancel = {
       cancelled: false,
@@ -82,9 +85,17 @@ export function createEffectWorker(options: {
     }
     active.set(row.id, () => {
       cancel.cancelled = true
-      for (const listener of listeners) listener()
+      for (const listener of listeners) {
+        try {
+          listener()
+        } catch (error) {
+          options.logger?.error('Cancellation listener failed', { error })
+        }
+      }
     })
     try {
+      await Promise.resolve()
+      if (cancel.cancelled) return
       const handler = Object.hasOwn(handlers, row.type) ? handlers[row.type] : undefined
       if (!handler) {
         storage.failEffect(row.id, 'no_handler')
@@ -96,8 +107,10 @@ export function createEffectWorker(options: {
           attempt: row.attempts,
           cancel,
         })
+        if (current !== generation) return
         settle(row, 'done', () => commands)
       } catch (cause) {
+        if (current !== generation) return
         const error = cause instanceof Error ? cause.message : String(cause)
         if (row.attempts >= (handler.maxAttempts ?? 5))
           settle(row, 'failed', () => handler.onFailed?.(row.payload, error) ?? [], error)
@@ -108,15 +121,16 @@ export function createEffectWorker(options: {
           })
       }
     } finally {
-      active.delete(row.id)
-      wake()
+      if (current === generation) {
+        active.delete(row.id)
+        wake()
+      }
     }
   }
   function wake() {
     if (started && active.size < concurrency) {
       const rows = storage.claimEffects({ now: clock.now(), limit: concurrency - active.size })
-      for (const row of rows) void Promise.resolve().then(() => perform(row))
-      for (const row of rows) active.set(row.id, () => {})
+      for (const row of rows) void perform(row)
     }
     schedule(started && active.size < concurrency ? storage.nextEffectDueAt() : null)
     if (!active.size) {
@@ -130,14 +144,34 @@ export function createEffectWorker(options: {
   }
   return {
     start() {
+      if (started || stopping) return
+      for (const row of storage.listRunningEffects()) {
+        const handler = Object.hasOwn(handlers, row.type) ? handlers[row.type] : undefined
+        settle(row, 'abandoned', () => handler?.onAbandoned?.(row.payload) ?? [])
+      }
       started = true
       wake()
     },
     wake,
     idle,
-    stop() {
+    stop(graceMs = 2000) {
+      if (stopping) return stopping
       started = false
-      return idle()
+      schedule(null)
+      for (const cancel of active.values()) cancel()
+      if (!active.size) return Promise.resolve()
+      let handle: unknown
+      const timeout = new Promise<void>((resolve) => {
+        handle = options.timers.setTimeout(resolve, graceMs)
+      })
+      stopping = Promise.race([idle(), timeout]).then(() => {
+        options.timers.clearTimeout(handle)
+        generation++
+        active.clear()
+        wake()
+        stopping = undefined
+      })
+      return stopping
     },
   }
 }
