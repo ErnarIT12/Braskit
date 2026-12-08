@@ -142,3 +142,57 @@ test('keeps the subscription when a listener throws', () => {
   h.receive({ type: 'delta', sub, seq: 2, data: 2 })
   expect(l.delta).toHaveBeenCalledWith(2, 2)
 })
+// Answers the first subscription from inside send, like an in-process transport.
+function attachSynchronously(h: ReturnType<typeof setup>) {
+  h.client.attach({
+    send(text) {
+      const msg: RpcClientMessage = JSON.parse(text)
+      h.messages.push(msg)
+      if (msg.type === 'subscribe' && msg.id === 1)
+        h.receive({ type: 'snapshot', sub: msg.id, seq: 1, data: 1 })
+    },
+  })
+}
+const sent = (messages: RpcClientMessage[]) => messages.map((msg) => [msg.type, msg.id])
+test('sends work started by a listener during attach exactly once', () => {
+  const h = setup()
+  const l = listener()
+  l.snapshot.mockImplementation(() => {
+    h.client.subscribe(topic, 2, listener())
+    void h.client.call(def, 1)
+  })
+  h.client.subscribe(topic, 1, l)
+  attachSynchronously(h)
+  expect(sent(h.messages)).toEqual([
+    ['subscribe', 1],
+    ['subscribe', 2],
+    ['call', 3],
+  ])
+})
+test('stops resending when a listener detaches during attach', () => {
+  const h = setup()
+  const l = listener()
+  l.snapshot.mockImplementation(() => h.client.detach())
+  h.client.subscribe(topic, 1, l)
+  h.client.subscribe(topic, 2, listener())
+  void h.client.call(def, 1)
+  expect(() => attachSynchronously(h)).not.toThrow()
+  expect(sent(h.messages)).toEqual([['subscribe', 1]])
+})
+test('skips work that a listener removed during attach', async () => {
+  const h = setup()
+  const l = listener()
+  h.client.subscribe(topic, 1, l)
+  const unsubscribe = h.client.subscribe(topic, 2, listener())
+  const call = h.client.call(def, 1)
+  l.snapshot.mockImplementation(() => {
+    unsubscribe()
+    h.expire()
+  })
+  attachSynchronously(h)
+  expect(sent(h.messages)).toEqual([
+    ['subscribe', 1],
+    ['unsubscribe', 2],
+  ])
+  await expect(call).rejects.toMatchObject({ code: 'timeout' })
+})
