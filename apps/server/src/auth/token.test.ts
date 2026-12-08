@@ -9,4 +9,5 @@ test('compares arbitrary length credentials', () => {
   const value = 'a'.repeat(43)
   expect(tokensEqual(value, value)).toBe(true)
   expect(tokensEqual(value, 'a')).toBe(false)
+  expect(tokensEqual(value, 'b'.repeat(43))).toBe(false)
 })

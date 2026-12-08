@@ -171,9 +171,9 @@ test.skipIf(!(await hasIPv6Loopback()))('uses bracketed IPv6 loopback URLs', asy
   expect((await fetch(server.httpUrl + '/health')).status).toBe(200)
 })
 test.each([
-  [undefined, 4400, 'bad_message'],
-  ['x'.repeat(43), 4401, 'unauthorized'],
-] as const)('refuses invalid credentials with %i', async (token, code, error) => {
+  { token: undefined, code: 4400, error: 'bad_message' },
+  { token: 'x'.repeat(43), code: 4401, error: 'unauthorized' },
+])('refuses invalid credentials with $code', async ({ token, code, error }) => {
   const server = await start()
   const socket = await connect(server.wsUrl)
   const closing = closed(socket)
