@@ -1,3 +1,4 @@
+import { projectsTopic } from '@braskit/contracts'
 import { expect, it } from 'vitest'
 import { createClientSession, reconnectDelay } from './index.ts'
 import { fixture, welcome } from './test/fake-websocket.ts'
@@ -125,3 +126,44 @@ it('logs malformed handshakes without credentials and ignores late events after 
   expect(f.jobs.size).toBe(0)
   expect(socket.closed).toBe(true)
 })
+it.each(['open', 'welcome', 'close', 'error'])(
+  'handles %s during socket construction',
+  async (event) => {
+    const f = fixture()
+    const s = createClientSession({
+      ...f.options,
+      WebSocket(url, handlers) {
+        const current = f.options.WebSocket(url, handlers)
+        if (event === 'welcome') handlers.message(JSON.stringify(welcome))
+        else if (event === 'close') handlers.close(1006, '')
+        else if (event === 'error') handlers.error()
+        else handlers.open()
+        return current
+      },
+    })
+    await Promise.resolve()
+    const socket = f.sockets[0]!
+    if (event === 'open') {
+      expect(socket.sent.map((text) => JSON.parse(text).type)).toEqual(['hello'])
+      socket.open()
+      expect(socket.sent).toHaveLength(1)
+      socket.message(welcome)
+    }
+    if (event === 'open' || event === 'welcome') {
+      s.collection(projectsTopic)
+      expect(JSON.parse(socket.sent.at(-1)!).type).toBe('subscribe')
+      f.advance(10000)
+      expect(s.connection.getState().status).toBe('open')
+    } else {
+      expect(s.connection.getState().status).toBe('reconnecting')
+      expect(socket.closed).toBe(true)
+    }
+    s.dispose()
+    expect(f.jobs.size).toBe(0)
+    f.advance(20000)
+    await Promise.resolve()
+    expect(f.requests).toHaveLength(1)
+    expect(s.connection.getState().status).toBe('disposed')
+    expect(socket.closed).toBe(true)
+  },
+)
