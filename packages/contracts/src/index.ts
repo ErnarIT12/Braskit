@@ -1,5 +1,6 @@
 export * from './protocol.ts'
 export * from './ready.ts'
+export * from './server-info.ts'
 export * from './runtime.ts'
 export * from './rpc.ts'
 export * from './collections.ts'

@@ -74,4 +74,3 @@ export function checkHello(hello: ClientHello): ProtocolError | null {
 export function decodeServerMessage(raw: string): ServerMessage | null {
   return ServerMessage.safeParse(readJson(raw)).data ?? null
 }
-export * from './server-info.ts'
