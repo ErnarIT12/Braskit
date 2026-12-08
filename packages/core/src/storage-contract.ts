@@ -52,6 +52,48 @@ export const storageContractCases: ReadonlyArray<{
     },
   },
   {
+    name: 'rolls back even when the outer transaction catches a nested failure',
+    run(s) {
+      const first = Error('first')
+      let thrown: unknown
+      try {
+        s.transaction(() => {
+          s.appendEvents([event], meta)
+          s.applyOps([{ op: 'upsert', collection: 'items', entity: { id: 'a' } }])
+          throws(() =>
+            s.transaction(() => {
+              s.applyOps([{ op: 'upsert', collection: 'items', entity: { id: 'b' } }])
+              s.saveReceipt({
+                commandId: 'one',
+                type: 'x',
+                receivedAt: 0,
+                outcome: 'accepted',
+                position: 1,
+                result: null,
+              })
+              enqueue(s, 'a')
+              throw first
+            }),
+          )
+          throws(() =>
+            s.transaction(() => {
+              throw Error('second')
+            }),
+          )
+        })
+      } catch (error) {
+        thrown = error
+      }
+      check(thrown === first)
+      check(
+        s.position() === 0 &&
+          !s.list('items').length &&
+          !s.findReceipt('one') &&
+          s.nextEffectDueAt() === null,
+      )
+    },
+  },
+  {
     name: 'assigns consecutive journal positions',
     run(s) {
       check(s.position() === 0)
