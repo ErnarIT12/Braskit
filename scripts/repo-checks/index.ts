@@ -8,6 +8,7 @@ import { checkColors } from './colors.ts'
 import { checkLanguage } from './language.ts'
 import { checkLinks } from './links.ts'
 import { checkTailwind } from './tailwind.ts'
+import { checkI18n } from './i18n.ts'
 const root = resolve(import.meta.dirname, '../..')
 const files = loadTrackedTextFiles(root)
 const violations = [
@@ -15,6 +16,7 @@ const violations = [
   ...checkFileLength(files, allowlist),
   ...checkColors(files),
   ...checkTailwind(files),
+  ...checkI18n(files),
   ...checkLanguage(files),
   ...checkLinks(files, (path) => existsSync(resolve(root, path))),
 ]
