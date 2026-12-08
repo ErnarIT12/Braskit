@@ -48,6 +48,7 @@ export function createConnection(options: SessionOptions) {
   let socket: SocketLike | undefined,
     generation = 0,
     timer: unknown
+  let refreshedToken = false
   let first = true,
     attempt = 1,
     disposed = false
@@ -65,6 +66,7 @@ export function createConnection(options: SessionOptions) {
   }
   function retry(reason: string) {
     if (disposed) return
+    if (connection.getState().status === 'connecting') refreshedToken = false
 
     release()
     const delay = reconnectDelay(attempt, options.random)
@@ -122,12 +124,32 @@ export function createConnection(options: SessionOptions) {
             return
           }
           const msg = decodeServerMessage(data)
+          if (msg?.type === 'error' && msg.code === 'unauthorized') {
+            release()
+            if (refreshedToken) {
+              connection.setState({ status: 'unauthorized', message: 'Authorization failed' }, true)
+            } else {
+              refreshedToken = true
+              attempt++
+              void connect()
+            }
+            return
+          }
+          if (msg?.type === 'error' && msg.code === 'protocol_mismatch') {
+            release()
+            connection.setState(
+              { status: 'incompatible', message: 'Unsupported protocol', supported: msg.supported },
+              true,
+            )
+            return
+          }
           if (msg?.type !== 'welcome') {
             options.logger?.warn('Invalid handshake')
             retry('Invalid handshake')
             return
           }
           clearTimer()
+          refreshedToken = false
           ready = true
           attempt = 1
           connection.setState(
@@ -163,6 +185,7 @@ export function createConnection(options: SessionOptions) {
     rpc,
     reconnectNow() {
       if (disposed) return
+      refreshedToken = false
       release()
       attempt = 1
       void connect()
