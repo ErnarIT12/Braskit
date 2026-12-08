@@ -1,5 +1,9 @@
 import { z } from 'zod'
 
+import { Scope } from './rpc.ts'
+export const APP_ORIGIN = 'braskit://app'
+export const WS_CLOSE_UNAUTHORIZED = 4401
+export type Endpoint = { wsUrl: string; token: string }
 export const PROTOCOL_VERSION = 1
 export const SERVER_NAME = 'braskit-server'
 export const WS_PATH = '/ws'
@@ -11,6 +15,7 @@ const version = z.string().min(1).max(32)
 
 export const ClientHello = z.object({
   type: z.literal('hello'),
+  token: z.string().min(32).max(256),
   protocol: z.int().positive(),
   client: z.object({ name: z.string().min(1).max(64), version }),
 })
@@ -18,6 +23,7 @@ export type ClientHello = z.infer<typeof ClientHello>
 
 export const ServerWelcome = z.object({
   type: z.literal('welcome'),
+  session: z.object({ id: z.string().min(1).max(64), scopes: z.array(Scope).min(1) }),
   protocol: z.literal(PROTOCOL_VERSION),
   server: z.object({ name: z.literal(SERVER_NAME), version }),
 })
@@ -25,7 +31,7 @@ export type ServerWelcome = z.infer<typeof ServerWelcome>
 
 export const ProtocolError = z.object({
   type: z.literal('error'),
-  code: z.enum(['protocol_mismatch', 'bad_message']),
+  code: z.enum(['protocol_mismatch', 'bad_message', 'unauthorized']),
   message: z.string().min(1).max(500),
   supported: z.array(z.int().positive()),
 })
