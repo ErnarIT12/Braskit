@@ -1,9 +1,11 @@
+import { homedir } from 'node:os'
+import { resolveHome } from '@braskit/server/home'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { parseReadyLine, type ServerReady } from '@braskit/contracts'
 
 const READY_TIMEOUT_MS = 15_000
-const STOP_GRACE_MS = 3_000
+const STOP_GRACE_MS = 5_000
 const STDERR_TAIL_BYTES = 2048
 const STDERR_DRAIN_MS = 500
 
@@ -26,7 +28,7 @@ function spawnServer(nodePath: string, args: string[], env: NodeJS.ProcessEnv | 
   return spawn(nodePath, args, {
     shell: false,
     windowsHide: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
     env,
   })
 }
@@ -37,6 +39,7 @@ export function startServerProcess(options: {
   args?: readonly string[]
   // Tests can extend the drain beyond the readiness deadline.
   stderrDrainMs?: number
+  stopGraceMs?: number
   timeoutMs?: number
   env?: NodeJS.ProcessEnv
 }): Promise<ServerProcess> {
@@ -48,7 +51,12 @@ export function startServerProcess(options: {
     }
     let child: ReturnType<typeof spawnServer>
     try {
-      child = spawnServer(nodePath, [entry, 'serve', '--port', '0', ...args], env)
+      const home = resolveHome({ env: env ?? process.env, cwd: process.cwd(), homedir: homedir() })
+      child = spawnServer(
+        nodePath,
+        [entry, 'serve', '--port', '0', ...args, '--lifeline', 'stdin', '--home', home],
+        env,
+      )
     } catch (error) {
       failToSpawn(error)
       return
@@ -124,13 +132,19 @@ export function startServerProcess(options: {
           done()
           return
         }
-        const force = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS)
+        let force: NodeJS.Timeout | undefined
+        const grace = options.stopGraceMs ?? STOP_GRACE_MS
+        const terminate = setTimeout(() => {
+          child.kill()
+          force = setTimeout(() => child.kill('SIGKILL'), grace)
+        }, grace)
         child.once('exit', () => {
+          clearTimeout(terminate)
           clearTimeout(force)
           destroyPipes()
           done()
         })
-        child.kill('SIGTERM')
+        child.stdin.end()
       }))
     }
 
