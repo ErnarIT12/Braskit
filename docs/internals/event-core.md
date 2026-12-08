@@ -49,4 +49,4 @@ An effect that is still `running` when a worker starts was interrupted: the proc
 
 Each row is written off in its own transaction. If the process dies partway through, the remaining rows are still `running` and the next start handles them.
 
-`stop` signals cancellation to the running handlers, claims nothing new and waits for a grace period (two seconds by default). A result that arrives after that is ignored. The row stays `running` and is written off on the next start.
+`stop` signals cancellation to the running handlers, claims nothing new and waits for a grace period (two seconds by default). A handler that succeeds within that period is settled as usual. A failure after cancellation is ignored, because the cancellation may have caused it: it uses no retry and does not run `onFailed`. A result that arrives after the grace period is ignored too. In both ignored cases the row stays `running` and is written off on the next start.
