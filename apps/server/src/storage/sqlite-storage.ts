@@ -1,16 +1,11 @@
 import { CollectionName, type Entity } from '@braskit/contracts'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
-import type { CoreStorage } from '@braskit/core'
-type Journal = Pick<
-  CoreStorage,
-  'transaction' | 'appendEvents' | 'position' | 'saveReceipt' | 'findReceipt'
->
+import { databaseTime } from './database.ts'
+import type { CoreStorage, OutboxRow } from '@braskit/core'
 function encode(value: unknown) {
   return JSON.stringify(value) ?? 'null'
 }
-export function createSqliteStorage(
-  db: DatabaseSync,
-): Journal & Pick<CoreStorage, 'applyOps' | 'get' | 'list' | 'findOne'> {
+export function createSqliteStorage(db: DatabaseSync): CoreStorage {
   const position = db.prepare('SELECT coalesce(max(position),0) AS position FROM events')
   const append = db.prepare(
     'INSERT INTO events(stream,type,version,data,command_id,occurred_at) VALUES(?,?,?,?,?,?)',
@@ -28,6 +23,37 @@ export function createSqliteStorage(
   const lookups = new Map<string, StatementSync>()
   function entity(row: { data?: unknown }): Entity {
     return JSON.parse(String(row.data)) as Entity
+  }
+  const enqueue = db.prepare(
+    "INSERT INTO outbox(lane,type,payload,status,attempts,next_attempt_at,created_at,updated_at) VALUES(?,?,?,'pending',0,?,?,?)",
+  )
+  const heads =
+    "status='pending' AND id IN (SELECT min(id) FROM outbox WHERE status IN ('running','pending') GROUP BY lane)"
+  const due = db.prepare(`SELECT min(next_attempt_at) AS due FROM outbox WHERE ${heads}`)
+  const claim = db.prepare(
+    `UPDATE outbox SET status='running', attempts=attempts+1,updated_at=? WHERE id IN (SELECT id FROM outbox WHERE ${heads} AND next_attempt_at<=? ORDER BY id LIMIT ?) RETURNING *`,
+  )
+  const running = db.prepare("SELECT * FROM outbox WHERE status='running' ORDER BY id")
+  const settle = db.prepare(
+    "UPDATE outbox SET status=?,updated_at=? WHERE id=? AND status='running'",
+  )
+  const fail = db.prepare(
+    "UPDATE outbox SET status='failed',last_error=?,updated_at=? WHERE id=? AND status='running'",
+  )
+  const retry = db.prepare(
+    "UPDATE outbox SET status='pending',last_error=?,next_attempt_at=?,updated_at=? WHERE id=? AND status='running'",
+  )
+  function runningRow(row: Record<string, unknown>): OutboxRow {
+    return {
+      id: Number(row.id),
+      lane: String(row.lane),
+      type: String(row.type),
+      payload: JSON.parse(String(row.payload)),
+      status: 'running',
+      attempts: Number(row.attempts),
+      nextAttemptAt: Number(row.next_attempt_at),
+      lastError: row.last_error === null ? null : String(row.last_error),
+    }
   }
   let depth = 0
   let failure: { error: unknown } | undefined
@@ -53,6 +79,33 @@ export function createSqliteStorage(
   }
   return {
     transaction,
+    enqueueEffects(effects, { now }) {
+      const at = Math.trunc(now)
+      for (const e of effects) enqueue.run(e.lane, e.type, encode(e.payload), at, at, at)
+    },
+    claimEffects({ now, limit }) {
+      return claim
+        .all(Math.trunc(now), Math.trunc(now), Math.max(0, Math.trunc(limit)))
+        .map(runningRow)
+        .sort((a, b) => a.id - b.id)
+    },
+    listRunningEffects: () => running.all().map(runningRow),
+    nextEffectDueAt() {
+      const value = due.get()?.due
+      return value == null ? null : Number(value)
+    },
+    completeEffect(id) {
+      settle.run('done', databaseTime(db), id)
+    },
+    abandonEffect(id) {
+      settle.run('abandoned', databaseTime(db), id)
+    },
+    failEffect(id, error) {
+      fail.run(error, databaseTime(db), id)
+    },
+    retryEffect(id, { error, nextAttemptAt }) {
+      retry.run(error, Math.trunc(nextAttemptAt), databaseTime(db), id)
+    },
     applyOps(ops) {
       for (const op of ops) {
         const name = CollectionName.parse(op.collection)

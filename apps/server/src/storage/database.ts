@@ -2,6 +2,11 @@ import { loadMigrations, migrate } from './migrations.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { Clock } from '@braskit/contracts'
 
+const systemClock: Clock = { now: () => Date.now() }
+const clocks = new WeakMap<DatabaseSync, Clock>()
+export function databaseTime(db: DatabaseSync) {
+  return Math.trunc((clocks.get(db) ?? systemClock).now())
+}
 export class StateLockedError extends Error {
   readonly code = 'STATE_LOCKED'
   constructor(file: string) {
@@ -29,11 +34,12 @@ export function openStateDatabase(
   file: string,
   options: { busyTimeoutMs?: number; migrationsDir?: URL; clock?: Clock } = {},
 ): StateDatabase {
-  const clock: Clock = options.clock ?? { now: () => Date.now() }
+  const clock = options.clock ?? systemClock
   let db: DatabaseSync | undefined
   try {
     const connection = new DatabaseSync(file, { timeout: options.busyTimeoutMs ?? 1000 })
     db = connection
+    clocks.set(db, clock)
     db.exec(
       'PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON',
     )

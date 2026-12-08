@@ -41,3 +41,14 @@ it('looks up strings while preserving insertion order on upsert', () => {
   expect(s.findOne('items', 'number', '1')).toBeNull()
   expect(s.list('items').map((x) => x.id)).toEqual(['b', 'a'])
 })
+it('retains a lane until its running effect finishes', () => {
+  const s = createSqliteStorage(state.db)
+  s.enqueueEffects(
+    ['first', 'second'].map((type) => ({ lane: 'work', type, payload: null })),
+    { now: 1 },
+  )
+  expect(s.claimEffects({ now: 2, limit: 2 })).toMatchObject([{ type: 'first', attempts: 1 }])
+  expect(s.nextEffectDueAt()).toBeNull()
+  s.completeEffect(1)
+  expect(s.nextEffectDueAt()).toBe(1)
+})
