@@ -1,4 +1,4 @@
-import { test, expect } from 'vitest'
+import { test, expect, vi } from 'vitest'
 import { z } from 'zod'
 import { defineMethod, type RpcClientMessage } from '@braskit/contracts'
 import { createRpcClient } from './client.ts'
@@ -59,4 +59,67 @@ test('times out and ignores late replies', async () => {
   h.expire()
   h.receive({ type: 'result', id: h.messages[0]?.id, ok: true, value: 2 })
   await expect(call).rejects.toMatchObject({ code: 'timeout' })
+})
+import { defineTopic } from '@braskit/contracts'
+const topic = defineTopic({
+  name: 'numbers',
+  scope: 'read',
+  params: z.number(),
+  snapshot: z.number(),
+  delta: z.number(),
+})
+const listener = () => ({ snapshot: vi.fn(), delta: vi.fn(), end: vi.fn(), resumed: vi.fn() })
+test('reattaches subscriptions before retrying the same call', async () => {
+  const h = setup()
+  h.attach()
+  const call = h.client.call(def, 1)
+  const l = listener()
+  h.client.subscribe(topic, 1, l)
+  const [request, sub] = h.messages
+  h.client.detach()
+  h.attach()
+  expect(h.messages.slice(2)).toEqual([sub, request])
+  h.receive({ type: 'snapshot', sub: sub?.id, seq: 0, data: 42 })
+  h.client.detach()
+  h.attach()
+  expect(h.messages[4]).toEqual({ ...sub, resumeFrom: 0 })
+  h.receive({ type: 'resumed', sub: sub?.id, from: 0 })
+  for (const seq of [1, 1, 0, 2]) h.receive({ type: 'delta', sub: sub?.id, seq, data: seq })
+  h.receive({ type: 'snapshot', sub: sub?.id, seq: 0, data: 3 })
+  expect(l.snapshot.mock.calls).toEqual([
+    [42, 0],
+    [3, 0],
+  ])
+  expect(l.delta.mock.calls).toEqual([
+    [1, 1],
+    [2, 2],
+  ])
+  expect(l.resumed).toHaveBeenCalledWith(0)
+  h.receive({ type: 'result', id: request?.id, ok: true, value: 3 })
+  await expect(call).resolves.toBe(3)
+})
+test.each(['snapshot', 'delta', 'sub_end'])('ends and forgets subscription on %s', (type) => {
+  const h = setup()
+  h.attach()
+  const l = listener()
+  h.client.subscribe(topic, 1, l)
+  h.receive({ type, sub: h.messages[0]?.id, seq: 1, data: 'invalid' })
+  expect(l.end).toHaveBeenCalledWith(
+    type === 'sub_end' ? undefined : expect.objectContaining({ code: 'internal' }),
+  )
+  h.client.detach()
+  h.attach()
+  expect(h.messages.filter((m) => m.type === 'subscribe')).toHaveLength(1)
+})
+test('unsubscribe stops delivery and dispose rejects pending calls', async () => {
+  const h = setup()
+  h.attach()
+  const l = listener()
+  h.client.subscribe(topic, 1, l)()
+  expect(h.messages[1]).toEqual({ type: 'unsubscribe', id: h.messages[0]?.id })
+  h.receive({ type: 'snapshot', sub: h.messages[0]?.id, seq: 1, data: 1 })
+  expect(l.snapshot).not.toHaveBeenCalled()
+  const call = h.client.call(def, 1)
+  h.client.dispose()
+  await expect(call).rejects.toMatchObject({ code: 'unavailable' })
 })
