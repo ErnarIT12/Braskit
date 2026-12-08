@@ -1,7 +1,7 @@
 import { createHub, type TopicHandler } from './hub.ts'
-export { collectionTopic, topic, type TopicHandler } from './hub.ts'
 import {
   decodeRpcClientMessage,
+  WS_CLOSE_BAD_MESSAGE,
   type CollectionOp,
   type SessionInfo,
   type Logger,
@@ -11,6 +11,7 @@ import {
   type Scope,
 } from '@braskit/contracts'
 import { validate, RpcFailure } from './errors.ts'
+export { collectionTopic, topic, type TopicHandler } from './hub.ts'
 export type CallContext = { session: SessionInfo }
 export type PublishBatch = { position: number; ops: readonly CollectionOp[] }
 export type RpcConnection = {
@@ -90,7 +91,7 @@ export function createRpcServer(options: {
         const msg = decodeRpcClientMessage(text)
         if (!msg) {
           close()
-          connection.close(4400, 'Malformed message')
+          connection.close(WS_CLOSE_BAD_MESSAGE, 'Malformed message')
           return
         }
         if (msg.type === 'call') void call(msg)

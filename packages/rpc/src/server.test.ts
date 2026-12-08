@@ -2,7 +2,8 @@ import { test, expect, vi } from 'vitest'
 import { z } from 'zod'
 import { defineMethod, type RpcServerMessage } from '@braskit/contracts'
 import { createRpcServer, method, type RpcConnection, type MethodHandler } from './server.ts'
-export function wire() {
+import { RpcFailure } from './errors.ts'
+function wire() {
   let receive = (text: string) => {
       void text
     },
@@ -79,7 +80,6 @@ test('drops late responses', async () => {
   await Promise.resolve()
   expect(link.messages).toEqual([])
 })
-import { RpcFailure } from './errors.ts'
 test.each([
   [
     new RpcFailure('rejected', 'Project already added', { reason: 'project_path_exists' }),

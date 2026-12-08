@@ -1,7 +1,12 @@
 import { expect, test, vi } from 'vitest'
-import { defineTopic, type RpcServerMessage, type Scope } from '@braskit/contracts'
+import {
+  defineCollectionTopic,
+  defineTopic,
+  type RpcServerMessage,
+  type Scope,
+} from '@braskit/contracts'
 import { z } from 'zod'
-import { createRpcServer, topic, type TopicHandler } from './server.ts'
+import { collectionTopic, createRpcServer, topic, type TopicHandler } from './server.ts'
 const def = defineTopic({
   name: 'numbers',
   scope: 'read',
@@ -93,8 +98,6 @@ test.each([10, 14])('snapshots when cursor %s falls outside replay range', (from
   h.sub(1, 1, from)
   expect(h.messages).toEqual([{ type: 'snapshot', sub: 1, seq: 13, data: 1 }])
 })
-import { defineCollectionTopic } from '@braskit/contracts'
-import { collectionTopic } from './server.ts'
 test('collection snapshot lists entities', () => {
   const projects = defineCollectionTopic({
     name: 'projects',

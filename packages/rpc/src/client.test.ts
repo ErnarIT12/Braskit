@@ -1,6 +1,6 @@
 import { test, expect, vi } from 'vitest'
 import { z } from 'zod'
-import { defineMethod, type RpcClientMessage } from '@braskit/contracts'
+import { defineMethod, defineTopic, type RpcClientMessage } from '@braskit/contracts'
 import { createRpcClient } from './client.ts'
 const def = defineMethod({
   name: 'number',
@@ -60,7 +60,6 @@ test('times out and ignores late replies', async () => {
   h.receive({ type: 'result', id: h.messages[0]?.id, ok: true, value: 2 })
   await expect(call).rejects.toMatchObject({ code: 'timeout' })
 })
-import { defineTopic } from '@braskit/contracts'
 const topic = defineTopic({
   name: 'numbers',
   scope: 'read',
