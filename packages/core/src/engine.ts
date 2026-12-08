@@ -18,6 +18,8 @@ export interface EventCore {
   execute(command: CommandInput): CommandOutcome
   position(): number
 }
+// Rejections that point to a bug in the effect handler, not a domain decision.
+const brokenCommandCodes = new Set(['unknown_command', 'invalid_payload', 'duplicate_command_id'])
 export function createEventCore(options: {
   storage: CoreStorage
   modules: DomainModule[]
@@ -124,13 +126,19 @@ export function createEventCore(options: {
         if (outcome === 'done') storage.completeEffect(effectId)
         else if (outcome === 'abandoned') storage.abandonEffect(effectId)
         else storage.failEffect(effectId, error ?? 'failed')
-        results.forEach((cmd, index) =>
-          execute({
+        results.forEach((cmd, index) => {
+          const result = execute({
             ...cmd,
             id: `effect:${effectId}:${index}`,
             actor: { kind: 'effect', id: String(effectId) },
-          }),
-        )
+          })
+          if (result.status !== 'rejected') return
+          const { code, message } = result
+          options.logger?.[brokenCommandCodes.has(code) ? 'error' : 'warn'](
+            'Effect command rejected',
+            { effectId, index, type: cmd.type, code, message },
+          )
+        })
       })
     },
     onCommit(listener) {
