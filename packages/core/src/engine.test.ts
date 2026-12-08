@@ -102,3 +102,49 @@ test('publishes committed changes and isolates listener errors', () => {
   run('ok', 'count', 'two')
   expect(listener).toHaveBeenCalledOnce()
 })
+test('logs rejected effect commands and still settles the effect', () => {
+  const { core, storage, logger } = setup()
+  storage.enqueueEffects([{ lane: 'a', type: 'work', payload: null }], { now: 10 })
+  storage.claimEffects({ now: 10, limit: 1 })
+  const complete = vi.spyOn(storage, 'completeEffect')
+  core.settleEffect({
+    effectId: 1,
+    outcome: 'done',
+    commands: [
+      { type: 'missing', payload: 'ok' },
+      { type: 'count', payload: null },
+      { type: 'count', payload: 'reject' },
+    ],
+  })
+  const details = (index: number, type: string, code: string, message: string) => ({
+    effectId: 1,
+    index,
+    type,
+    code,
+    message,
+  })
+  expect(logger.error.mock.calls.map((call) => call[1])).toEqual([
+    details(0, 'missing', 'unknown_command', 'Unknown command'),
+    details(1, 'count', 'invalid_payload', 'Invalid payload'),
+  ])
+  expect(logger.warn.mock.calls.map((call) => call[1])).toEqual([
+    details(2, 'count', 'denied', 'Denied'),
+  ])
+  expect(complete).toHaveBeenCalledExactlyOnceWith(1)
+  expect(storage.listRunningEffects()).toEqual([])
+})
+test('logs a reused effect command ID as an error', () => {
+  const { core, storage, logger, run } = setup()
+  run('reject', 'count', 'effect:1:0')
+  storage.enqueueEffects([{ lane: 'a', type: 'work', payload: null }], { now: 10 })
+  storage.claimEffects({ now: 10, limit: 1 })
+  core.settleEffect({
+    effectId: 1,
+    outcome: 'done',
+    commands: [{ type: 'other', payload: null }],
+  })
+  expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+    expect.any(String),
+    expect.objectContaining({ code: 'duplicate_command_id' }),
+  )
+})
