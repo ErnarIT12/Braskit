@@ -1,6 +1,10 @@
-import { expect, test } from 'vitest'
+import type { Session, WebContents } from 'electron'
+import { expect, test, vi } from 'vitest'
 import {
+  attachPermissionHandlers,
+  hardenWebContents,
   isAllowedNavigation,
+  isPermissionAllowed,
   redactToken,
   rendererUrl,
   resolveWebTarget,
@@ -97,4 +101,100 @@ test('never treats opaque origins as the same origin', () => {
 
 test('rejects an invalid configured URL', () => {
   expect(isAllowedNavigation({ kind: 'url', url: 'invalid' }, 'https://example.com/')).toBe(false)
+})
+
+const devTarget = { kind: 'url', url: 'http://127.0.0.1:5173' } as const
+
+test.each([
+  [app, 'braskit://app/index.html'],
+  [devTarget, 'http://127.0.0.1:5173/'],
+])('grants only what the interface needs to its own page %#', (target, page) => {
+  for (const permission of [
+    'clipboard-sanitized-write',
+    'loopback-network',
+    'local-network-access',
+  ]) {
+    expect(isPermissionAllowed(permission, page, target), permission).toBe(true)
+  }
+  // Chromium checks window-management on every popout, and a refusal does not stop the window.
+  for (const permission of [
+    'media',
+    'notifications',
+    'geolocation',
+    'local-network',
+    'window-management',
+    'clipboard-read',
+  ]) {
+    expect(isPermissionAllowed(permission, page, target), permission).toBe(false)
+  }
+})
+
+test.each(['https://evil.example/', 'braskit://evil/', 'file:///x', ''])(
+  'grants nothing to "%s"',
+  (url) => {
+    for (const permission of [
+      'clipboard-sanitized-write',
+      'loopback-network',
+      'local-network-access',
+    ]) {
+      expect(isPermissionAllowed(permission, url, app), permission).toBe(false)
+    }
+  },
+)
+
+test('answers permission checks and requests alike, logging only the name of a refusal', () => {
+  const setPermissionRequestHandler = vi.fn()
+  const setPermissionCheckHandler = vi.fn()
+  const log = vi.fn()
+  attachPermissionHandlers(
+    { setPermissionRequestHandler, setPermissionCheckHandler } as unknown as Session,
+    app,
+    log,
+  )
+  const request = setPermissionRequestHandler.mock.calls[0]![0]
+  const check = setPermissionCheckHandler.mock.calls[0]![0]
+  const page = { requestingUrl: 'braskit://app/index.html' }
+  const foreign = { requestingUrl: 'https://evil.example/?secret=1' }
+
+  const answer = vi.fn()
+  request(null, 'clipboard-sanitized-write', answer, page)
+  expect(answer).toHaveBeenLastCalledWith(true)
+  expect(check(null, 'clipboard-sanitized-write', 'braskit://app', page)).toBe(true)
+  expect(log).not.toHaveBeenCalled()
+
+  request(null, 'media', answer, page)
+  expect(answer).toHaveBeenLastCalledWith(false)
+  expect(check(null, 'clipboard-sanitized-write', 'https://evil.example', foreign)).toBe(false)
+  // A cross-origin frame has no requestingUrl at all.
+  expect(check(null, 'loopback-network', 'braskit://app', {})).toBe(false)
+  expect(log.mock.calls).toEqual([
+    ['Denied permission: media'],
+    ['Denied permission: clipboard-sanitized-write'],
+    ['Denied permission: loopback-network'],
+  ])
+})
+
+test('locks down navigation, new windows and webviews of any web contents', () => {
+  const listeners = new Map<string, (event: unknown) => void>()
+  const setWindowOpenHandler = vi.fn()
+  hardenWebContents(
+    {
+      on: (name: string, listener: (event: unknown) => void) => listeners.set(name, listener),
+      setWindowOpenHandler,
+    } as unknown as WebContents,
+    app,
+  )
+  const navigate = (url: string) => {
+    const event = { url, preventDefault: vi.fn() }
+    listeners.get('will-navigate')!(event)
+    return event.preventDefault.mock.calls.length === 0
+  }
+  expect(navigate('braskit://app/index.html')).toBe(true)
+  expect(navigate('https://evil.example/')).toBe(false)
+  expect(setWindowOpenHandler.mock.calls[0]![0]({ url: 'braskit://app/' })).toEqual({
+    action: 'deny',
+  })
+  const attach = { preventDefault: vi.fn() }
+  listeners.get('will-attach-webview')!(attach)
+  expect(attach.preventDefault).toHaveBeenCalled()
 })
