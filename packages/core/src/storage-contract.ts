@@ -118,6 +118,58 @@ export const storageContractCases: ReadonlyArray<{
           s.findOne('items', 'key', 'b')?.id === 'b' &&
           !s.findOne('items', 'n', '1'),
       )
+      check(s.get('items', 'a')?.key === 'a')
+      s.applyOps([{ op: 'upsert', collection: 'items', entity: { id: 'a', key: 'a2' } }])
+      check(s.get('items', 'a')?.key === 'a2')
+      s.applyOps([{ op: 'remove', collection: 'items', id: 'b' }])
+      check(
+        !s.get('items', 'b') &&
+          s
+            .list('items')
+            .map((x) => x.id)
+            .join() === 'a',
+      )
+    },
+  },
+  {
+    name: 'returns saved receipts',
+    run(s) {
+      const base = { type: 'x', receivedAt: 5 }
+      s.transaction(() => {
+        s.saveReceipt({
+          ...base,
+          commandId: 'yes',
+          outcome: 'accepted',
+          position: 3,
+          result: { n: 1 },
+        })
+        s.saveReceipt({
+          ...base,
+          commandId: 'no',
+          outcome: 'rejected',
+          code: 'denied',
+          message: 'Denied',
+        })
+      })
+      const yes = s.findReceipt('yes')
+      check(yes?.commandId === 'yes' && yes.type === 'x' && yes.receivedAt === 5)
+      check(yes.outcome === 'accepted' && yes.position === 3)
+      check(JSON.stringify(yes.result) === '{"n":1}')
+      const no = s.findReceipt('no')
+      check(no?.commandId === 'no' && no.type === 'x' && no.receivedAt === 5)
+      check(no.outcome === 'rejected' && no.code === 'denied' && no.message === 'Denied')
+    },
+  },
+  {
+    name: 'reports the earliest due lane and honors the claim limit',
+    run(s) {
+      for (const [lane, now] of [
+        ['a', 50],
+        ['b', 20],
+      ] as const)
+        s.enqueueEffects([{ lane, type: 'work', payload: null }], { now })
+      check(s.nextEffectDueAt() === 20)
+      check(s.claimEffects({ now: 50, limit: 1 }).length === 1)
     },
   },
   {
