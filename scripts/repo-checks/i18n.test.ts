@@ -82,3 +82,33 @@ test('ignores other JSON files', () =>
   expect(
     checkI18n([locale('en', en), { path: 'packages/i18n/package.json', text: '{"a":1}' }]),
   ).toEqual([]))
+
+test('reports every locale that has no English one to be compared with', () =>
+  expect(checkI18n([locale('de', en), locale('ru', ru)])).toEqual([
+    { check: 'i18n', file: path('de'), message: 'en.json is missing' },
+    { check: 'i18n', file: path('ru'), message: 'en.json is missing' },
+  ]))
+
+test('has nothing to report without locales', () => expect(checkI18n([])).toEqual([]))
+
+test('does not call an unreadable English locale missing', () =>
+  expect(checkI18n([{ path: path('en'), text: '{' }, locale('ru', ru)])).toEqual([
+    { check: 'i18n', file: path('en'), message: 'not valid JSON' },
+  ]))
+
+test.each(['items_one', 'items_other'] as const)(
+  'requires every English plural form when %s is dropped',
+  (dropped) => {
+    const common = Object.fromEntries(Object.entries(en.common).filter(([key]) => key !== dropped))
+    expect(checkI18n([locale('en', { common }), locale('ru', ru)])).toEqual([
+      { check: 'i18n', file: path('en'), message: `plural form "common.${dropped}" is missing` },
+    ])
+  },
+)
+
+test('requires every form of a plural that only the translation has', () =>
+  expect(check({ common: { ...ru.common, save: undefined, save_one: 'S' } }).sort()).toEqual([
+    'plural form "common.save_few" is missing',
+    'plural form "common.save_many" is missing',
+    'plural form "common.save_other" is missing',
+  ]))
