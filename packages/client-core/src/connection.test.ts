@@ -70,3 +70,30 @@ it('retries endpoint failures without exposing exception details', async () => {
   expect(f.jobs.size).toBe(0)
   expect(f.sockets).toHaveLength(0)
 })
+it.each(['unauthorized', 'protocol_mismatch'])(
+  'stops after %s and ignores trailing closes',
+  async (code) => {
+    const f = fixture(),
+      s = createClientSession(f.options)
+    for (let i = 0; i < (code === 'unauthorized' ? 2 : 1); i++) {
+      await Promise.resolve()
+      const socket = f.sockets[i]!
+      socket.message({ type: 'error', code, message: f.token, supported: [2] })
+      socket.close(code === 'unauthorized' ? 4401 : 4426)
+    }
+    expect(s.connection.getState().status).toBe(code === 'unauthorized' ? code : 'incompatible')
+    await Promise.resolve()
+    expect(f.sockets).toHaveLength(code === 'unauthorized' ? 2 : 1)
+    if (code === 'protocol_mismatch')
+      expect(s.connection.getState()).toMatchObject({ supported: [2] })
+    expect(JSON.stringify(s.connection.getState())).not.toContain(f.token)
+    expect(f.jobs.size).toBe(0)
+    expect(f.sockets.every((x) => x.closed)).toBe(true)
+    s.reconnectNow()
+    await Promise.resolve()
+    expect(f.requests.at(-1)).toEqual({ attempt: 1, refresh: true })
+    s.dispose()
+    expect(f.jobs.size).toBe(0)
+    expect(f.sockets.every((x) => x.closed)).toBe(true)
+  },
+)
