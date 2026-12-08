@@ -4,23 +4,70 @@ import { isAllowedHost, isAllowedOrigin } from './auth/origin.ts'
 import { APP_ORIGIN } from '@braskit/contracts'
 import { randomUUID } from 'node:crypto'
 import { createLaunchToken, tokensEqual } from './auth/token.ts'
-import { WebSocketServer } from 'ws'
+import { WebSocketServer, type WebSocket } from 'ws'
 import { attachHandshake } from './handshake.ts'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { join } from 'node:path'
 import { getRequestListener } from '@hono/node-server'
-import { ALL_SCOPES, WS_PATH } from '@braskit/contracts'
+import {
+  ALL_SCOPES,
+  WS_CLOSE_BAD_MESSAGE,
+  WS_PATH,
+  type Clock,
+  type Logger,
+  type Timers,
+} from '@braskit/contracts'
+import {
+  PROJECT_INSPECT_EFFECT,
+  createEffectWorker,
+  createEventCore,
+  projectsModule,
+} from '@braskit/core'
+import { createRpcServer, type RpcConnection } from '@braskit/rpc'
 import { createApp } from './http.ts'
 import { isLoopbackHost, refuseHost } from './loopback.ts'
+import { ensurePrivateDir } from './home.ts'
+import { redactToken } from './logger.ts'
+import { openStateDatabase, type StateDatabase } from './storage/database.ts'
+import { createSqliteStorage } from './storage/sqlite-storage.ts'
+import { inspectProjectHandler } from './projects/inspect.ts'
+import { projectMethods, projectTopics } from './projects/rpc.ts'
+
+// How long a client has to answer the close frame before its connection is dropped.
+const CLOSE_GRACE_MS = 500
+const systemClock: Clock = { now: () => Date.now() }
+const systemTimers: Timers = {
+  setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
+}
+
+function toConnection(socket: WebSocket): RpcConnection {
+  return {
+    send: (text) => socket.send(text),
+    close: (code, reason) => socket.close(code, reason),
+    onMessage(listener) {
+      socket.on('message', (data, isBinary) => {
+        // Frames already on their way when the connection started closing are not served.
+        if (socket.readyState !== socket.OPEN) return
+        if (isBinary) socket.close(WS_CLOSE_BAD_MESSAGE, 'Binary frames are not supported')
+        else listener(data.toString())
+      })
+    },
+    onClose: (listener) => void socket.on('close', listener),
+  }
+}
 
 export type StartServerOptions = {
   allowedOrigins?: string[]
-  home?: string
+  home: string
   token?: string
   host?: string
   port?: number
   version: string
   helloTimeoutMs?: number
+  clock?: Clock
+  logger?: Logger
 }
 export type RunningServer = {
   token: string
@@ -31,11 +78,70 @@ export type RunningServer = {
   close(): Promise<void>
 }
 export async function startServer(options: StartServerOptions): Promise<RunningServer> {
-  const { host = '127.0.0.1', port = 0, version } = options
+  const { host = '127.0.0.1', home } = options
   if (!isLoopbackHost(host)) throw new Error(refuseHost(host))
+  const token = options.token ?? createLaunchToken()
+  const clock = options.clock ?? systemClock
+  await ensurePrivateDir(home)
+  // Holds the data directory: a second server fails here with StateLockedError.
+  const state = openStateDatabase(join(home, 'state.sqlite'), { clock })
+  try {
+    return await serve(options, {
+      state,
+      token,
+      clock,
+      // Whatever reaches the log, the token does not.
+      ...(options.logger && { logger: redactToken(options.logger, token) }),
+    })
+  } catch (error) {
+    // The lock on the data directory is released, whichever step failed.
+    state.close()
+    throw error
+  }
+}
+
+async function serve(
+  options: StartServerOptions,
+  {
+    state,
+    token,
+    clock,
+    logger,
+  }: { state: StateDatabase; token: string; clock: Clock; logger?: Logger },
+): Promise<RunningServer> {
+  const { host = '127.0.0.1', port = 0, version, home } = options
   const address = host === 'localhost' ? '127.0.0.1' : host
+  const logging = logger && { logger }
+  const storage = createSqliteStorage(state.db)
+  const core = createEventCore({
+    storage,
+    modules: [projectsModule],
+    clock,
+    newId: randomUUID,
+    ...logging,
+  })
+  const worker = createEffectWorker({
+    core,
+    storage,
+    handlers: { [PROJECT_INSPECT_EFFECT]: inspectProjectHandler },
+    clock,
+    timers: systemTimers,
+    ...logging,
+  })
+  const rpc = createRpcServer({
+    methods: projectMethods(core),
+    topics: projectTopics(storage),
+    position: () => core.position(),
+    ...logging,
+  })
+  // Two listeners, because the core isolates them from each other: a client that cannot be
+  // served must not keep the queue from seeing the new work.
+  core.onCommit(({ position, ops }) => rpc.publish({ position, ops }))
+  core.onCommit(() => worker.wake())
+
   const listener = getRequestListener(createApp(version).fetch)
   let boundPort = 0
+  let closing: Promise<void> | undefined
   const origins = [APP_ORIGIN, ...(options.allowedOrigins ?? [])]
   function permitted(headers: import('node:http').IncomingHttpHeaders) {
     return isAllowedHost(headers.host, boundPort) && isAllowedOrigin(headers.origin, origins)
@@ -48,16 +154,20 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     void listener(req, res)
   })
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 })
-  const token = options.token ?? createLaunchToken()
   const instanceId = randomUUID()
   attachHandshake(wss, {
     verifyToken: (value) =>
       tokensEqual(token, value) ? { id: randomUUID(), scopes: ALL_SCOPES } : null,
-    onSession: () => {},
+    onSession: (socket, session) => rpc.connect(toConnection(socket), session),
     version,
     helloTimeoutMs: options.helloTimeoutMs ?? 5000,
   })
   server.on('upgrade', (request, socket, head) => {
+    // A connection that was open before the shutdown can still ask for an upgrade.
+    if (closing) {
+      socket.destroy()
+      return
+    }
     if (!permitted(request.headers)) {
       socket.on('error', () => socket.destroy())
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
@@ -70,62 +180,80 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     }
     wss.handleUpgrade(request, socket, head, (client) => wss.emit('connection', client, request))
   })
+
+  async function shutdown() {
+    // Every step runs, and the first failure is the one reported.
+    let failure: { error: unknown } | undefined
+    try {
+      // Stops listening at once; the promise settles when the last connection is gone.
+      const stopped = new Promise<void>((resolve, reject) => {
+        if (!server.listening) resolve()
+        else server.close((error) => (error ? reject(error) : resolve()))
+      })
+      server.closeAllConnections()
+      await worker.stop()
+      const drained = new Promise<void>((resolve, reject) =>
+        wss.close((error) => (error ? reject(error) : resolve())),
+      )
+      for (const client of wss.clients) client.close(1001, 'Server is shutting down')
+      const deadline = setTimeout(() => {
+        for (const client of wss.clients) client.terminate()
+      }, CLOSE_GRACE_MS)
+      try {
+        const results = await Promise.allSettled([drained, stopped])
+        for (const result of results)
+          if (result.status === 'rejected') failure ??= { error: result.reason }
+      } finally {
+        clearTimeout(deadline)
+      }
+    } catch (error) {
+      failure ??= { error }
+    }
+    try {
+      state.close()
+    } catch (error) {
+      failure ??= { error }
+    }
+    try {
+      await removeServerInfo(home, instanceId)
+    } catch (error) {
+      failure ??= { error }
+    }
+    if (failure) throw failure.error
+  }
+  function close() {
+    return (closing ??= shutdown())
+  }
+
   try {
     server.listen(port, address)
     await once(server, 'listening')
+    const bound = server.address()
+    if (!bound || typeof bound === 'string') throw new Error('Missing server address')
+    boundPort = bound.port
+    origins.push('http://localhost:' + boundPort, 'http://127.0.0.1:' + boundPort)
+    if (address === '::1') origins.push('http://[::1]:' + boundPort)
+    const authority = `${address === '::1' ? '[::1]' : address}:${boundPort}`
+    const httpUrl = 'http://' + authority,
+      wsUrl = 'ws://' + authority + WS_PATH
+    await writeServerInfo(home, {
+      version: 1,
+      instanceId,
+      token,
+      httpUrl,
+      wsUrl,
+      pid: process.pid,
+      port: boundPort,
+      protocol: PROTOCOL_VERSION,
+      serverVersion: version,
+      startedAt: new Date(clock.now()).toISOString(),
+    })
+    // Last: writes off the effects a previous process left running, then starts the queue.
+    worker.start()
+    return { token, instanceId, port: boundPort, httpUrl, wsUrl, close }
   } catch (error) {
-    await new Promise<void>((resolve) => wss.close(() => resolve()))
+    // The failure that stopped the start is the one to report.
+    await close().catch((cause) => logger?.error('Cleanup after a failed start failed', { cause }))
     throw error
-  }
-  const bound = server.address()
-  if (!bound || typeof bound === 'string') throw new Error('Missing server address')
-  boundPort = bound.port
-  origins.push('http://localhost:' + boundPort, 'http://127.0.0.1:' + boundPort)
-  if (address === '::1') origins.push('http://[::1]:' + boundPort)
-  let closing: Promise<void> | undefined
-  async function shutdown() {
-    for (const client of wss.clients) client.terminate()
-    await Promise.all([
-      new Promise<void>((resolve, reject) =>
-        wss.close((error) => (error ? reject(error) : resolve())),
-      ),
-      new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()))
-        server.closeAllConnections()
-      }),
-    ])
-    if (options.home) await removeServerInfo(options.home, instanceId)
-  }
-  const authority = `${address === '::1' ? '[::1]' : address}:${bound.port}`
-  const httpUrl = 'http://' + authority,
-    wsUrl = 'ws://' + authority + WS_PATH
-  if (options.home) {
-    try {
-      await writeServerInfo(options.home, {
-        version: 1,
-        instanceId,
-        token,
-        httpUrl,
-        wsUrl,
-        pid: process.pid,
-        port: bound.port,
-        protocol: PROTOCOL_VERSION,
-        serverVersion: version,
-        startedAt: new Date().toISOString(),
-      })
-    } catch (error) {
-      await shutdown()
-      throw error
-    }
-  }
-  return {
-    token,
-    instanceId,
-    port: bound.port,
-    httpUrl,
-    wsUrl,
-    close() {
-      return (closing ??= shutdown())
-    },
   }
 }

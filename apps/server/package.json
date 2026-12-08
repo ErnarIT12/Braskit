@@ -18,6 +18,7 @@
   "dependencies": {
     "@braskit/contracts": "workspace:*",
     "@braskit/core": "workspace:*",
+    "@braskit/rpc": "workspace:*",
     "@hono/node-server": "catalog:",
     "hono": "catalog:",
     "ws": "catalog:"
