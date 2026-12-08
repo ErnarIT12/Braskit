@@ -56,7 +56,7 @@ function setup(handler: EffectHandler, concurrency = 4) {
   }
   function advance(ms: number) {
     now += ms
-    for (const [key, timer] of [...callbacks])
+    for (const [key, timer] of Array.from(callbacks))
       if (timer.at <= now) {
         callbacks.delete(key)
         timer.fn()
