@@ -1,4 +1,4 @@
-import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import type { BrowserWindow, Dialog, IpcMain, IpcMainInvokeEvent } from 'electron'
 import type { BraskitBridge } from '@braskit/contracts'
 import { IPC } from '../shared/ipc-channels.ts'
 import { isAllowedNavigation, type WebTarget } from './window.ts'
@@ -6,6 +6,20 @@ export type SenderLike = { senderFrame: { url: string } | null; sender: { mainFr
 export function isTrustedSender(event: SenderLike, target: WebTarget): boolean {
   const frame = event.senderFrame
   return !!frame && frame === event.sender.mainFrame && isAllowedNavigation(target, frame.url)
+}
+export function createFolderPicker(deps: {
+  BrowserWindow: Pick<typeof BrowserWindow, 'fromWebContents'>
+  dialog: Pick<Dialog, 'showOpenDialog'>
+}): (event: IpcMainInvokeEvent) => Promise<string | null> {
+  return async (event) => {
+    // Looked up per call: a window can be closed and created again while the app keeps running.
+    const owner = deps.BrowserWindow.fromWebContents(event.sender)
+    const options = { properties: ['openDirectory' as const] }
+    const result = await (owner
+      ? deps.dialog.showOpenDialog(owner, options)
+      : deps.dialog.showOpenDialog(options))
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  }
 }
 export function registerIpc(
   ipcMain: Pick<IpcMain, 'handle'>,
