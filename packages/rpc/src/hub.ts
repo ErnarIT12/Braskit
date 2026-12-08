@@ -1,3 +1,5 @@
+import { collectDelta } from './collection-delta.ts'
+import type { Entity, CollectionTopicDef, CollectionDelta } from '@braskit/contracts'
 import type {
   TopicDef,
   Scope,
@@ -122,4 +124,13 @@ export function createHub(options: {
       }
     },
   }
+}
+export function collectionTopic<E extends Entity>(
+  def: CollectionTopicDef<E>,
+  impl: { list(): E[] },
+): TopicHandler {
+  return topic<Record<string, never>, { items: E[] }, CollectionDelta<Entity>>(def, {
+    snapshot: () => ({ items: impl.list() }),
+    delta: (_, batch) => collectDelta(batch.ops, def.collection),
+  })
 }
