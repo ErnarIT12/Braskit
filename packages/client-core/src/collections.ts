@@ -22,7 +22,12 @@ export function createCollection<E extends Entity>() {
     byId: Object.create(null) as Record<string, E>,
   }))
   function publish(seq: number) {
-    const ids = [...base.keys()]
+    const order = [...base.keys()]
+    const previous = store.getState().ids
+    const ids =
+      previous.length === order.length && previous.every((id, index) => id === order[index])
+        ? previous
+        : order
     const byId: Record<string, E> = Object.create(null) as Record<string, E>
     for (const [id, value] of base) byId[id] = value
     store.setState({ status: 'ready', seq, ids, byId }, true)
