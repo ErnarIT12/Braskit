@@ -342,6 +342,9 @@ importers:
       '@braskit/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@braskit/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@hono/node-server':
         specifier: 'catalog:'
         version: 2.1.11(hono@4.13.23)
