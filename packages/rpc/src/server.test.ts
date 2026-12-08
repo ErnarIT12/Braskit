@@ -79,3 +79,26 @@ test('drops late responses', async () => {
   await Promise.resolve()
   expect(link.messages).toEqual([])
 })
+import { RpcFailure } from './errors.ts'
+test.each([
+  [
+    new RpcFailure('rejected', 'Project already added', { reason: 'project_path_exists' }),
+    { code: 'rejected', message: 'Project already added', data: { reason: 'project_path_exists' } },
+  ],
+  [new Error('boom C:/secret'), { code: 'internal', message: 'Internal error' }],
+] as const)('maps handler errors', async (cause, error) => {
+  const link = setup(
+    method(def, () => {
+      throw cause
+    }),
+  )
+  link.send(call)
+  await vi.waitFor(() =>
+    expect(link.messages).toEqual([{ type: 'result', id: 1, ok: false, error }]),
+  )
+})
+test('closes malformed input', () => {
+  const link = setup(method(def, () => 'ok'))
+  link.raw('not json')
+  expect(link.close).toHaveBeenCalledWith(4400, expect.any(String))
+})

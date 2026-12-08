@@ -63,9 +63,15 @@ export function createRpcServer(options: {
           const value = await handler.invoke(msg.params, { session })
           send({ type: 'result', id: msg.id, ok: true, value })
         } catch (cause) {
+          if (!(cause instanceof RpcFailure) || cause.code === 'internal')
+            options.logger?.error('RPC call failed', { cause })
           const error =
             cause instanceof RpcFailure
-              ? { code: cause.code, message: cause.message }
+              ? {
+                  code: cause.code,
+                  message: cause.message.slice(0, 500) || cause.code,
+                  data: cause.data,
+                }
               : { code: 'internal' as const, message: 'Internal error' }
           send({ type: 'result', id: msg.id, ok: false, error })
         }
@@ -76,7 +82,12 @@ export function createRpcServer(options: {
       connection.onMessage((text) => {
         if (!open) return
         const msg = decodeRpcClientMessage(text)
-        if (msg?.type === 'call') void call(msg)
+        if (!msg) {
+          open = false
+          connection.close(4400, 'Malformed message')
+          return
+        }
+        if (msg.type === 'call') void call(msg)
       })
     },
   }
