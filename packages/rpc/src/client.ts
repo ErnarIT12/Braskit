@@ -1,5 +1,7 @@
 import {
   decodeRpcServerMessage,
+  type TopicDef,
+  type RpcError,
   type MethodDef,
   type Timers,
   type Logger,
@@ -7,7 +9,19 @@ import {
 } from '@braskit/contracts'
 import { RpcCallError, validate } from './errors.ts'
 export type RpcLink = { send(text: string): void }
+export type SubscriptionListener<S, D> = {
+  snapshot(data: S, seq: number): void
+  delta(data: D, seq: number): void
+  resumed?(from: number): void
+  end?(error?: RpcError): void
+}
 export interface RpcClient {
+  subscribe<P, S, D>(
+    def: TopicDef<P, S, D>,
+    params: P,
+    listener: SubscriptionListener<S, D>,
+  ): () => void
+  dispose(): void
   call<P, R>(def: MethodDef<P, R>, params: P): Promise<R>
   attach(link: RpcLink): void
   detach(): void
@@ -26,6 +40,12 @@ export function createRpcClient(options: {
   logger?: Logger
 }): RpcClient {
   let link: RpcLink | undefined
+  let disposed = false
+  const unavailable = () => new RpcCallError('unavailable', 'Client disposed')
+  const subs = new Map<
+    number,
+    { send(): void; receive(msg: Exclude<RpcServerMessage, Result>): void }
+  >()
   let nextId = 1
   const pending = new Map<number, Pending>()
   function take(id: number) {
@@ -38,6 +58,7 @@ export function createRpcClient(options: {
   }
   return {
     async call(def, params) {
+      if (disposed) throw unavailable()
       let text: string
       const id = nextId++
       try {
@@ -77,8 +98,69 @@ export function createRpcClient(options: {
         link?.send(text)
       })
     },
+    subscribe(def, params, listener) {
+      const id = nextId++
+      let seq: number | undefined
+      function unsubscribe() {
+        if (subs.delete(id)) link?.send(JSON.stringify({ type: 'unsubscribe', id }))
+      }
+      if (disposed) {
+        listener.end?.({ code: 'unavailable', message: 'Client disposed' })
+        return unsubscribe
+      }
+      let checked
+      try {
+        checked = validate(def.params, params, 'bad_request')
+      } catch {
+        listener.end?.({ code: 'bad_request', message: 'Invalid parameters' })
+        return unsubscribe
+      }
+      const request = { type: 'subscribe', topic: def.name, id, params: checked }
+      function send() {
+        link?.send(JSON.stringify({ ...request, resumeFrom: seq }))
+      }
+      subs.set(id, {
+        send,
+        receive(msg) {
+          if (msg.type === 'sub_end') {
+            subs.delete(id)
+            listener.end?.(msg.error)
+            return
+          }
+          if (msg.type === 'resumed') {
+            listener.resumed?.(msg.from)
+            return
+          }
+          if (msg.type === 'delta' && seq !== undefined && msg.seq <= seq) return
+          try {
+            if (msg.type === 'delta') {
+              const data = validate(def.delta, msg.data, 'internal')
+              seq = msg.seq
+              listener.delta(data, seq)
+            } else {
+              const data = validate(def.snapshot, msg.data, 'internal')
+              seq = msg.seq
+              listener.snapshot(data, seq)
+            }
+          } catch {
+            unsubscribe()
+            listener.end?.({ code: 'internal', message: 'Internal error' })
+          }
+        },
+      })
+      send()
+      return unsubscribe
+    },
+    dispose() {
+      disposed = true
+      link = undefined
+      subs.clear()
+      for (const id of pending.keys()) take(id)?.reject(unavailable())
+    },
     attach(newLink) {
+      if (disposed) return
       link = newLink
+      for (const sub of subs.values()) sub.send()
       for (const call of pending.values()) link.send(call.text)
     },
     detach() {
@@ -86,7 +168,13 @@ export function createRpcClient(options: {
     },
     receive(text) {
       const msg = decodeRpcServerMessage(text)
-      if (msg?.type === 'result') take(msg.id)?.reply(msg)
+      if (!msg) return
+      try {
+        if (msg.type === 'result') take(msg.id)?.reply(msg)
+        else subs.get(msg.sub)?.receive(msg)
+      } catch (cause) {
+        options.logger?.error('RPC listener failed', { cause })
+      }
     },
   }
 }
