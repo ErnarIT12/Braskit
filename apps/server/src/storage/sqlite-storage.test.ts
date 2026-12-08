@@ -90,3 +90,14 @@ it('restores committed state after reopening the file', () => {
     },
   ])
 })
+
+it('recovers after SQLite rolls back a transaction on a constraint violation', () => {
+  const db = currentState().db
+  const storage = createSqliteStorage(db)
+  db.exec('CREATE TABLE items(id TEXT UNIQUE)')
+  expect(() =>
+    storage.transaction(() => db.exec('INSERT OR ROLLBACK INTO items VALUES (1),(1)')),
+  ).toThrow(/UNIQUE constraint failed/)
+  storage.transaction(() => storage.saveReceipt(receipt))
+  expect(storage.findReceipt(receipt.commandId)).toEqual(receipt)
+})
