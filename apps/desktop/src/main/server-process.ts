@@ -85,6 +85,7 @@ export function startServerProcess(options: {
       child.stderr.off('data', captureStderr)
     }
     function destroyPipes() {
+      child.stdin.destroy()
       child.stdout.destroy()
       child.stderr.destroy()
     }
