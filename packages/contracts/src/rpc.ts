@@ -88,3 +88,24 @@ export function decodeRpcClientMessage(raw: string): RpcClientMessage | null {
 export function decodeRpcServerMessage(raw: string): RpcServerMessage | null {
   return decode(raw, serverMessage)
 }
+export type MethodDef<P, R> = {
+  kind: 'method'
+  name: string
+  scope: Scope
+  params: z.ZodType<P>
+  result: z.ZodType<R>
+}
+export function defineMethod<P, R>(def: Omit<MethodDef<P, R>, 'kind'>): MethodDef<P, R> {
+  return { ...def, kind: 'method' }
+}
+export type TopicDef<P, S, D> = {
+  kind: 'topic'
+  name: string
+  scope: Scope
+  params: z.ZodType<P>
+  snapshot: z.ZodType<S>
+  delta: z.ZodType<D>
+}
+export function defineTopic<P, S, D>(def: Omit<TopicDef<P, S, D>, 'kind'>): TopicDef<P, S, D> {
+  return { ...def, kind: 'topic' }
+}
