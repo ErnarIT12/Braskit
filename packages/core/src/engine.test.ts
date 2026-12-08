@@ -70,3 +70,14 @@ test.each(['throw', 'invalid'])('rolls back %s', (mode) => {
   expect(storage.list('counts')).toEqual([])
   expect(storage.findReceipt('one')).toBeNull()
 })
+test.each(['ok', 'reject'])('replays the receipt for %s', (mode) => {
+  const { run, core } = setup()
+  expect(core.findOutcome('one', 'count')).toBeNull()
+  const first = run(mode),
+    position = core.position()
+  expect(run('throw')).toEqual({ ...first, duplicate: true })
+  expect(core.findOutcome('one', 'count')).toEqual({ ...first, duplicate: true })
+  expect(core.position()).toBe(position)
+  expect(core.findOutcome('one', 'other')).toMatchObject({ code: 'duplicate_command_id' })
+  expect(run('ok', 'other')).toMatchObject({ code: 'duplicate_command_id' })
+})
