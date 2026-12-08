@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@braskit/contracts": "workspace:*",
+    "@braskit/i18n": "workspace:*",
     "@braskit/ui": "workspace:*",
     "react": "catalog:",
     "react-dom": "catalog:"
