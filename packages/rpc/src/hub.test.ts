@@ -73,3 +73,23 @@ test('rejects unknown, forbidden, duplicate and excess subscriptions', () => {
     { error: { code: 'bad_request' } },
   ])
 })
+test('replays retained commits after the cursor inclusively at the floor', () => {
+  const h = setup()
+  h.publish()
+  h.publish()
+  h.publish()
+  h.sub(1, 1, 11)
+  expect(h.messages).toEqual([
+    { type: 'resumed', sub: 1, from: 11 },
+    { type: 'delta', sub: 1, seq: 12, data: 12 },
+    { type: 'delta', sub: 1, seq: 13, data: 13 },
+  ])
+})
+test.each([10, 14])('snapshots when cursor %s falls outside replay range', (from) => {
+  const h = setup()
+  h.publish()
+  h.publish()
+  h.publish()
+  h.sub(1, 1, from)
+  expect(h.messages).toEqual([{ type: 'snapshot', sub: 1, seq: 13, data: 1 }])
+})
