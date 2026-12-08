@@ -1,9 +1,20 @@
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import type { Endpoint } from '@braskit/contracts'
-import { app, BrowserWindow, dialog, net, protocol } from 'electron'
+import { resolveHome } from '@braskit/server/home'
+import { app, BrowserWindow, dialog, ipcMain, net, protocol } from 'electron'
 import { handleAppProtocol, registerAppScheme } from './app-protocol.ts'
+import { createFileStorage, type FileStorage } from './client-storage.ts'
+import { createFolderPicker, registerIpc } from './ipc.ts'
+import {
+  createProbe,
+  createServerManager,
+  holdQuit,
+  readServerInfo,
+  type ServerManager,
+} from './server-discovery.ts'
 import { ServerStartError, startServerProcess, type ServerProcess } from './server-process.ts'
 import {
   isAllowedNavigation,
@@ -19,9 +30,7 @@ const LOAD_RETRY_MS = 500
 const LOAD_TIMEOUT_MS = 30_000
 
 let mainWindow: BrowserWindow | undefined
-let server: Promise<ServerProcess> | undefined
-let stoppingServer = false
-let serverStopped = false
+let services: { servers: ServerManager; storage: FileStorage } | undefined
 let quitting = false
 
 async function launchServer(args: string[]): Promise<ServerProcess> {
@@ -91,11 +100,19 @@ async function start(): Promise<void> {
   const distDir = webDistDir()
   handleAppProtocol({ protocol, net }, distDir)
   const target = resolveWebTarget(process.env, distDir)
-  server = launchServer(serverArgs(target))
+  const servers = createServerManager({
+    home: resolveHome({ env: process.env, cwd: process.cwd(), homedir: homedir() }),
+    spawn: () => launchServer(serverArgs(target)),
+    probe: createProbe(app.getVersion()),
+    readInfo: readServerInfo,
+  })
+  const storage = createFileStorage(join(app.getPath('userData'), 'client-state'))
+  services = { servers, storage }
+  const pickFolder = createFolderPicker({ BrowserWindow, dialog })
+  registerIpc(ipcMain, { target, servers, storage, pickFolder })
   let endpoint: Endpoint
   try {
-    const { wsUrl, token } = (await server).ready
-    endpoint = { wsUrl, token }
+    endpoint = await servers.ensure()
   } catch (error) {
     quitWithError('Braskit server failed to start', error)
     return
@@ -120,19 +137,12 @@ if (app.requestSingleInstanceLock()) {
   app.on('before-quit', () => {
     quitting = true
   })
-  // Electron does not wait for promises, so quitting is held until the server has exited.
-  app.on('will-quit', (event) => {
-    if (!server || serverStopped) return
-    event.preventDefault()
-    if (stoppingServer) return
-    stoppingServer = true
-    void server
-      .then((running) => running.stop())
-      .catch(() => {}) // A server that never started has nothing to stop.
-      .finally(() => {
-        serverStopped = true
-        app.quit()
-      })
+  // The client state goes to disk and the server started by this app exits before it does.
+  holdQuit(app, () => {
+    if (!services) return undefined
+    const { servers, storage } = services
+    // The server is stopped even if the last writes failed.
+    return storage.flush().finally(() => servers.stopOwned())
   })
   // Not awaited: Electron emits "ready" only after this module has finished loading.
   void start()

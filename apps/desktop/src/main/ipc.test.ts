@@ -76,8 +76,8 @@ test('rejects every channel for an untrusted sender before doing any work', asyn
     { handle },
     {
       target: app,
-      servers: { ensure: work as never },
-      storage: { get: work as never, set: work as never },
+      servers: { ensure: work as never, stopOwned: work as never },
+      storage: { get: work as never, set: work as never, flush: work as never },
       pickFolder: work,
     },
   )

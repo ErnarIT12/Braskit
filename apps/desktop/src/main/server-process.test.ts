@@ -244,6 +244,24 @@ test('drains stdout and stderr after readiness', async () => {
   await expect.poll(() => readFile(marker, 'utf8'), { timeout: 10_000 }).toBe('done')
   await proc.stop()
 }, 20_000)
+test('reports when the server exits on its own', async () => {
+  const entry = await script(`console.log(${JSON.stringify(readyLine)})`)
+  const proc = await start({ nodePath: node, entry })
+  await proc.exited
+  expect(() => process.kill(proc.pid, 0)).toThrow()
+})
+
+test('reports the exit that stop() causes', async () => {
+  const proc = await start({ nodePath: node, entry: fixture('lifeline-server.mjs') })
+  let exited = false
+  void proc.exited.then(() => {
+    exited = true
+  })
+  await proc.stop()
+  await proc.exited
+  expect(exited).toBe(true)
+})
+
 test('allows the child to finish on EOF', async () => {
   const marker = join(await temporaryDir(), 'exit')
   const proc = await start({
