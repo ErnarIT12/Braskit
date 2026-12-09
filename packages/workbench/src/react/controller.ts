@@ -280,7 +280,18 @@ export function createWorkbenchController(
       })
       if (parsed.success) setUserPresets([...userPresets.getState(), parsed.data])
     },
-    focusGroup() {},
+    focusGroup(direction) {
+      // Dockview steps through every group, so hidden and empty ones are stepped over.
+      for (let step = 0; step < api.groups.length; step++) {
+        if (direction === 'next') api.activateNext()
+        else api.activatePrevious()
+        const group = api.activeGroup
+        if (group?.api.isVisible && group.activePanel) {
+          group.activePanel.focus()
+          return
+        }
+      }
+    },
     popoutActiveGroup() {},
   }
 }

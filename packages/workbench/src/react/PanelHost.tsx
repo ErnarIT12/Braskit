@@ -104,8 +104,20 @@ export function PanelHost({ def, api, params }: PanelHostProps): ReactElement {
     const title = def.title(t)
     if (api.title !== title) api.setTitle(title)
   }, [def, t, api])
+  // Dockview focuses its own element when a group is activated; the panel takes focus into its
+  // content, so that the keys of the panel work right after switching groups.
+  const host = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const subscription = api.onWillFocus(() => host.current?.focus())
+    return () => subscription.dispose()
+  }, [api])
   return (
-    <div className="size-full overflow-auto" data-panel-type={def.type}>
+    <div
+      ref={host}
+      tabIndex={-1}
+      className="size-full overflow-auto outline-none"
+      data-panel-type={def.type}
+    >
       <PanelBoundary panelType={def.type}>
         <Panel def={def} params={params} panelId={api.id} api={hostApi} />
       </PanelBoundary>
