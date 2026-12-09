@@ -1,26 +1,31 @@
 import { DockviewReact, type IDockviewPanelProps } from 'dockview-react'
 import { useMemo, type FunctionComponent, type ReactElement } from 'react'
+import { UNAVAILABLE_PANEL } from '../layout.ts'
 import type { PanelRegistry } from '../panels.ts'
 import { PanelHost } from './PanelHost.tsx'
+import { UnavailablePanel } from './UnavailablePanel.tsx'
 
 export type WorkbenchProps = {
   registry: PanelRegistry
 }
 
-/** One dockview component per registered panel type. */
+/** One dockview component per registered panel type, plus the placeholder for the rest. */
 function panelComponents(
   registry: PanelRegistry,
 ): Record<string, FunctionComponent<IDockviewPanelProps>> {
-  return Object.fromEntries(
-    registry
-      .list()
-      .map((def) => [
-        def.type,
-        (props: IDockviewPanelProps) => (
-          <PanelHost def={def} api={props.api} params={props.params} />
-        ),
-      ]),
-  )
+  const registered = registry
+    .list()
+    .map((def): [string, FunctionComponent<IDockviewPanelProps>] => [
+      def.type,
+      (props) => <PanelHost def={def} api={props.api} params={props.params} />,
+    ])
+  return Object.fromEntries([
+    ...registered,
+    [
+      UNAVAILABLE_PANEL,
+      (props: IDockviewPanelProps) => <UnavailablePanel api={props.api} params={props.params} />,
+    ],
+  ])
 }
 
 export function Workbench({ registry }: WorkbenchProps): ReactElement {

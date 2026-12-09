@@ -7,6 +7,7 @@ import { afterEach, expect, test, vi, type Mock } from 'vitest'
 import { z } from 'zod'
 import { definePanel, type PanelProps } from '../panels.ts'
 import { PanelHost, type PanelApiLike } from './PanelHost.tsx'
+import { UnavailablePanel } from './UnavailablePanel.tsx'
 
 afterEach(cleanup)
 
@@ -125,4 +126,39 @@ test('a panel that sets its own title keeps it when the language changes', async
 
   await act(() => i18n.changeLanguage('ru'))
   expect(api.setTitle).toHaveBeenCalledTimes(1)
+})
+
+test('a placeholder names the original panel type, the reason and offers to close it', () => {
+  const api = fakeApi('u1')
+  render(
+    withI18n(
+      <UnavailablePanel
+        api={api}
+        params={{ originalType: 'terminal', reason: 'unknown_panel', originalParams: { id: 1 } }}
+      />,
+    ),
+  )
+  expect(screen.getByText('Panel unavailable')).toBeTruthy()
+  expect(screen.getByText('terminal', { exact: false })).toBeTruthy()
+  expect(screen.getByText(/no panel of type/)).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  expect(api.close).toHaveBeenCalledTimes(1)
+})
+
+test('a placeholder with invalid params explains that the parameters cannot be read', () => {
+  render(
+    withI18n(
+      <UnavailablePanel
+        api={fakeApi('u2')}
+        params={{ originalType: 'terminal', reason: 'invalid_params' }}
+      />,
+    ),
+  )
+  expect(screen.getByText(/cannot be read/)).toBeTruthy()
+})
+
+test('a placeholder whose own params are damaged still renders and can be closed', () => {
+  render(withI18n(<UnavailablePanel api={fakeApi('u3')} params={'garbage'} />))
+  expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
 })
