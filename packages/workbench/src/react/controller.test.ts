@@ -869,3 +869,55 @@ test('a layout that dockview only half loads is cleared before the default one i
   expect(notices).toEqual([{ kind: 'layout_restore_failed', detail: 'invalid' }])
   controller.dispose()
 })
+
+const savedPreset = (storage: Memory) => (storage.read('layout.main') as { preset: string }).preset
+const userPreset = (layout: object) => ({
+  id: crypto.randomUUID(),
+  name: 'Mine',
+  layout,
+  createdAt: new Date().toISOString(),
+})
+
+test('a built-in layout applied while windows open is saved, and so is a reset', async () => {
+  const { fake, storage, controller } = setup(withWindow())
+  windowOpensAfter(500)(fake)
+  await controller.start()
+
+  controller.applyPreset('focus')
+  await controller.flush()
+  expect(savedPreset(storage)).toBe('focus')
+
+  controller.resetLayout()
+  await controller.flush()
+  expect(savedPreset(storage)).toBe('standard')
+  controller.dispose()
+})
+
+test('a saved layout without windows applied while windows open is saved', async () => {
+  const preset = userPreset(savedLayout('welcome'))
+  const { fake, storage, controller } = setup({
+    ...withWindow(),
+    presets: { kind: 'value', value: [preset] },
+  })
+  windowOpensAfter(500)(fake)
+  await controller.start()
+
+  controller.applyPreset(preset.id)
+  await controller.flush()
+  expect(savedPreset(storage)).toBe(preset.id)
+  controller.dispose()
+})
+
+test('leaving the page after a layout without windows replaced the held one saves it', async () => {
+  const win = stubWindow()
+  const { fake, storage, controller } = setup(withWindow())
+  windowOpensAfter(500)(fake)
+  await controller.start()
+  controller.applyPreset('focus')
+
+  win.fire('beforeunload')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(savedPreset(storage)).toBe('focus')
+  controller.dispose()
+  vi.unstubAllGlobals()
+})
