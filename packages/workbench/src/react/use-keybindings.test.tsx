@@ -2,41 +2,18 @@
 import { act, cleanup, render, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { resolveKeybindings } from '../keybindings.ts'
-import { asDockviewApi, FakeDockview } from '../../test/fake-dockview.ts'
+import { asDockviewApi, FakeDockview, trackListeners } from '../../test/fake-dockview.ts'
 import { builtinKeybindings } from './builtin-commands.ts'
 import { useKeybindings, useWindowDocuments } from './use-keybindings.ts'
 
 const { bindings } = resolveKeybindings(builtinKeybindings, [], 'windows')
+// U+0417, the letter on the P key of a Russian layout. Built from its code point because the
+// formatter rewrites escapes in string literals into the letter itself.
+const CYRILLIC_ZE = String.fromCodePoint(0x417)
 
-/** Counts keydown listeners that are still attached to the documents. */
-function trackKeydown(documents: Document[]) {
-  let active = 0
-  const spies = documents.flatMap((target) => [
-    vi.spyOn(target, 'addEventListener').mockImplementation(function (
-      this: Document,
-      type,
-      listener,
-      options,
-    ) {
-      if (type === 'keydown') active++
-      return EventTarget.prototype.addEventListener.call(this, type, listener, options)
-    }),
-    vi.spyOn(target, 'removeEventListener').mockImplementation(function (
-      this: Document,
-      type,
-      listener,
-      options,
-    ) {
-      if (type === 'keydown') active--
-      return EventTarget.prototype.removeEventListener.call(this, type, listener, options)
-    }),
-  ])
-  return { active: () => active, restore: () => spies.forEach((spy) => spy.mockRestore()) }
-}
-
-let tracker: ReturnType<typeof trackKeydown>
+let tracker: ReturnType<typeof trackListeners>
 beforeEach(() => {
-  tracker = trackKeydown([document])
+  tracker = trackListeners([document], ['keydown'])
 })
 afterEach(() => {
   cleanup()
@@ -61,13 +38,8 @@ const keydown = (init: KeyboardEventInit) =>
 test('Ctrl+Shift+P opens the palette on a Russian layout, where the key types a Cyrillic letter', () => {
   const run = vi.fn(() => true)
   const view = render(<Harness documents={[document]} run={run} />)
-  // The key prints a Cyrillic letter there, but its physical code is still KeyP.
-  const event = keydown({
-    key: String.fromCodePoint(0x417),
-    code: 'KeyP',
-    ctrlKey: true,
-    shiftKey: true,
-  })
+  // The key types a Cyrillic letter there, but its physical code is still KeyP.
+  const event = keydown({ key: CYRILLIC_ZE, code: 'KeyP', ctrlKey: true, shiftKey: true })
   view.getByRole('button').dispatchEvent(event)
   expect(run).toHaveBeenCalledWith('workbench.palette')
   expect(event.defaultPrevented).toBe(true)
@@ -132,7 +104,7 @@ test('an event that something else already handled is not handled again', () => 
 
 test('a second document is listened to until it is dropped from the list', () => {
   const second = document.implementation.createHTMLDocument('popout')
-  const both = trackKeydown([document, second])
+  const secondListeners = trackListeners([second], ['keydown'])
   const run = vi.fn(() => true)
   const view = render(<Harness documents={[document, second]} run={run} />)
 
@@ -142,7 +114,8 @@ test('a second document is listened to until it is dropped from the list', () =>
   view.rerender(<Harness documents={[document]} run={run} />)
   second.body.dispatchEvent(keydown({ key: 'k', code: 'KeyK', ctrlKey: true }))
   expect(run).toHaveBeenCalledTimes(1)
-  both.restore()
+  expect(secondListeners.active()).toBe(0)
+  secondListeners.restore()
 })
 
 test('the list of documents follows the popout windows of the dockview', () => {
