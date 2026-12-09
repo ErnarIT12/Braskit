@@ -30,6 +30,7 @@ catalog:
   dockview-react: 8.11.1
   electron: 45.6.1
   electron-vite: 6.0.0
+  fake-indexeddb: 6.2.9
   hono: 4.13.23
   i18next: 27.2.11
   jsdom: 31.0.1
