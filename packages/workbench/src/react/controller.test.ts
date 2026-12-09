@@ -837,3 +837,22 @@ test('a controller that was disposed does not start: no reads, no subscriptions,
   expect(notices).toEqual([])
   vi.unstubAllGlobals()
 })
+
+test('a storage that throws instead of rejecting counts as unreadable', async () => {
+  const { fake, notices, controller } = setup(
+    {},
+    {
+      get: () => {
+        throw new Error('no storage')
+      },
+    },
+  )
+
+  await expect(controller.start()).resolves.toBeUndefined()
+  expect(types(fake)).toEqual(['welcome', 'server'])
+  expect(notices).toEqual([
+    { kind: 'layout_restore_failed', detail: 'unreadable' },
+    { kind: 'presets_restore_failed', detail: 'unreadable' },
+  ])
+  controller.dispose()
+})
