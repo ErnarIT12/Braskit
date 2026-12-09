@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { bootstrap } from './bootstrap.ts'
+import { createIndexedDbStorage } from './storage/indexeddb.ts'
 
 type Started = Awaited<ReturnType<typeof bootstrap>>
 let started: Started | undefined
@@ -173,4 +174,28 @@ test('dispose stops the session, writes what is pending and removes the pagehide
   await vi.advanceTimersByTimeAsync(1)
   expect(writes).toHaveLength(2)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+test('dispose writes the pending settings, then closes the IndexedDB connection', async () => {
+  const real = new IDBFactory()
+  const connections: IDBDatabase[] = []
+  vi.stubGlobal('indexedDB', {
+    open(name: string, version?: number) {
+      const request = real.open(name, version)
+      request.addEventListener('success', () => connections.push(request.result))
+      return request
+    },
+  })
+  const result = await start()
+  // Reading the settings at startup has opened the connection.
+  expect(connections).toHaveLength(1)
+  result.settings.update({ theme: 'dark' })
+  result.dispose()
+
+  const [database] = connections
+  await vi.waitFor(() => expect(() => database!.transaction('kv')).toThrow())
+  expect(await createIndexedDbStorage({ indexedDB: real }).get('settings')).toEqual({
+    kind: 'value',
+    value: expect.objectContaining({ theme: 'dark' }),
+  })
 })
