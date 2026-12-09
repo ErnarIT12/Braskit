@@ -10,7 +10,12 @@ import { defineCommand } from '../commands.ts'
 import { createPanelRegistry, definePanel } from '../panels.ts'
 import { createSettingsStore, parseSettings } from '../settings.ts'
 import type { BuiltinPreset } from '../presets.ts'
-import { createMemoryStorage, mounted, useFakeTimersForUi } from '../../test/fake-dockview.ts'
+import {
+  createMemoryStorage,
+  mounted,
+  trackListeners,
+  useFakeTimersForUi,
+} from '../../test/fake-dockview.ts'
 import { useWorkbench, Workbench, type WorkbenchContextValue } from './Workbench.tsx'
 
 vi.mock('dockview-react', async () => ({
@@ -81,7 +86,9 @@ function mountWorkbench(overrides: Partial<Parameters<typeof Workbench>[0]> = {}
 }
 
 let restoreTimers: () => void
+let listeners: ReturnType<typeof trackListeners>
 beforeEach(() => {
+  listeners = trackListeners([document, window], ['keydown', 'pagehide'])
   restoreTimers = useFakeTimersForUi()
   mounted.length = 0
   captured = undefined
@@ -90,6 +97,8 @@ afterEach(async () => {
   cleanup()
   await act(() => vi.runAllTimersAsync())
   expect(vi.getTimerCount()).toBe(0)
+  expect(listeners.active()).toBe(0)
+  listeners.restore()
   restoreTimers()
 })
 
@@ -155,6 +164,8 @@ test('Escape closes the save dialog without saving and focus goes back', async (
   expect(document.activeElement).toBe(outside)
 })
 
+// U+0417, the letter on the P key of a Russian layout; see use-keybindings.test.tsx.
+const CYRILLIC_ZE = String.fromCodePoint(0x417)
 const panelIds = () => mounted[0]?.panels.map((panel) => panel.id)
 const keydown = (init: KeyboardEventInit) =>
   new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
@@ -193,4 +204,118 @@ test('a shortcut pressed in a popout window runs the command and stops after it 
   captured?.api.applyPreset('standard')
   popoutDocument.body.dispatchEvent(keydown(chord))
   expect(panelIds()).toEqual(['welcome', 'server'])
+})
+
+const optionIds = () =>
+  screen.queryAllByRole('option').map((option) => option.getAttribute('data-value'))
+
+function openWithCtrlK() {
+  document.body.dispatchEvent(keydown({ key: 'k', code: 'KeyK', ctrlKey: true }))
+}
+
+test('Ctrl+K opens the palette, and so does Ctrl+Shift+P on a Russian layout', async () => {
+  mountWorkbench()
+  await settle()
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  await act(async () => openWithCtrlK())
+  expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeTruthy()
+  await user().keyboard('{Escape}')
+  await settle()
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  await act(async () =>
+    screen
+      .getByRole('button', { name: 'outside' })
+      .dispatchEvent(keydown({ key: CYRILLIC_ZE, code: 'KeyP', ctrlKey: true, shiftKey: true })),
+  )
+  expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeTruthy()
+})
+
+test('the palette lists commands, panels and layouts but not itself or the numbered slots', async () => {
+  mountWorkbench()
+  await settle()
+  await act(async () => openWithCtrlK())
+
+  const ids = optionIds()
+  expect(ids).toEqual(
+    expect.arrayContaining([
+      'app.hello',
+      'workbench.resetLayout',
+      'panel:welcome',
+      'panel:server',
+      'preset:standard',
+      'preset:focus',
+    ]),
+  )
+  expect(ids).not.toContain('workbench.palette')
+  expect(ids.some((id) => id?.startsWith('workbench.applyPreset.'))).toBe(false)
+  expect(screen.getByText('Open: Welcome')).toBeTruthy()
+  expect(screen.getByText('Layout: Focus')).toBeTruthy()
+})
+
+test('typing filters the list and Enter runs the first match once the palette is closed', async () => {
+  mountWorkbench()
+  await settle()
+  captured?.api.applyPreset('focus')
+  expect(panelIds()).toEqual(['welcome'])
+  await act(async () => openWithCtrlK())
+
+  const actor = user()
+  await actor.type(screen.getByRole('combobox'), 'reset layout')
+  // The search is fuzzy, so other entries may match too; the best match comes first.
+  expect(optionIds()[0]).toBe('workbench.resetLayout')
+  await actor.keyboard('{Enter}')
+  await settle()
+
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(panelIds()).toEqual(['welcome', 'server'])
+})
+
+test('Escape closes the palette and puts focus back where it was', async () => {
+  mountWorkbench()
+  await settle()
+  const outside = screen.getByRole('button', { name: 'outside' })
+  outside.focus()
+  await act(async () => openWithCtrlK())
+  expect(document.activeElement).not.toBe(outside)
+
+  await user().keyboard('{Escape}')
+  await settle()
+  expect(document.activeElement).toBe(outside)
+})
+
+test('the command that ran comes first the next time and is kept in the settings', async () => {
+  const { settings } = mountWorkbench()
+  await settle()
+  await act(async () => openWithCtrlK())
+  const actor = user()
+  await actor.type(screen.getByRole('combobox'), 'reset layout{Enter}')
+  await settle()
+  expect(settings.getState().recentCommands).toEqual(['workbench.resetLayout'])
+
+  await act(async () => openWithCtrlK())
+  expect(optionIds()[0]).toBe('workbench.resetLayout')
+})
+
+test('a layout from the palette is applied after focus has returned', async () => {
+  mountWorkbench()
+  await settle()
+  const outside = screen.getByRole('button', { name: 'outside' })
+  outside.focus()
+  await act(async () => openWithCtrlK())
+  await user().type(screen.getByRole('combobox'), 'Layout: Focus{Enter}')
+  await settle()
+
+  expect(panelIds()).toEqual(['welcome'])
+  expect(document.activeElement).toBe(outside)
+})
+
+test('Ctrl+K while a dialog is open does not open a second one', async () => {
+  mountWorkbench()
+  await settle()
+  await act(async () => captured?.api.openSavePresetDialog())
+  await act(async () => openWithCtrlK())
+  expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  expect(screen.getByRole('dialog', { name: 'Save layout as preset' })).toBeTruthy()
 })

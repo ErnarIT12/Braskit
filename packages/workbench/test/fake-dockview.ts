@@ -414,3 +414,24 @@ export function useFakeTimersForUi(): () => void {
     vi.useRealTimers()
   }
 }
+
+/** Counts the listeners of the given types that are still attached to the targets. */
+export function trackListeners(targets: EventTarget[], types: readonly string[]) {
+  let active = 0
+  const spies = targets.flatMap((target) => {
+    // The target's own methods: jsdom's window is not an instance of Node's EventTarget.
+    const add = target.addEventListener.bind(target)
+    const remove = target.removeEventListener.bind(target)
+    return [
+      vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
+        if (types.includes(type)) active++
+        add(type, listener, options)
+      }),
+      vi.spyOn(target, 'removeEventListener').mockImplementation((type, listener, options) => {
+        if (types.includes(type)) active--
+        remove(type, listener, options)
+      }),
+    ]
+  })
+  return { active: () => active, restore: () => spies.forEach((spy) => spy.mockRestore()) }
+}
