@@ -10,6 +10,7 @@ import {
   useState,
   type FunctionComponent,
   type ReactElement,
+  type ReactNode,
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from 'zustand'
@@ -52,6 +53,11 @@ export type WorkbenchProps = {
   platform: Platform
   timers: Timers
   onNotice?(notice: WorkbenchNotice): void
+  /**
+   * Shown below the panels, inside the workbench, so that it can use `useWorkbench()`: a status
+   * bar, for one.
+   */
+  children?: ReactNode
 }
 
 export type WorkbenchContextValue = {
@@ -273,8 +279,11 @@ export function Workbench(props: WorkbenchProps): ReactElement {
 
   return (
     <WorkbenchContext value={value}>
-      <div className="size-full" data-testid="workbench">
-        <DockviewReact components={components} theme={DOCKVIEW_THEME} onReady={onReady} />
+      <div className="flex size-full flex-col">
+        <div className="min-h-0 flex-1" data-testid="workbench">
+          <DockviewReact components={components} theme={DOCKVIEW_THEME} onReady={onReady} />
+        </div>
+        {props.children}
       </div>
       {dialog === 'palette' && (
         <Palette

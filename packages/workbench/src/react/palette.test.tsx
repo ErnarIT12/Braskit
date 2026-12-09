@@ -435,3 +435,20 @@ test('a palette opened from a popout window gives focus back to it after Escape'
   expect(popoutDocument.activeElement).toBe(inPopout)
   frame.remove()
 })
+
+test('children render below the panels, inside the workbench context', async () => {
+  function StatusProbe() {
+    const { api } = useWorkbench()
+    return <button onClick={() => api.openPanel('server')}>probe</button>
+  }
+  mountWorkbench({ children: <StatusProbe /> })
+  await settle()
+  const dock = screen.getByTestId('workbench')
+  const probe = screen.getByRole('button', { name: 'probe' })
+  expect(dock.compareDocumentPosition(probe) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(dock.contains(probe)).toBe(false)
+
+  await user().click(probe)
+  await settle()
+  expect(screen.getByText('server')).toBeTruthy()
+})
