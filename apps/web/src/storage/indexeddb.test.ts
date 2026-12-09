@@ -69,3 +69,81 @@ test('reports a database that cannot be opened and tries again afterwards', asyn
   await storage.set('k', 1)
   expect(await storage.get('k')).toEqual({ kind: 'value', value: 1 })
 })
+
+/** A factory that remembers every connection it opened, and counts the openings. */
+function watchedFactory() {
+  const real = new IDBFactory()
+  const connections: IDBDatabase[] = []
+  const opens: number[] = []
+  const factory = {
+    open(name: string, version?: number) {
+      opens.push(1)
+      const request = real.open(name, version)
+      request.addEventListener('success', () => connections.push(request.result))
+      return request
+    },
+  } as unknown as IDBFactory
+  return { real, factory, connections, opens }
+}
+
+/** Opens a newer version of the database, as another tab would; rejects if it is held up. */
+function upgrade(real: IDBFactory, name = 'braskit'): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = real.open(name, 2)
+    request.onblocked = () => reject(new Error('The upgrade is blocked by an open connection'))
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+}
+
+test('closing releases the connection, so another tab can upgrade the database', async () => {
+  const { real, factory } = watchedFactory()
+  const storage = createIndexedDbStorage({ indexedDB: factory })
+  await storage.set('k', 1)
+  await storage.close()
+  const upgraded = await upgrade(real)
+  upgraded.close()
+})
+
+test('closing waits for the connection that is still opening', async () => {
+  const { real, factory } = watchedFactory()
+  const storage = createIndexedDbStorage({ indexedDB: factory })
+  const pending = storage.get('k')
+  await storage.close()
+  await pending
+  const upgraded = await upgrade(real)
+  upgraded.close()
+})
+
+test('the storage opens a new connection after it has been closed', async () => {
+  const { factory, connections } = watchedFactory()
+  const storage = createIndexedDbStorage({ indexedDB: factory })
+  await storage.set('k', 1)
+  await storage.close()
+  expect(await storage.get('k')).toEqual({ kind: 'value', value: 1 })
+  expect(connections).toHaveLength(2)
+})
+
+test('an upgrade from another tab is not held up by an open connection', async () => {
+  const { real, factory, opens } = watchedFactory()
+  const storage = createIndexedDbStorage({ indexedDB: factory })
+  await storage.set('k', 1)
+  const upgraded = await upgrade(real)
+  upgraded.close()
+  expect(opens).toHaveLength(1)
+  // The connection that was given up is not used again: the storage asks for a new one. The
+  // database has moved on to a version this one does not know, so that fails, but it is tried.
+  await expect(storage.get('k')).rejects.toThrow()
+  expect(opens).toHaveLength(2)
+})
+
+test('a connection that the browser closed is not used again', async () => {
+  const { factory, connections } = watchedFactory()
+  const storage = createIndexedDbStorage({ indexedDB: factory })
+  await storage.set('k', 1)
+  // What a browser does when it closes a connection on its own, such as when the profile is deleted.
+  const [first] = connections
+  first!.onclose?.call(first!, new Event('close'))
+  expect(await storage.get('k')).toEqual({ kind: 'value', value: 1 })
+  expect(connections).toHaveLength(2)
+})
