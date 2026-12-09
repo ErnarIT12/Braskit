@@ -40,7 +40,36 @@
   "workbench": {
     "palette": {
       "openPanel": "Open: {{title}}",
-      "applyPreset": "Layout: {{title}}"
+      "applyPreset": "Layout: {{title}}",
+      "title": "Command palette",
+      "placeholder": "Search commands, panels and layouts…",
+      "empty": "Nothing found"
+    },
+    "savePreset": {
+      "title": "Save layout as preset",
+      "label": "Preset name"
+    },
+    "panel": {
+      "crashed": "Panel crashed",
+      "reload": "Reload panel"
+    }
+  },
+  "panel": {
+    "unavailable": {
+      "title": "Panel unavailable",
+      "unknownPanel": "This version has no panel of type “{{type}}”.",
+      "invalidParams": "The saved parameters of the “{{type}}” panel cannot be read."
+    }
+  },
+  "command": {
+    "workbench": {
+      "palette": "Open command palette",
+      "resetLayout": "Reset layout",
+      "saveLayoutAsPreset": "Save layout as preset…",
+      "applyPreset": "Apply layout preset {{number}}",
+      "focusNextGroup": "Focus next group",
+      "focusPreviousGroup": "Focus previous group",
+      "popoutGroup": "Move group to a new window"
     }
   }
 }

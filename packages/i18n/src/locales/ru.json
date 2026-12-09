@@ -42,7 +42,36 @@
   "workbench": {
     "palette": {
       "openPanel": "Открыть: {{title}}",
-      "applyPreset": "Раскладка: {{title}}"
+      "applyPreset": "Раскладка: {{title}}",
+      "title": "Палитра команд",
+      "placeholder": "Команды, панели и раскладки…",
+      "empty": "Ничего не найдено"
+    },
+    "savePreset": {
+      "title": "Сохранить раскладку как пресет",
+      "label": "Название пресета"
+    },
+    "panel": {
+      "crashed": "Ошибка в панели",
+      "reload": "Перезагрузить панель"
+    }
+  },
+  "panel": {
+    "unavailable": {
+      "title": "Панель недоступна",
+      "unknownPanel": "В этой версии нет панели типа «{{type}}».",
+      "invalidParams": "Не удаётся прочитать сохранённые параметры панели «{{type}}»."
+    }
+  },
+  "command": {
+    "workbench": {
+      "palette": "Открыть палитру команд",
+      "resetLayout": "Сбросить раскладку",
+      "saveLayoutAsPreset": "Сохранить раскладку как пресет…",
+      "applyPreset": "Применить пресет раскладки {{number}}",
+      "focusNextGroup": "Перейти к следующей группе",
+      "focusPreviousGroup": "Перейти к предыдущей группе",
+      "popoutGroup": "Открыть группу в отдельном окне"
     }
   }
 }
