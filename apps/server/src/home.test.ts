@@ -5,6 +5,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { test, expect, vi } from 'vitest'
 import { resolveHome, ensurePrivateDir } from './home.ts'
+// Running the Windows tools can take much longer than the default when the machine is busy.
+const PROCESS_TEST_TIMEOUT_MS = 30_000
 // PATH may offer another program first, such as the GNU whoami in Git Bash.
 test.for([
   { when: 'as the system is set up', env: {} },
@@ -66,14 +68,23 @@ test.runIf(process.platform !== 'win32')('protects directory mode', async ({ onT
 })
 test.runIf(process.platform === 'win32')(
   'protects Windows ACL and skips repeat setup',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
   async ({ onTestFinished }) => {
     const root = await mkdtemp(join(tmpdir(), 'braskit-'))
-    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const controller = new AbortController()
+    onTestFinished(() => {
+      controller.abort()
+      return rm(root, { recursive: true, force: true })
+    })
     const dir = join(root, 'space \u0442\u0435\u0441\u0442')
     await ensurePrivateDir(dir)
     const acl = join(root, 'acl')
     const icacls = win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'icacls.exe')
-    await promisify(execFile)(icacls, [dir, '/save', acl])
+    await promisify(execFile)(icacls, [dir, '/save', acl], {
+      timeout: 20_000,
+      signal: controller.signal,
+      windowsHide: true,
+    })
     const sddl = await readFile(acl, 'utf16le')
     expect(sddl).toMatch(/D:P/)
     expect(sddl).not.toMatch(/;;;(?:AU|BU|WD)\)/)
