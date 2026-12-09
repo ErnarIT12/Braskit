@@ -1,20 +1,21 @@
 import { randomUUID } from 'node:crypto'
 import { on, once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PROTOCOL_VERSION } from '@braskit/contracts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import WebSocket from 'ws'
+import WebSocket, { WebSocketServer } from 'ws'
 import { startServer, type RunningServer } from './server.ts'
 
 // What the tests make fail inside the RPC server, which the server composes but does not own.
-const failures = vi.hoisted(() => ({ publish: 0 }))
+const failures = vi.hoisted(() => ({ publish: 0, create: false }))
 vi.mock('@braskit/rpc', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@braskit/rpc')>()
   return {
     ...actual,
     createRpcServer(options: Parameters<typeof actual.createRpcServer>[0]) {
+      if (failures.create) throw new Error('Injected setup failure')
       const server = actual.createRpcServer(options)
       return {
         ...server,
@@ -38,6 +39,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   failures.publish = 0
+  failures.create = false
   for (const socket of sockets.splice(0)) socket.terminate()
   await server?.close()
   server = undefined
@@ -84,4 +86,26 @@ test('runs the queued effect when publishing the commit fails', async () => {
     type: 'delta',
     data: { upsert: [{ inspection: { status: 'ok' } }] },
   })
+})
+
+test('releases the state database when a step after opening it fails', async () => {
+  const home = join(root, 'home')
+  failures.create = true
+  await expect(startServer({ home, version: '0' })).rejects.toThrow('Injected setup failure')
+  failures.create = false
+  // A database that stayed open would keep its lock for the rest of the process.
+  server = await startServer({ home, version: '0' })
+})
+
+test('removes server.json and the lock when the shutdown fails', async () => {
+  const home = join(root, 'home')
+  server = await startServer({ home, version: '0' })
+  const close = vi.spyOn(WebSocketServer.prototype, 'close').mockImplementationOnce((callback) => {
+    callback?.(new Error('Injected close failure'))
+  })
+  await expect(server.close()).rejects.toThrow('Injected close failure')
+  close.mockRestore()
+  server = undefined
+  await expect(stat(join(home, 'server.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  server = await startServer({ home, version: '0' })
 })
