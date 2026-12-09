@@ -1,0 +1,103 @@
+import { realpathSync } from 'node:fs'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { createRun } from './support.ts'
+
+const ROW = '[data-testid="project-row"]'
+const ROW_OK = `${ROW}[data-inspection="ok"]`
+
+/** The text of the interface in the language the window shows, read from the shipped files. */
+async function texts(page: Page): Promise<(key: string) => string> {
+  const language = (await page.locator('html').getAttribute('lang')) === 'ru' ? 'ru' : 'en'
+  const file = fileURLToPath(
+    new URL(`../../packages/i18n/src/locales/${language}.json`, import.meta.url),
+  )
+  const strings: unknown = JSON.parse(await readFile(file, 'utf8'))
+  return (key) => {
+    const found = key
+      .split('.')
+      .reduce<unknown>(
+        (node, part) =>
+          typeof node === 'object' && node !== null
+            ? (node as Record<string, unknown>)[part]
+            : undefined,
+        strings,
+      )
+    if (typeof found !== 'string') throw new Error(`There is no text for ${key}`)
+    return found
+  }
+}
+
+/** The folder dialog of the desktop app answers with this folder, as if it had been chosen. */
+function chooseFolder(app: ElectronApplication, folder: string): Promise<void> {
+  return app.evaluate(({ dialog }, chosen) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [chosen] })
+  }, folder)
+}
+
+test('a project is added, renamed and removed, and the list survives a restart', async () => {
+  const run = createRun()
+  await run.init()
+  // On the same disk as the data folder of the app.
+  const folder = await mkdtemp(join(tmpdir(), 'braskit-e2e-project-'))
+  try {
+    const name = basename(realpathSync.native(folder))
+    const first = await run.launch()
+    const text = await texts(first.page)
+    const panel = first.page.getByTestId('panel-projects')
+    await expect(panel).toBeVisible()
+    await expect(panel.getByTestId('projects-empty')).toBeVisible()
+
+    await chooseFolder(first.app, folder)
+    await panel
+      .getByRole('button', { name: text('panel.projects.add') })
+      .first()
+      .click()
+    await expect(panel.locator(ROW_OK)).toHaveCount(1)
+    await expect(panel.getByTestId('project-name')).toHaveText(name)
+    await first.app.close()
+
+    const second = await run.launch()
+    const projects = second.page.getByTestId('panel-projects')
+    await expect(projects.locator(ROW_OK)).toHaveCount(1)
+    await expect(projects.getByTestId('project-name')).toHaveText(name)
+
+    await projects.getByRole('button', { name: text('common.rename') }).click()
+    await projects.getByRole('textbox', { name: text('panel.projects.nameLabel') }).fill('Site')
+    await projects.getByRole('button', { name: text('common.save') }).click()
+    await expect(projects.getByTestId('project-name')).toHaveText('Site')
+    // The name changed before the server answered. Closing now could lose the command.
+    await expect(projects.getByTestId('projects-list')).toHaveAttribute('aria-busy', 'false')
+    await expect(projects.getByTestId('project-error')).toHaveCount(0)
+    await second.app.close()
+
+    const third = await run.launch()
+    const renamed = third.page.getByTestId('panel-projects')
+    await expect(renamed.locator(ROW_OK)).toHaveCount(1)
+    await expect(renamed.getByTestId('project-name')).toHaveText('Site')
+
+    await renamed.getByRole('button', { name: text('common.remove') }).click()
+    // The question comes first: nothing has been removed yet.
+    const dialog = third.page.getByRole('alertdialog')
+    await expect(dialog).toBeVisible()
+    await expect(renamed.locator(ROW)).toHaveCount(1)
+    await dialog.getByRole('button', { name: text('common.remove') }).click()
+    await expect(renamed.locator(ROW)).toHaveCount(0)
+    await expect(renamed.getByTestId('projects-empty')).toBeVisible()
+    // The row left before the server answered, as the name did above.
+    await expect(renamed.getByTestId('projects-list')).toHaveAttribute('aria-busy', 'false')
+    await third.app.close()
+
+    const fourth = await run.launch()
+    const empty = fourth.page.getByTestId('panel-projects')
+    await expect(empty.getByTestId('projects-empty')).toBeVisible()
+    await expect(empty.locator(ROW)).toHaveCount(0)
+    expect(run.errors).toEqual([])
+  } finally {
+    await run.dispose()
+    await rm(folder, { recursive: true, force: true, maxRetries: 10 })
+  }
+})
