@@ -297,3 +297,101 @@ test('a panel that cannot be opened is skipped without an error', async () => {
   expect(fake.panels).toHaveLength(before + 1)
   controller.dispose()
 })
+
+test('applyPresetAt applies presets in order and ignores an index that does not exist', async () => {
+  const { fake, controller } = setup()
+  await controller.start()
+
+  controller.applyPresetAt(1)
+  expect(types(fake)).toEqual(['welcome'])
+  controller.applyPresetAt(0)
+  expect(types(fake)).toEqual(['welcome', 'server'])
+
+  const before = fake.toJSON()
+  controller.applyPresetAt(42)
+  controller.applyPresetAt(-1)
+  expect(fake.toJSON()).toEqual(before)
+  controller.dispose()
+})
+
+test('the layout that is saved names the preset applied last', async () => {
+  const { storage, controller } = setup()
+  await controller.start()
+  controller.applyPreset('focus')
+  await controller.flush()
+  expect(storage.read('layout.main')).toMatchObject({ preset: 'focus' })
+  controller.dispose()
+})
+
+test('resetLayout goes back to the default preset', async () => {
+  const { fake, controller } = setup()
+  await controller.start()
+  controller.applyPreset('focus')
+  controller.openPanel('note')
+
+  controller.resetLayout()
+  expect(types(fake)).toEqual(['welcome', 'server'])
+  controller.dispose()
+})
+
+test('saving the layout as a preset stores it and lists it after the built-in ones', async () => {
+  const { fake, storage, controller } = setup()
+  await controller.start()
+  controller.openPanel('note')
+  const saved = fake.toJSON()
+
+  controller.saveLayoutAsPreset('  My layout  ')
+  const [preset] = controller.userPresets.getState()
+  expect(preset).toMatchObject({
+    name: 'My layout',
+    layout: { workspaceId: 'main', dockview: saved },
+  })
+  expect(storage.read('presets')).toEqual(controller.userPresets.getState())
+
+  controller.resetLayout()
+  controller.applyPresetAt(2)
+  expect(types(fake)).toEqual(['welcome', 'server', 'note'])
+  controller.dispose()
+})
+
+test('a name that is empty or too long does not save a preset', async () => {
+  const { controller } = setup()
+  await controller.start()
+  controller.saveLayoutAsPreset('   ')
+  controller.saveLayoutAsPreset('x'.repeat(61))
+  expect(controller.userPresets.getState()).toEqual([])
+  controller.dispose()
+})
+
+test('applying a saved preset keeps the current layout when dockview refuses it', async () => {
+  const { fake, notices, controller } = setup()
+  await controller.start()
+  controller.saveLayoutAsPreset('Mine')
+  controller.applyPreset('focus')
+  const before = fake.panels.map((candidate) => candidate.id)
+
+  fake.failNextFromJSON = new Error('bad layout')
+  controller.applyPreset(controller.userPresets.getState()[0]?.id ?? '')
+  // Dockview empties itself on failure; the previous layout is loaded again.
+  expect(fake.panels.map((candidate) => candidate.id)).toEqual(before)
+  expect(notices).toEqual([{ kind: 'layout_restore_failed', detail: 'invalid' }])
+  controller.dispose()
+})
+
+test('applying an unknown preset id does nothing', async () => {
+  const { fake, controller } = setup()
+  await controller.start()
+  const before = fake.toJSON()
+  controller.applyPreset('missing')
+  expect(fake.toJSON()).toEqual(before)
+  controller.dispose()
+})
+
+test('the palette and save dialog requests go to the interface', async () => {
+  const { ui, controller } = setup()
+  controller.openPalette()
+  controller.openSavePresetDialog()
+  expect(ui.openPalette).toHaveBeenCalledTimes(1)
+  expect(ui.openSavePresetDialog).toHaveBeenCalledTimes(1)
+  controller.dispose()
+})

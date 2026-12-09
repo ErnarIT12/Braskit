@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createI18n } from '@braskit/i18n'
 import { act, cleanup, render, screen } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
 import { useEffect, type ReactElement } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -9,7 +10,7 @@ import { defineCommand } from '../commands.ts'
 import { createPanelRegistry, definePanel } from '../panels.ts'
 import { createSettingsStore, parseSettings } from '../settings.ts'
 import type { BuiltinPreset } from '../presets.ts'
-import { createMemoryStorage, mounted } from '../../test/fake-dockview.ts'
+import { createMemoryStorage, mounted, useFakeTimersForUi } from '../../test/fake-dockview.ts'
 import { useWorkbench, Workbench, type WorkbenchContextValue } from './Workbench.tsx'
 
 vi.mock('dockview-react', async () => ({
@@ -45,6 +46,7 @@ function mountWorkbench(overrides: Partial<Parameters<typeof Workbench>[0]> = {}
   const settings = createSettingsStore(parseSettings(undefined), { schedule() {} })
   const element: ReactElement = (
     <I18nextProvider i18n={createI18n('en')}>
+      <button>outside</button>
       <Workbench
         registry={createPanelRegistry([welcome])}
         commands={[defineCommand({ id: 'app.hello', title: () => 'App', run() {} })]}
@@ -63,8 +65,9 @@ function mountWorkbench(overrides: Partial<Parameters<typeof Workbench>[0]> = {}
   return { ...render(element), storage, settings }
 }
 
+let restoreTimers: () => void
 beforeEach(() => {
-  vi.useFakeTimers()
+  restoreTimers = useFakeTimersForUi()
   mounted.length = 0
   captured = undefined
 })
@@ -72,7 +75,7 @@ afterEach(async () => {
   cleanup()
   await act(() => vi.runAllTimersAsync())
   expect(vi.getTimerCount()).toBe(0)
-  vi.useRealTimers()
+  restoreTimers()
 })
 
 test('panels read commands, shortcuts and presets from the workbench context', async () => {
@@ -98,4 +101,41 @@ test('using the context outside a workbench is an error', () => {
   }
   expect(() => render(<Probe />)).toThrow('useWorkbench must be used inside a Workbench')
   log.mockRestore()
+})
+
+const user = () => userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) })
+const settle = () => act(() => vi.advanceTimersByTimeAsync(0))
+
+test('the save dialog stores the layout under the given name and returns focus where it was', async () => {
+  const { storage } = mountWorkbench()
+  await settle()
+  const outside = screen.getByRole('button', { name: 'outside' })
+  outside.focus()
+
+  await act(async () => captured?.api.openSavePresetDialog())
+  const input = screen.getByRole('textbox', { name: 'Preset name' })
+  expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true)
+  const actor = user()
+  await actor.type(input, 'My layout{Enter}')
+  await settle()
+
+  expect(captured?.presets.user.map((preset) => preset.name)).toEqual(['My layout'])
+  expect(storage.read('presets')).toHaveLength(1)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(outside)
+})
+
+test('Escape closes the save dialog without saving and focus goes back', async () => {
+  mountWorkbench()
+  await settle()
+  const outside = screen.getByRole('button', { name: 'outside' })
+  outside.focus()
+
+  await act(async () => captured?.api.openSavePresetDialog())
+  await user().keyboard('{Escape}')
+  await settle()
+
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(captured?.presets.user).toEqual([])
+  expect(document.activeElement).toBe(outside)
 })

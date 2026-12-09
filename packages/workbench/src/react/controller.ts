@@ -3,9 +3,9 @@ import type { TFunction } from '@braskit/i18n'
 import type { DockviewApi } from 'dockview-react'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { WorkbenchApi } from '../commands.ts'
-import { LAYOUT_VERSION, type LayoutEnvelope } from '../layout.ts'
+import { LAYOUT_VERSION, sanitizeLayout, type LayoutEnvelope } from '../layout.ts'
 import type { PanelRegistry } from '../panels.ts'
-import type { BuiltinPreset, UserPreset } from '../presets.ts'
+import { presetOrder, UserPreset, type BuiltinPreset } from '../presets.ts'
 import { createDebouncedWriter, type ClientStorage } from '../storage.ts'
 import { createDockviewLayoutBuilder } from './layout-builder.ts'
 import { restoreLayout, restorePresets } from './restore.ts'
@@ -185,6 +185,42 @@ export function createWorkbenchController(
     if (defaultApplied) saveLayout()
   }
 
+  function setUserPresets(next: readonly UserPreset[]): void {
+    // Before the stored presets are read, or when they could not be kept, a write would replace them.
+    if (!presetsWritable || disposed) return
+    userPresets.setState(next, true)
+    presetsWriter.schedule(next)
+    void presetsWriter.flush().catch(reportWriteError('the presets'))
+  }
+
+  function applyPreset(id: string): void {
+    if (deps.presets.some((preset) => preset.id === id)) {
+      applyBuiltin(id)
+      saveLayout()
+      return
+    }
+    const saved = userPresets.getState().find((preset) => preset.id === id)
+    if (!saved) return
+    const { layout, unavailable } = sanitizeLayout(saved.layout, deps.registry)
+    const previous = api.toJSON()
+    try {
+      api.fromJSON(structuredClone(layout.dockview))
+    } catch {
+      // Dockview empties itself when it refuses a layout, so the layout that was shown returns.
+      api.clear()
+      api.fromJSON(previous)
+      deps.onNotice({ kind: 'layout_restore_failed', detail: 'invalid' })
+      return
+    }
+    lastPreset = id
+    if (unavailable.length > 0)
+      deps.onNotice({
+        kind: 'panels_unavailable',
+        detail: [...new Set(unavailable.map((panel) => panel.type))].join(', '),
+      })
+    saveLayout()
+  }
+
   function flush(): Promise<void> {
     return Promise.all([layoutWriter.flush(), presetsWriter.flush()]).then(() => undefined)
   }
@@ -193,12 +229,7 @@ export function createWorkbenchController(
     userPresets,
     start,
     flush,
-    setUserPresets(next) {
-      if (!presetsWritable || disposed) return
-      userPresets.setState(next, true)
-      presetsWriter.schedule(next)
-      void presetsWriter.flush().catch(reportWriteError('the presets'))
-    },
+    setUserPresets,
     dispose() {
       if (disposed) return
       disposed = true
@@ -234,10 +265,21 @@ export function createWorkbenchController(
           : {}),
       })
     },
-    applyPreset() {},
-    resetLayout() {},
-    applyPresetAt() {},
-    saveLayoutAsPreset() {},
+    applyPreset,
+    resetLayout: () => applyPreset(deps.defaultPresetId),
+    applyPresetAt(index) {
+      const entry = presetOrder(deps.presets, userPresets.getState())[index]
+      if (entry) applyPreset(entry.id)
+    },
+    saveLayoutAsPreset(name) {
+      const parsed = UserPreset.safeParse({
+        id: crypto.randomUUID(),
+        name,
+        layout: envelope(),
+        createdAt: new Date().toISOString(),
+      })
+      if (parsed.success) setUserPresets([...userPresets.getState(), parsed.data])
+    },
     focusGroup() {},
     popoutActiveGroup() {},
   }

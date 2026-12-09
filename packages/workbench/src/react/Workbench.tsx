@@ -27,6 +27,7 @@ import {
   type WorkbenchNotice,
 } from './controller.ts'
 import { PanelHost } from './PanelHost.tsx'
+import { PromptDialog } from './PromptDialog.tsx'
 import { UnavailablePanel } from './UnavailablePanel.tsx'
 
 export type WorkbenchProps = {
@@ -107,6 +108,8 @@ export function Workbench(props: WorkbenchProps): ReactElement {
   latest.current = { t, onNotice: props.onNotice }
   const [controller, setController] = useState<WorkbenchController | null>(null)
   const [userPresets, setUserPresets] = useState<readonly UserPreset[]>([])
+  const [dialog, setDialog] = useState<'savePreset' | null>(null)
+  const documents = useMemo(() => [document], [])
 
   const components = useMemo(() => panelComponents(registry), [registry])
   const onReady = useCallback(
@@ -120,7 +123,7 @@ export function Workbench(props: WorkbenchProps): ReactElement {
           timers: props.timers,
           getT: () => latest.current.t,
           onNotice: (notice) => latest.current.onNotice?.(notice),
-          ui: { openPalette() {}, openSavePresetDialog() {} },
+          ui: { openPalette() {}, openSavePresetDialog: () => setDialog('savePreset') },
         }),
       ),
     // The first render's props are the ones dockview's single ready event uses.
@@ -191,6 +194,16 @@ export function Workbench(props: WorkbenchProps): ReactElement {
       <div className="size-full" data-testid="workbench">
         <DockviewReact components={components} onReady={onReady} />
       </div>
+      {dialog === 'savePreset' && (
+        <PromptDialog
+          title={t('workbench.savePreset.title')}
+          label={t('workbench.savePreset.label')}
+          maxLength={60}
+          documents={documents}
+          onSubmit={(name) => controller?.saveLayoutAsPreset(name)}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </WorkbenchContext>
   )
 }
