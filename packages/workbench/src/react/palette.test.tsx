@@ -67,9 +67,17 @@ function mountWorkbench(overrides: Partial<Parameters<typeof Workbench>[0]> = {}
   const element: ReactElement = (
     <I18nextProvider i18n={createI18n('en')}>
       <button>outside</button>
+      <button>elsewhere</button>
       <Workbench
         registry={createPanelRegistry([welcome, server])}
-        commands={[defineCommand({ id: 'app.hello', title: () => 'App', run() {} })]}
+        commands={[
+          defineCommand({ id: 'app.hello', title: () => 'App', run() {} }),
+          defineCommand({
+            id: 'app.move',
+            title: () => 'Move focus away',
+            run: () => screen.getByRole('button', { name: 'elsewhere' }).focus(),
+          }),
+        ]}
         keybindings={[{ command: 'app.hello', key: 'Mod+L' }]}
         presets={presets}
         defaultPresetId="standard"
@@ -390,4 +398,40 @@ test('a layout that cannot be written when the page is hidden is logged, not lef
   await settle()
   expect(log).toHaveBeenCalledWith('Cannot save the layout', expect.any(Error))
   log.mockRestore()
+})
+
+test('a command from the palette that moves focus keeps the last word', async () => {
+  mountWorkbench()
+  await settle()
+  screen.getByRole('button', { name: 'outside' }).focus()
+  await act(async () => openWithCtrlK())
+
+  await user().type(screen.getByRole('combobox'), 'Move focus away{Enter}')
+  await settle()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'elsewhere' }))
+})
+
+test('a palette opened from a popout window gives focus back to it after Escape', async () => {
+  mountWorkbench()
+  await settle()
+  // An iframe stands in for the window: unlike a bare document it can hold focus in jsdom.
+  const frame = document.body.appendChild(document.createElement('iframe'))
+  const popoutDocument = frame.contentDocument as Document
+  const inPopout = popoutDocument.body.appendChild(popoutDocument.createElement('button'))
+  await act(async () => void mounted[0]?.openPopout(popoutDocument))
+  inPopout.focus()
+  expect(popoutDocument.activeElement).toBe(inPopout)
+
+  await act(
+    async () =>
+      void popoutDocument.body.dispatchEvent(keydown({ key: 'k', code: 'KeyK', ctrlKey: true })),
+  )
+  expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeTruthy()
+  await user().keyboard('{Escape}')
+  await settle()
+
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(popoutDocument.activeElement).toBe(inPopout)
+  frame.remove()
 })
