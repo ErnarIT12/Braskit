@@ -6,7 +6,10 @@ import type { BuiltinPreset } from '../presets.ts'
 import { asDockviewApi, createMemoryStorage, FakeDockview } from '../../test/fake-dockview.ts'
 import { createWorkbenchController, type WorkbenchNotice } from './controller.ts'
 
-const panel = (type: string, extra: { multiInstance?: boolean; defaultPlacement?: 'left' } = {}) =>
+const panel = (
+  type: string,
+  extra: { multiInstance?: boolean; defaultPlacement?: 'left' | 'right' | 'bottom' } = {},
+) =>
   definePanel({
     type,
     title: () => type,
@@ -15,7 +18,21 @@ const panel = (type: string, extra: { multiInstance?: boolean; defaultPlacement?
     component: () => null,
     ...extra,
   })
-const registry = createPanelRegistry([panel('welcome'), panel('server')])
+const needsId = definePanel({
+  type: 'needs-id',
+  title: () => 'Needs id',
+  icon: () => null,
+  params: z.object({ id: z.string() }),
+  component: () => null,
+})
+const registry = createPanelRegistry([
+  panel('welcome'),
+  panel('server'),
+  panel('note', { multiInstance: true }),
+  panel('side', { defaultPlacement: 'left' }),
+  panel('log', { defaultPlacement: 'bottom' }),
+  needsId,
+])
 const presets: BuiltinPreset[] = [
   {
     id: 'standard',
@@ -42,7 +59,9 @@ const timers = {
 const i18n = createI18n('en')
 
 function setup(initial: Parameters<typeof createMemoryStorage>[0] = {}) {
-  const fake = new FakeDockview({ knownComponents: ['welcome', 'server', 'workbench.unavailable'] })
+  const fake = new FakeDockview({
+    knownComponents: [...registry.list().map((def) => def.type), 'workbench.unavailable'],
+  })
   const storage = createMemoryStorage(initial)
   const notices: WorkbenchNotice[] = []
   const ui = { openPalette: vi.fn(), openSavePresetDialog: vi.fn() }
@@ -218,4 +237,63 @@ test('dispose stops saving, writes what is pending and leaves no timers or subsc
   expect(storage.keysWritten()).toEqual(['layout.main'])
   expect(fake.subscriptions()).toBe(0)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+test('opening a single-instance panel that is already open focuses it', async () => {
+  const { fake, controller } = setup()
+  await controller.start()
+  const before = fake.panels.length
+
+  controller.openPanel('server')
+  expect(fake.panels).toHaveLength(before)
+  expect(fake.focused).toEqual(['server'])
+  controller.dispose()
+})
+
+test('a multi-instance panel opens again with its own id', async () => {
+  const { fake, controller } = setup()
+  await controller.start()
+
+  controller.openPanel('note')
+  controller.openPanel('note')
+  expect(
+    fake.panels.map((candidate) => candidate.id).filter((id) => id.startsWith('note')),
+  ).toEqual(['note', 'note-2'])
+  controller.dispose()
+})
+
+test('a center panel joins the active group and an edge panel splits from it', async () => {
+  const { fake, controller } = setup()
+  await controller.start()
+  const active = fake.activeGroup
+  const groupsBefore = fake.groups.length
+
+  controller.openPanel('note')
+  expect(fake.getPanel('note')?.group).toBe(active)
+  expect(fake.groups).toHaveLength(groupsBefore)
+
+  controller.openPanel('side')
+  expect(fake.groups).toHaveLength(groupsBefore + 1)
+  expect(fake.groups.indexOf(fake.getPanel('side')?.group as never)).toBeLessThan(
+    fake.groups.indexOf(active as never),
+  )
+
+  controller.openPanel('log')
+  expect(fake.groups).toHaveLength(groupsBefore + 2)
+  controller.dispose()
+})
+
+test('a panel that cannot be opened is skipped without an error', async () => {
+  const { fake, controller } = setup()
+  await controller.start()
+  const before = fake.panels.length
+
+  controller.openPanel('missing')
+  controller.openPanel('needs-id')
+  controller.openPanel('needs-id', { id: 7 })
+  expect(fake.panels).toHaveLength(before)
+
+  controller.openPanel('needs-id', { id: 'a' })
+  expect(fake.panels).toHaveLength(before + 1)
+  controller.dispose()
 })
