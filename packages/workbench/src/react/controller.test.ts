@@ -395,3 +395,62 @@ test('the palette and save dialog requests go to the interface', async () => {
   expect(ui.openSavePresetDialog).toHaveBeenCalledTimes(1)
   controller.dispose()
 })
+
+async function withThreeGroups() {
+  const context = setup()
+  await context.controller.start()
+  context.controller.applyPreset('focus')
+  context.controller.openPanel('side')
+  context.controller.openPanel('log')
+  const [first, second, third] = context.fake.groups
+  if (!first || !second || !third) throw new Error('expected three groups')
+  return { ...context, first, second, third }
+}
+
+test('F6 focuses the active panel of the next group, and Shift+F6 of the previous one', async () => {
+  const { fake, controller, first, second, third } = await withThreeGroups()
+  fake.activeGroup = first
+  fake.focused.length = 0
+
+  controller.focusGroup('next')
+  expect(fake.activeGroup).toBe(second)
+  expect(fake.focused).toEqual([second.activePanel?.id])
+
+  controller.focusGroup('next')
+  controller.focusGroup('next')
+  expect(fake.activeGroup).toBe(first)
+  controller.focusGroup('previous')
+  expect(fake.activeGroup).toBe(third)
+  expect(fake.focused.at(-1)).toBe(third.activePanel?.id)
+  controller.dispose()
+})
+
+test('groups that are hidden or empty are skipped', async () => {
+  const { fake, controller, first, second, third } = await withThreeGroups()
+  fake.activeGroup = first
+  second.api.isVisible = false
+
+  controller.focusGroup('next')
+  expect(fake.activeGroup).toBe(third)
+
+  third.activePanel = undefined
+  controller.focusGroup('next')
+  expect(fake.activeGroup).toBe(first)
+  controller.dispose()
+})
+
+test('with a single group its panel takes focus, and with no group nothing happens', async () => {
+  const { fake, controller } = setup()
+  await controller.start()
+  controller.applyPreset('focus')
+  const only = fake.groups[0]
+  fake.focused.length = 0
+
+  controller.focusGroup('next')
+  expect(fake.activeGroup).toBe(only)
+  expect(fake.focused).toEqual(['welcome'])
+
+  fake.clear()
+  expect(() => controller.focusGroup('previous')).not.toThrow()
+  controller.dispose()
+})

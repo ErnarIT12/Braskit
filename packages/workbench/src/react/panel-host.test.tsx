@@ -162,3 +162,31 @@ test('a placeholder whose own params are damaged still renders and can be closed
   render(withI18n(<UnavailablePanel api={fakeApi('u3')} params={'garbage'} />))
   expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
 })
+
+test('the panel can take focus, and does when dockview moves focus to it', () => {
+  let willFocus: Parameters<PanelApiLike['onWillFocus']>[0] | undefined
+  const api: PanelApiLike = {
+    ...fakeApi('p1'),
+    onWillFocus(listener) {
+      willFocus = listener
+      return { dispose: () => void (willFocus = undefined) }
+    },
+  }
+  const def = definePanel({
+    type: 'hello',
+    title: () => 'Hello',
+    icon: () => null,
+    params: z.object({}),
+    component: () => <p>Hello</p>,
+  })
+  const { container, unmount } = render(withI18n(<PanelHost def={def} api={api} params={{}} />))
+  const host = container.querySelector<HTMLElement>('[data-panel-type="hello"]')
+
+  expect(host?.tabIndex).toBe(-1)
+  expect(document.activeElement).not.toBe(host)
+  act(() => willFocus?.({} as never))
+  expect(document.activeElement).toBe(host)
+
+  unmount()
+  expect(willFocus).toBeUndefined()
+})
