@@ -53,7 +53,7 @@ export type FakeGroup = {
   panels: FakePanel[]
   activePanel: FakePanel | undefined
   element: { getRootNode(): unknown }
-  api: { isVisible: boolean; location: { type: 'grid' | 'popout' } }
+  api: { isVisible: boolean; location: { type: 'grid' | 'floating' | 'popout' } }
 }
 
 export type FakePopout = { id: string; group: FakeGroup; window: { document: Document } }
@@ -93,6 +93,16 @@ export class FakeDockview {
   }
   getPanel(id: string): FakePanel | undefined {
     return this.panels.find((panel) => panel.id === id)
+  }
+  /** Settles once the windows of the last fromJSON are open; the fake opens them at once. */
+  get popoutRestorationPromise(): Promise<void> {
+    return Promise.resolve()
+  }
+  get width(): number {
+    return 800
+  }
+  get height(): number {
+    return 600
   }
   getPopouts(): FakePopout[] {
     return [...this.popouts]
@@ -235,6 +245,18 @@ export class FakeDockview {
         orientation: 'HORIZONTAL',
       },
       panels,
+      ...(this.popouts.length === 0
+        ? {}
+        : {
+            popoutGroups: this.popouts.map((popout) => ({
+              data: {
+                id: popout.group.id,
+                views: popout.group.panels.map((panel) => panel.id),
+              },
+              gridReferenceGroup: popout.group.id,
+              position: { left: 100, top: 100, width: 640, height: 480 },
+            })),
+          }),
       ...(this.activeGroup ? { activeGroup: this.activeGroup.id } : {}),
     }
     return json as unknown as SerializedDockview
@@ -243,14 +265,16 @@ export class FakeDockview {
   fromJSON(data: SerializedDockview): void {
     this.fromJSONCalls.push(data)
     this.clear()
-    const failure = this.failNextFromJSON ?? this.failFromJSON
-    this.failNextFromJSON = undefined
-    if (failure) throw failure
     const leaves = (
       data.grid.root as unknown as {
         data: Array<{ data: { id: string; views: string[]; activeView?: string } }>
       }
     ).data
+    // An empty layout is how the controller clears dockview, so injected failures spare it.
+    const isEmpty = leaves.length === 0 && (data.popoutGroups ?? []).length === 0
+    const failure = this.failNextFromJSON ?? this.failFromJSON
+    if (!isEmpty) this.failNextFromJSON = undefined
+    if (failure && !isEmpty) throw failure
     try {
       for (const leaf of leaves) {
         const group = this.newGroup()
@@ -298,11 +322,15 @@ export class FakeDockview {
     if (!group) throw new Error('No group to pop out')
     const popout: FakePopout = { id: group.id, group, window: { document } }
     this.popouts.push(popout)
+    group.api.location = { type: 'popout' }
+    this.changed()
     this.popoutAdded.fire(popout)
     return popout
   }
   closePopout(popout: FakePopout): void {
     this.popouts = this.popouts.filter((candidate) => candidate !== popout)
+    popout.group.api.location = { type: 'grid' }
+    this.changed()
     this.popoutRemoved.fire(popout)
   }
 

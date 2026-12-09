@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { injectCsp, PRODUCTION_CSP } from './csp.ts'
+import popoutHtml from '../public/popout.html?raw'
 test('places the production policy before other head elements', () => {
   expect(injectCsp('<head><title>Braskit</title></head>')).toBe(
     '<head><meta http-equiv="Content-Security-Policy" content="' +
@@ -31,3 +32,10 @@ test('requires a head tag', () =>
   expect(() => injectCsp('<body></body>')).toThrow('Missing <head> tag for CSP injection'))
 test('escapes the policy attribute', () =>
   expect(injectCsp('<head>', 'a&"b')).toContain('content="a&amp;&quot;b"'))
+
+test('the page for popout windows carries the production policy and runs no scripts', () => {
+  const meta = popoutHtml.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"/)
+  expect(meta?.[1]).toBe(PRODUCTION_CSP)
+  expect(popoutHtml).not.toMatch(/<script/i)
+  expect(popoutHtml).not.toMatch(/\son[a-z]+=/i)
+})

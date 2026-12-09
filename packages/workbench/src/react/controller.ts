@@ -1,6 +1,6 @@
 import type { Timers } from '@braskit/contracts'
 import type { TFunction } from '@braskit/i18n'
-import type { DockviewApi } from 'dockview-react'
+import type { DockviewApi, Orientation, SerializedDockview } from 'dockview-react'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { WorkbenchApi } from '../commands.ts'
 import { LAYOUT_VERSION, sanitizeLayout, type LayoutEnvelope } from '../layout.ts'
@@ -38,6 +38,10 @@ export type ControllerDeps = {
 }
 
 const LAYOUT_SAVE_DELAY_MS = 300
+/** The page a popout window starts from; the web client serves it next to its main page. */
+const POPOUT_URL = '/popout.html'
+/** How long saving waits for the windows of a restored layout to open. */
+const POPOUT_RESTORE_TIMEOUT_MS = 10_000
 
 function reportWriteError(what: string): (error: unknown) => void {
   return (error) => console.error(`Cannot save ${what}`, error)
@@ -76,13 +80,103 @@ export function createWorkbenchController(
     }
   }
   function saveLayout(): void {
-    if (layoutWritable && !disposed) layoutWriter.schedule(envelope())
+    if (layoutWritable && !disposed && !unloading && !holdingSaves)
+      layoutWriter.schedule(envelope())
+  }
+
+  // Dockview opens the windows of a restored layout one after another, and lists a window in
+  // toJSON() only once it is open. A layout written before that would lose the windows for good,
+  // so nothing is written while they open, and one save follows when they are all open or have
+  // failed to, or when the time is up.
+  let holdingSaves = false
+  let holdGeneration = 0
+  let holdTimer: unknown
+  // The layout whose windows are opening, complete: while they open, dockview's own
+  // serialization lacks the ones that are not open yet.
+  let heldLayout: SerializedDockview | undefined
+  function holdSaves(dockview: SerializedDockview): void {
+    holdGeneration++
+    holdingSaves = true
+    heldLayout = dockview
+    deps.timers.clearTimeout(holdTimer)
+  }
+  /** The generation moves on, so a wait that was started earlier can never act again. */
+  function releaseSaves(save: boolean): void {
+    holdGeneration++
+    holdingSaves = false
+    heldLayout = undefined
+    deps.timers.clearTimeout(holdTimer)
+    if (save) saveLayout()
+  }
+  function saveOnceWindowsAreOpen(): void {
+    const generation = holdGeneration
+    const done = () => {
+      if (generation === holdGeneration && holdingSaves && !disposed) releaseSaves(true)
+    }
+    holdTimer = deps.timers.setTimeout(done, POPOUT_RESTORE_TIMEOUT_MS)
+    api.popoutRestorationPromise.then(done, done)
+  }
+  /** Loads a layout into dockview; the saves that dockview's own changes trigger wait for its windows. */
+  function loadDockview(dockview: SerializedDockview): void {
+    const hasWindows = (dockview.popoutGroups?.length ?? 0) > 0
+    // Dockview drops the windows of the layout it had; a layout without windows ends the wait,
+    // and whoever loads it saves.
+    if (hasWindows) holdSaves(dockview)
+    else releaseSaves(false)
+    try {
+      api.fromJSON(structuredClone(dockview))
+    } catch (error) {
+      if (hasWindows) releaseSaves(false)
+      throw error
+    }
+    if (hasWindows) saveOnceWindowsAreOpen()
+  }
+
+  // The windows of a page close with it, and dockview reports each of them as a change: a layout
+  // saved after that would have lost them. The layout is saved while they are still open, and
+  // saving stays off for a moment, in case the page was kept open after all.
+  const UNLOAD_GRACE_MS = 1000
+  let unloading = false
+  let unloadTimer: unknown
+  function onBeforeUnload(): void {
+    if (!layoutWritable || disposed || holdingSaves) return
+    layoutWriter.schedule(envelope())
+    void layoutWriter.flush().catch(reportWriteError('the layout'))
+    unloading = true
+    deps.timers.clearTimeout(unloadTimer)
+    unloadTimer = deps.timers.setTimeout(() => {
+      unloading = false
+      saveLayout()
+    }, UNLOAD_GRACE_MS)
+  }
+  // Registered while capturing so that it runs before the listeners of dockview, which closes
+  // the windows.
+  const pageWindow = typeof window === 'undefined' ? undefined : window
+
+  /**
+   * Empties dockview. Its clear() leaves the windows of a layout that are still opening in place,
+   * and they would open over what is built next; loading an empty layout cancels them. It is done
+   * every time, not only while saving is held: the wait may be over (timed out) with windows
+   * still pending, and the cost is one more load.
+   */
+  function clearDockview(): void {
+    releaseSaves(false)
+    api.fromJSON({
+      grid: {
+        root: { type: 'branch', data: [] },
+        width: api.width,
+        height: api.height,
+        // The enum is only a type here, so the string of the serialized form is cast.
+        orientation: 'HORIZONTAL' as Orientation,
+      },
+      panels: {},
+    })
   }
 
   function applyBuiltin(id: string): void {
     const preset = deps.presets.find((candidate) => candidate.id === id)
     if (!preset) throw new Error(`Unknown layout preset: ${id}`)
-    api.clear()
+    clearDockview()
     preset.build(builder)
     lastPreset = id
   }
@@ -116,6 +210,7 @@ export function createWorkbenchController(
 
   async function restore(): Promise<void> {
     layoutSubscription = api.onDidLayoutChange(saveLayout)
+    pageWindow?.addEventListener('beforeunload', onBeforeUnload, { capture: true })
     const [layoutRead, presetsRead] = await Promise.all([read('layout.main'), read('presets')])
     if (disposed) return
 
@@ -135,7 +230,7 @@ export function createWorkbenchController(
       const restored = restoreLayout(layoutRead, deps.registry)
       if (restored.kind === 'layout') {
         try {
-          api.fromJSON(structuredClone(restored.layout.dockview))
+          loadDockview(restored.layout.dockview)
           lastPreset = restored.layout.preset
           if (restored.unavailable.length > 0)
             deps.onNotice({
@@ -202,13 +297,14 @@ export function createWorkbenchController(
     const saved = userPresets.getState().find((preset) => preset.id === id)
     if (!saved) return
     const { layout, unavailable } = sanitizeLayout(saved.layout, deps.registry)
-    const previous = api.toJSON()
+    // While windows open, what dockview serializes lacks the ones that are not open yet.
+    const previous = heldLayout ?? api.toJSON()
     try {
-      api.fromJSON(structuredClone(layout.dockview))
+      loadDockview(layout.dockview)
     } catch {
       // Dockview empties itself when it refuses a layout, so the layout that was shown returns.
       api.clear()
-      api.fromJSON(previous)
+      loadDockview(previous)
       deps.onNotice({ kind: 'layout_restore_failed', detail: 'invalid' })
       return
     }
@@ -222,7 +318,9 @@ export function createWorkbenchController(
   }
 
   function flush(): Promise<void> {
-    return Promise.all([layoutWriter.flush(), presetsWriter.flush()]).then(() => undefined)
+    // While the windows of a restored layout open, the stored layout is the complete one.
+    const layout = holdingSaves ? Promise.resolve() : layoutWriter.flush()
+    return Promise.all([layout, presetsWriter.flush()]).then(() => undefined)
   }
 
   return {
@@ -234,6 +332,9 @@ export function createWorkbenchController(
       if (disposed) return
       disposed = true
       layoutSubscription?.dispose()
+      pageWindow?.removeEventListener('beforeunload', onBeforeUnload, { capture: true })
+      deps.timers.clearTimeout(unloadTimer)
+      deps.timers.clearTimeout(holdTimer)
       void flush().catch(reportWriteError('the layout'))
     },
     openPalette: () => deps.ui.openPalette(),
@@ -292,6 +393,12 @@ export function createWorkbenchController(
         }
       }
     },
-    popoutActiveGroup() {},
+    popoutActiveGroup() {
+      const group = api.activeGroup
+      if (!group || group.api.location.type === 'popout') return
+      api.addPopoutGroup(group, { popoutUrl: POPOUT_URL }).catch((error: unknown) => {
+        console.error('Cannot open the window', error)
+      })
+    },
   }
 }
