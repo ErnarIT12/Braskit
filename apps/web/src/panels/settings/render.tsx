@@ -43,7 +43,7 @@ export function renderSettings(
   )
   const setUserPresets = vi.fn()
   const i18n = createI18n(options.language ?? 'en')
-  workbench.current = {
+  const context = {
     api: {},
     platform: 'windows',
     settings,
@@ -56,10 +56,12 @@ export function renderSettings(
     presets: { builtin: [], user: options.presets ?? [] },
     setUserPresets,
   }
+  workbench.current = context
   const connection = createStore<ConnectionState>(() => ({ status: 'connecting', attempt: 1 }))
   const session = { connection } as unknown as ClientSession
   const Panel = settingsPanel.component
-  const result = render(
+  // A new element each time, so that rendering it again reaches the panel.
+  const tree = () => (
     <AppProviders i18n={i18n} session={session}>
       <Appearance settings={settings} i18n={i18n} />
       <Panel
@@ -67,7 +69,13 @@ export function renderSettings(
         panelId="settings"
         api={{ setTitle() {}, close() {}, updateParams() {} }}
       />
-    </AppProviders>,
+    </AppProviders>
   )
-  return { ...result, settings, written, i18n, setUserPresets }
+  const result = render(tree())
+  /** The saved layouts change under the panel, as when one is saved from the palette. */
+  function changePresets(presets: readonly UserPreset[]) {
+    context.presets = { builtin: [], user: presets }
+    result.rerender(tree())
+  }
+  return { ...result, settings, written, i18n, setUserPresets, changePresets }
 }

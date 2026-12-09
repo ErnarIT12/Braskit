@@ -132,7 +132,19 @@
         "empty": "No saved layouts yet. Arrange the panels and run “Save layout as preset…” from the command palette.",
         "nameLabel": "Layout name",
         "removeTitle": "Remove “{{name}}”?",
-        "removeHint": "The saved layout is deleted. The panels that are open now stay as they are."
+        "removeHint": "The saved layout is deleted. The panels that are open now stay as they are.",
+        "import": "Import…",
+        "export": "Export",
+        "importLabel": "Import layouts from a file",
+        "imported_one": "Imported {{count}} layout.",
+        "imported_other": "Imported {{count}} layouts.",
+        "importedNone": "The file has no layouts.",
+        "importErrors": {
+          "tooLarge": "The file is larger than 1 MB.",
+          "unreadable": "The file could not be read.",
+          "notJson": "The file is not valid JSON.",
+          "invalid": "The file does not contain Braskit layouts."
+        }
       }
     }
   },

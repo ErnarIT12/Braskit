@@ -25,6 +25,9 @@ const row = (command: string) =>
 const change = (command: string) => within(row(command)).getByRole('button', { name: /^Change/ })
 const overrides = (settings: ReturnType<typeof renderSettings>['settings']) =>
   settings.getState().keybindings
+/** What the section announces: the live region inside the area of the shortcuts. */
+const status = () =>
+  within(screen.getByRole('region', { name: 'Keyboard shortcuts' })).getByRole('status').textContent
 const PALETTE = 'workbench.palette'
 const RESET = 'workbench.resetLayout'
 
@@ -46,13 +49,13 @@ test('is a table of commands and shortcuts with headers', () => {
 test('records the next key press as the shortcut of the command', async () => {
   const { settings, written } = renderSettings()
   await userEvent.click(change(RESET))
-  expect(screen.getByRole('status').textContent).toContain('Press the new shortcut')
+  expect(status()).toContain('Press the new shortcut')
   await userEvent.keyboard('{Control>}{Shift>}L{/Shift}{/Control}')
 
   expect(overrides(settings)).toEqual([{ command: RESET, key: 'Ctrl+Shift+L' }])
   expect(written).toHaveBeenCalled()
   expect(within(row(RESET)).getByText('Ctrl+Shift+L')).toBeTruthy()
-  expect(screen.getByRole('status').textContent).toContain('Ctrl+Shift+L')
+  expect(status()).toContain('Ctrl+Shift+L')
   // It is over: the next press is nobody's business here.
   workbenchListener.mockClear()
   await userEvent.keyboard('{Control>}M{/Control}')
@@ -84,7 +87,7 @@ test('Escape cancels the recording and nothing else sees it', async () => {
   expect(workbenchListener).not.toHaveBeenCalled()
   expect(overrides(settings)).toEqual([])
   expect(written).not.toHaveBeenCalled()
-  expect(screen.getByRole('status').textContent).toBe('')
+  expect(status()).toBe('')
   // Not recording any more.
   fireEvent.keyDown(document.body, { key: 'k', code: 'KeyK', ctrlKey: true })
   expect(workbenchListener).toHaveBeenCalled()
@@ -100,7 +103,7 @@ test.each([
   await userEvent.click(change(RESET))
   fireEvent.keyDown(change(RESET), init)
   expect(overrides(settings)).toEqual([])
-  expect(screen.getByRole('status').textContent).toContain('Press the new shortcut')
+  expect(status()).toContain('Press the new shortcut')
   fireEvent.keyDown(change(RESET), { key: 'l', code: 'KeyL', ctrlKey: true })
   expect(overrides(settings)).toEqual([{ command: RESET, key: 'Ctrl+L' }])
 })
