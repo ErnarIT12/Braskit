@@ -1,3 +1,5 @@
+<img src="docs/assets/logo.svg" alt="Braskit" height="96" />
+
 # Braskit
 
 Arrange your workspace. Watch your agents work.
