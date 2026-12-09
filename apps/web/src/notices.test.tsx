@@ -56,3 +56,31 @@ test('a notice goes away when it is dismissed, and the others stay', async () =>
     'layout_restore_failed',
   ])
 })
+
+test('reasons are shown in the language of the interface, and panel types as they are', () => {
+  const i18n = createI18n('ru')
+  render(
+    <I18nextProvider i18n={i18n}>
+      <Notices
+        notices={[
+          settings,
+          { kind: 'layout_restore_failed', detail: 'newer_version' },
+          { kind: 'panels_unavailable', detail: 'chat, review' },
+          { kind: 'layout_restore_failed', detail: 'something_new' },
+        ]}
+        onDismiss={() => {}}
+      />
+    </I18nextProvider>,
+  )
+  const [damaged, newer, panels, unknown] = screen.getAllByTestId('notice')
+  expect(damaged!.textContent).toContain(i18n.t('shell.notice.reason.corrupt'))
+  expect(newer!.textContent).toContain(i18n.t('shell.notice.reason.newer_version'))
+  expect(panels!.textContent).toContain('chat, review')
+  // A code that this version does not know is not shown: it would be English text in the middle.
+  expect(unknown!.textContent).toBe(
+    i18n.t('shell.notice.layout_restore_failed') + i18n.t('shell.notice.dismiss'),
+  )
+  for (const notice of [damaged!, newer!])
+    expect(notice.textContent).not.toMatch(/corrupt|newer_version/)
+  expect(i18n.t('shell.notice.reason.corrupt')).not.toBe('The saved data is damaged.')
+})
