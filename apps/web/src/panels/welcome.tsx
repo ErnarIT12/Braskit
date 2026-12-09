@@ -1,4 +1,4 @@
-import { Button, Kbd } from '@braskit/ui'
+import { BraskitMark, Button, Kbd } from '@braskit/ui'
 import { definePanel, formatChord } from '@braskit/workbench'
 import { useWorkbench } from '@braskit/workbench/react'
 import { HouseIcon } from 'lucide-react'
@@ -23,7 +23,10 @@ function Welcome() {
       data-testid="panel-welcome"
     >
       <div className="flex flex-col gap-(--bk-space-2)">
-        <h1 className="text-2xl font-bold">{t('app.name')}</h1>
+        <h1 className="flex items-center gap-(--bk-space-2) text-2xl font-bold">
+          <BraskitMark className="text-accent" size={32} />
+          {t('app.name')}
+        </h1>
         <p className="text-sm text-muted">
           {t('panel.welcome.connection')}:{' '}
           <span data-testid="welcome-connection" data-status={connection.status}>

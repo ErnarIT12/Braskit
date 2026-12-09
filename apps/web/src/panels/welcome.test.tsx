@@ -49,6 +49,13 @@ test('shows the name of the application and the state of the connection', () => 
   expect(status.textContent).toBe('Connecting…')
 })
 
+test('shows the mark of the application in the heading', () => {
+  setup()
+  const mark = screen.getByRole('heading', { level: 1 }).querySelector('svg')
+  expect(mark?.getAttribute('viewBox')).toBe('0 0 512 512')
+  expect(mark?.getAttribute('aria-hidden')).toBe('true')
+})
+
 test('lists the main shortcuts from the real bindings', () => {
   setup()
   expect(within(row('workbench.palette')).getByText('Ctrl+K')).toBeTruthy()
