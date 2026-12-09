@@ -18,8 +18,11 @@
     "@braskit/i18n": "workspace:*",
     "@braskit/ui": "workspace:*",
     "@braskit/workbench": "workspace:*",
+    "i18next": "catalog:",
     "react": "catalog:",
-    "react-dom": "catalog:"
+    "react-dom": "catalog:",
+    "react-i18next": "catalog:",
+    "zustand": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/vite": "catalog:",
