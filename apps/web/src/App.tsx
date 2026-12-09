@@ -1,67 +1,102 @@
 import type { BraskitBridge } from '@braskit/contracts'
-import { useEffect, useMemo, useState } from 'react'
-import { createEndpointResolver } from './endpoint.ts'
-import { openConnection, type ConnectionState } from './connection.ts'
+import { Button } from '@braskit/ui'
+import { Workbench, useWorkbench, type WorkbenchNotice } from '@braskit/workbench/react'
+import { useCallback, useMemo, useState, type ReactElement } from 'react'
+import { useTranslation } from 'react-i18next'
+import { useStore } from 'zustand'
+import { windowTimers, type Bootstrapped } from './bootstrap.ts'
+import { Notices, type AppNotice } from './Notices.tsx'
+import { panelRegistry } from './panels/index.ts'
+import { appPresets, DEFAULT_PRESET } from './presets.ts'
+import { AppProviders, useSession } from './providers.tsx'
+import { StatusBar } from './StatusBar.tsx'
+
 declare global {
   interface Window {
     // Present only in the desktop app, where its preload script defines it.
     braskit?: BraskitBridge
   }
 }
-const labels = {
-  connecting: 'Connecting…',
-  connected: 'Connected',
-  incompatible: 'Incompatible server',
-  unauthorized: 'Unauthorized',
-  failed: 'Connection failed',
-  closed: 'Disconnected',
-}
-function readEndpoint() {
-  const { pathname, search, hash } = window.location
-  return createEndpointResolver({
-    location: { search, hash },
-    sessionStorage: window.sessionStorage,
-    replaceHash: () => window.history.replaceState(window.history.state, '', pathname + search),
-    envUrl: import.meta.env.VITE_BRASKIT_SERVER_URL,
-    bridge: window.braskit,
-  })({ attempt: 1, refresh: false }).then(
-    (endpoint) => ({ ok: true as const, ...endpoint }),
-    (error: unknown) => ({
-      ok: false as const,
-      error: error instanceof Error ? error.message : 'Cannot find the Braskit server',
-    }),
+
+export type AppProps = Bootstrapped & { bridge?: BraskitBridge | undefined }
+
+const timers = windowTimers(window)
+const NO_COMMANDS: never[] = []
+
+/** Shown instead of the workbench when the server turns this client away. */
+function Blocked(props: { reason: 'unauthorized' | 'incompatible'; supported: readonly number[] }) {
+  const { t } = useTranslation()
+  const session = useSession()
+  return (
+    <main
+      className="grid h-full place-content-center justify-items-start gap-(--bk-space-4) p-(--bk-space-5)"
+      data-testid="connection-blocked"
+      data-reason={props.reason}
+    >
+      <h1 className="text-2xl font-bold">{t(`shell.${props.reason}.title`)}</h1>
+      <p className="max-w-prose text-muted">
+        {props.reason === 'unauthorized'
+          ? t('shell.unauthorized.hint')
+          : t('shell.incompatible.hint', {
+              versions: props.supported.join(', ') || t('shell.incompatible.unknownVersions'),
+            })}
+      </p>
+      <Button onClick={() => session.reconnectNow()}>{t('common.retry')}</Button>
+    </main>
   )
 }
-export function App() {
-  const endpoint = useMemo(readEndpoint, [])
-  const [state, setState] = useState<ConnectionState>({ status: 'connecting' })
-  useEffect(() => {
-    let mounted = true
-    let close: (() => void) | undefined
-    void endpoint.then((resolved) => {
-      if (!mounted) return
-      if (resolved.ok) close = openConnection(resolved, setState)
-      else setState({ status: 'failed', message: resolved.error })
-    })
-    return () => {
-      mounted = false
-      close?.()
-    }
-  }, [endpoint])
+
+/** The status bar needs the workbench to open the server panel, so it sits inside it. */
+function WorkbenchStatusBar() {
+  const { api } = useWorkbench()
+  return <StatusBar onOpenServer={() => api.openPanel('server')} />
+}
+
+function Shell(props: AppProps) {
+  const { session, storage, settings, platform, bridge } = props
+  const connection = useStore(session.connection)
+  const [notices, setNotices] = useState<readonly AppNotice[]>(props.notices)
+  const services = useMemo(() => ({ session, ...(bridge ? { bridge } : {}) }), [session, bridge])
+  const onNotice = useCallback(
+    (notice: WorkbenchNotice) => setNotices((current) => [...current, notice]),
+    [],
+  )
+  const dismiss = useCallback(
+    (notice: AppNotice) => setNotices((current) => current.filter((item) => item !== notice)),
+    [],
+  )
   return (
-    <main>
-      <section data-state={state.status}>
-        <h1>Braskit</h1>
-        <div role="status" aria-live="polite" aria-atomic="true">
-          <h2 data-testid="connection-status">{labels[state.status]}</h2>
-          {state.status === 'connected' && (
-            <p data-testid="server-info">
-              {state.server.name} {state.server.version} · protocol {state.protocol}
-            </p>
-          )}
-          {'message' in state && <p data-testid="connection-detail">{state.message}</p>}
-        </div>
-      </section>
-    </main>
+    <div className="h-dvh bg-bg text-fg">
+      {connection.status === 'unauthorized' || connection.status === 'incompatible' ? (
+        <Blocked
+          reason={connection.status}
+          supported={connection.status === 'incompatible' ? connection.supported : []}
+        />
+      ) : (
+        <Workbench
+          registry={panelRegistry}
+          commands={NO_COMMANDS}
+          presets={appPresets}
+          defaultPresetId={DEFAULT_PRESET}
+          storage={storage}
+          settings={settings}
+          services={services}
+          platform={platform}
+          timers={timers}
+          onNotice={onNotice}
+        >
+          <Notices notices={notices} onDismiss={dismiss} />
+          <WorkbenchStatusBar />
+        </Workbench>
+      )}
+    </div>
+  )
+}
+
+export function App(props: AppProps): ReactElement {
+  return (
+    <AppProviders i18n={props.i18n} session={props.session}>
+      <Shell {...props} />
+    </AppProviders>
   )
 }

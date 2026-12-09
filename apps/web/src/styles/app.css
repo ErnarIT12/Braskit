@@ -1,46 +1,13 @@
 @import 'tailwindcss';
 @import '@braskit/ui/styles.css';
+@import '@braskit/workbench/dockview-theme.css';
 @source '../../../../packages/ui/src';
+@source '../../../../packages/workbench/src';
 
-/*
- * The connection screen. Every selector is scoped to it, so that components keep their own
- * paragraphs and headings, and layered, so that utility classes still win.
- */
-@layer components {
-  main:has(> section[data-state]) {
-    min-height: 100vh;
-    display: grid;
-    place-items: center;
-  }
-  main > section[data-state] {
-    width: min(30rem, 80vw);
-    border-inline-start: 3px solid var(--bk-color-muted);
-    padding-inline-start: 1.5rem;
-
-    &[data-state='connected'] {
-      border-color: var(--bk-color-ok);
-    }
-    &[data-state='incompatible'] {
-      border-color: var(--bk-color-warn);
-    }
-    &[data-state='failed'] {
-      border-color: var(--bk-color-error);
-    }
-    h1 {
-      font-size: 1rem;
-      font-weight: 700;
-      color: var(--bk-color-muted);
-    }
-    h2 {
-      font-size: clamp(1.75rem, 5vw, 3rem);
-      font-weight: 700;
-      margin-block: 0.5rem;
-    }
-    p {
-      font-family: var(--font-mono);
-      color: var(--bk-color-muted);
-      margin-block: 1em;
-      overflow-wrap: anywhere;
-    }
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
   }
 }
