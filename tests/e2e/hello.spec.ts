@@ -2,18 +2,12 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { createRequire } from 'node:module'
-import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
-
-// Outside Electron, the "electron" package exports the path of its executable.
-const electronBinary = createRequire(import.meta.url)('electron') as string
-const desktopMain = fileURLToPath(new URL('../../apps/desktop/out/main/index.js', import.meta.url))
-const serverMain = fileURLToPath(new URL('../../apps/server/src/main.ts', import.meta.url))
+import { expect, test } from '@playwright/test'
+import { CONNECTED, isPortOpen, launchDesktop } from './support.ts'
 
 // The part of the page these tests use. They are compiled without the DOM types.
 type PageGlobals = {
@@ -21,31 +15,8 @@ type PageGlobals = {
   braskit: { storage: { set(key: string, value: unknown): Promise<void> } }
 }
 
-// A profile of its own also keeps the single-instance lock apart from a running Braskit.
-function launchDesktop(home: string, userData: string): Promise<ElectronApplication> {
-  return electron.launch({
-    executablePath: electronBinary,
-    args: [desktopMain],
-    env: {
-      ...process.env,
-      BRASKIT_HOME: home,
-      BRASKIT_USER_DATA_DIR: userData,
-      BRASKIT_WEB_URL: '',
-    },
-  })
-}
-
-function isPortOpen(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = connect({ host: '127.0.0.1', port })
-    const settle = (open: boolean) => {
-      socket.destroy()
-      resolve(open)
-    }
-    socket.once('connect', () => settle(true))
-    socket.once('error', () => settle(false))
-  })
-}
+const serverMain = fileURLToPath(new URL('../../apps/server/src/main.ts', import.meta.url))
+const elapsed = (since: number) => Math.round(performance.now() - since)
 
 test('desktop window connects through its bridge and cleans up on exit', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'braskit-e2e-'))
@@ -53,13 +24,19 @@ test('desktop window connects through its bridge and cleans up on exit', async (
   // Does not exist yet: the app has to create it.
   const userData = join(temporary, 'user-data')
   const serverInfo = join(home, 'server.json')
+  const launchedAt = performance.now()
   const app = await launchDesktop(home, userData)
   let closed = false
   try {
     const page = await app.firstWindow()
     // Also shows that the permission handlers let the page reach the loopback WebSocket.
-    const connected = page.locator('section[data-state="connected"]')
+    const connected = page.locator(CONNECTED)
     await expect(connected).toBeVisible({ timeout: 20_000 })
+    // A measurement, not a check: this run also has to start a server of its own.
+    console.log(`Cold start to a connected workbench: ${elapsed(launchedAt)} ms`)
+    // The server panel is part of the default layout and shows what the server answered.
+    await expect(page.getByTestId('server-version')).toHaveText(/^\d+\.\d+\.\d+/)
+    await expect(page.getByTestId('server-protocol')).toHaveText('1')
     // Neither the server address nor the token is part of the page URL.
     expect(page.url()).toBe('braskit://app/index.html')
     await page.reload()
@@ -143,6 +120,7 @@ test('desktop app uses a running server and leaves it running on exit', async ()
   try {
     // The ready line comes after server.json is written.
     await once(createInterface({ input: server.stdout }), 'line')
+    const launchedAt = performance.now()
     const app = await launchDesktop(home, join(temporary, 'user-data'))
     // On Windows, app.process() is a shell in between, and killing it would leave the app.
     const pid = await app.evaluate(() => process.pid)
@@ -151,7 +129,11 @@ test('desktop app uses a running server and leaves it running on exit', async ()
       if (launched.exitCode === null) process.kill(pid)
     }
     const page = await app.firstWindow()
-    await expect(page.locator('section[data-state="connected"]')).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator(CONNECTED)).toBeVisible({ timeout: 20_000 })
+    // A measurement, not a check: the budget for a ready interface with a server running is 2 s.
+    console.log(`Start with a running server to a connected workbench: ${elapsed(launchedAt)} ms`)
+    await expect(page.getByTestId('server-version')).toHaveText(/^\d+\.\d+\.\d+/)
+    await expect(page.getByTestId('server-protocol')).toHaveText('1')
     // Not awaited: an app that fails to quit would hang here instead of failing the test.
     void app.close().catch(() => {})
     await expect.poll(() => launched.exitCode, { timeout: 10_000 }).toBe(0)
