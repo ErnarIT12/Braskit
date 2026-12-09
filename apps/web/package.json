@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@braskit/client-core": "workspace:*",
     "@braskit/contracts": "workspace:*",
     "@braskit/i18n": "workspace:*",
     "@braskit/ui": "workspace:*",
