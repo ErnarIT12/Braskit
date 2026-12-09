@@ -1,0 +1,77 @@
+import { Button, Kbd } from '@braskit/ui'
+import { definePanel, formatChord } from '@braskit/workbench'
+import { useWorkbench } from '@braskit/workbench/react'
+import { HouseIcon } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { z } from 'zod'
+import { useConnection } from '../providers.tsx'
+
+/** The commands the panel advertises, in this order. */
+const SHORTCUT_COMMANDS = [
+  'workbench.palette',
+  'workbench.focusNextGroup',
+  'workbench.applyPreset.1',
+] as const
+
+function Welcome() {
+  const { t } = useTranslation()
+  const connection = useConnection()
+  const { api, commands, keybindings, platform } = useWorkbench()
+  return (
+    <div
+      className="flex h-full flex-col gap-(--bk-space-5) overflow-auto p-(--bk-space-5)"
+      data-testid="panel-welcome"
+    >
+      <div className="flex flex-col gap-(--bk-space-2)">
+        <h1 className="text-2xl font-bold">{t('app.name')}</h1>
+        <p className="text-sm text-muted">
+          {t('panel.welcome.connection')}:{' '}
+          <span data-testid="welcome-connection" data-status={connection.status}>
+            {t(`connection.${connection.status}`)}
+          </span>
+        </p>
+      </div>
+      <section className="flex flex-col gap-(--bk-space-3)">
+        <h2 className="text-sm font-semibold text-muted">{t('panel.welcome.shortcuts')}</h2>
+        <ul className="flex flex-col gap-(--bk-space-2)">
+          {SHORTCUT_COMMANDS.map((id) => {
+            const command = commands.find((candidate) => candidate.id === id)
+            if (!command) return null
+            const chords = keybindings.bindings.filter((binding) => binding.command === id)
+            return (
+              <li
+                key={id}
+                className="flex flex-wrap items-center gap-(--bk-space-3)"
+                data-command={id}
+              >
+                <span className="min-w-48 text-sm">{command.title(t)}</span>
+                {chords.length > 0 ? (
+                  chords.map((binding) => (
+                    <Kbd key={formatChord(binding.chord, platform)}>
+                      {formatChord(binding.chord, platform)}
+                    </Kbd>
+                  ))
+                ) : (
+                  <span className="text-xs text-muted">{t('panel.welcome.noShortcut')}</span>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      </section>
+      <div>
+        <Button variant="secondary" onClick={() => api.openPalette()}>
+          {t('panel.welcome.openPalette')}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+export const welcomePanel = definePanel({
+  type: 'welcome',
+  title: (t) => t('panel.welcome.title'),
+  icon: HouseIcon,
+  component: Welcome,
+  params: z.object({}),
+})
