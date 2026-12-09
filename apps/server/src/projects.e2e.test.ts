@@ -239,3 +239,46 @@ test('refuses a second server on the same data directory', async () => {
   const { client } = await connect()
   expect((await watch(client)).snapshot).toEqual({ items: [] })
 })
+
+test('waits for a running inspection before it releases the database', async () => {
+  const path = await folder()
+  const inspect = inspectProjectHandler.run.bind(inspectProjectHandler)
+  const entered = Promise.withResolvers<void>()
+  const cancelled = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const order: string[] = []
+  let cancelledWhenResumed: boolean | undefined
+  const run = vi
+    .spyOn(inspectProjectHandler, 'run')
+    .mockImplementationOnce(async (payload, context) => {
+      context.cancel.onCancel(() => cancelled.resolve())
+      entered.resolve()
+      await gate.promise
+      cancelledWhenResumed = context.cancel.cancelled
+      order.push('inspection finished')
+      return inspect(payload, context)
+    })
+  try {
+    const { client } = await connect()
+    await client.call(addProject, command({ path }))
+    await entered.promise
+    const closing = server.close().then(() => order.push('server closed'))
+    // The server asked the inspection to stop and now waits for it.
+    await cancelled.promise
+    gate.resolve()
+    await closing
+    expect(order).toEqual(['inspection finished', 'server closed'])
+    expect(cancelledWhenResumed).toBe(true)
+
+    server = await startServer({ home, version: '0' })
+    const after = await connect()
+    // The outcome reached the database before it closed: nothing is left to write off.
+    expect((await watch(after.client)).snapshot.items).toMatchObject([
+      { inspection: { status: 'ok' } },
+    ])
+    expect(run).toHaveBeenCalledTimes(1)
+  } finally {
+    gate.resolve()
+    run.mockRestore()
+  }
+})
