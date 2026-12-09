@@ -385,6 +385,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@braskit/client-core':
+        specifier: workspace:*
+        version: link:../../packages/client-core
       '@braskit/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
