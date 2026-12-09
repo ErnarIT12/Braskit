@@ -95,7 +95,7 @@ function Shell(props: AppProps) {
 
 export function App(props: AppProps): ReactElement {
   return (
-    <AppProviders i18n={props.i18n} session={props.session}>
+    <AppProviders i18n={props.i18n} session={props.session} bridge={props.bridge}>
       <Shell {...props} />
     </AppProviders>
   )

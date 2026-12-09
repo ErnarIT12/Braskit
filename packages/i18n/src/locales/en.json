@@ -91,7 +91,10 @@
         "missing": "Folder not found",
         "not_directory": "Not a folder",
         "error": "Cannot be checked"
-      }
+      },
+      "add": "Add project…",
+      "pathLabel": "Folder path",
+      "pathPlaceholder": "Absolute path of a folder on the server"
     }
   },
   "command": {
@@ -105,7 +108,8 @@
       "popoutGroup": "Move group to a new window"
     },
     "projects": {
-      "open": "Open projects"
+      "open": "Open projects",
+      "add": "Add project…"
     }
   },
   "shell": {
@@ -143,5 +147,10 @@
       "focus": "Focus"
     },
     "startupFailed": "Braskit could not start."
+  },
+  "projects": {
+    "errors": {
+      "unknown": "The server could not do that."
+    }
   }
 }

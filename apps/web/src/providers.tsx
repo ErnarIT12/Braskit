@@ -1,4 +1,5 @@
 import type { ClientSession, ConnectionState } from '@braskit/client-core'
+import type { BraskitBridge } from '@braskit/contracts'
 import type { i18n } from '@braskit/i18n'
 import {
   createContext,
@@ -15,7 +16,11 @@ import { createStore, type StoreApi } from 'zustand/vanilla'
 /** What the server panel shows beyond the current state: how often and why the link broke. */
 export type ConnectionDiagnostics = { reconnects: number; lastReason: string | null }
 
-type Context = { session: ClientSession; diagnostics: StoreApi<ConnectionDiagnostics> }
+type Context = {
+  session: ClientSession
+  bridge: BraskitBridge | undefined
+  diagnostics: StoreApi<ConnectionDiagnostics>
+}
 /** The session starts before the first render, so the first retries may already have happened. */
 function diagnosticsOf(state: ConnectionState): ConnectionDiagnostics {
   return state.status === 'reconnecting'
@@ -28,17 +33,20 @@ const SessionContext = createContext<Context | null>(null)
 export function AppProviders(props: {
   i18n: i18n
   session: ClientSession
+  /** Present only in the desktop app. */
+  bridge?: BraskitBridge | undefined
   children: ReactNode
 }): ReactElement {
-  const { session } = props
+  const { session, bridge } = props
   const value = useMemo<Context>(
     () => ({
       session,
+      bridge,
       diagnostics: createStore<ConnectionDiagnostics>(() =>
         diagnosticsOf(session.connection.getState()),
       ),
     }),
-    [session],
+    [session, bridge],
   )
   useEffect(() => {
     // A retry between the first render and this effect has not been seen by the subscription.
@@ -69,6 +77,11 @@ function useAppContext(): Context {
 
 export function useSession(): ClientSession {
   return useAppContext().session
+}
+
+/** The desktop bridge; undefined in a browser. */
+export function useBridge(): BraskitBridge | undefined {
+  return useAppContext().bridge
 }
 
 export function useConnection(): ConnectionState {

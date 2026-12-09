@@ -1,9 +1,11 @@
 import { projectsTopic, type Project } from '@braskit/contracts'
-import { cn } from '@braskit/ui'
+import { Button, cn } from '@braskit/ui'
 import { useMemo, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from 'zustand'
 import { useSession } from '../../providers.tsx'
+import { AddProject } from './AddProject.tsx'
+import { requestAddProject } from './add-request.ts'
 import { ProjectRow } from './ProjectRow.tsx'
 
 /** By name without regard to case, by the rules of the interface language. */
@@ -31,6 +33,7 @@ export function ProjectsPanel(): ReactElement {
   const stale = collection.status === 'stale'
   return (
     <div className="flex h-full flex-col overflow-auto" data-testid="panel-projects">
+      <AddProject />
       {stale && (
         <p
           className="border-b border-border bg-surface px-(--bk-space-4) py-(--bk-space-1) text-xs text-warn"
@@ -46,9 +49,15 @@ export function ProjectsPanel(): ReactElement {
         </p>
       )}
       {collection.status !== 'loading' && projects.length === 0 && (
-        <p className="p-(--bk-space-4) text-sm text-muted" data-testid="projects-empty">
-          {t('panel.projects.empty')}
-        </p>
+        <div
+          className="flex flex-col items-start gap-(--bk-space-3) p-(--bk-space-4)"
+          data-testid="projects-empty"
+        >
+          <p className="text-sm text-muted">{t('panel.projects.empty')}</p>
+          <Button variant="secondary" onClick={requestAddProject}>
+            {t('common.add')}
+          </Button>
+        </div>
       )}
       <ul
         className={cn('flex flex-col', stale && 'opacity-60')}

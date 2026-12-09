@@ -27,7 +27,7 @@ test('sorts with the rules of the interface language', () => {
     project('00000000-0000-4000-8000-000000000002', '\u0436\u0443\u043a'),
     project('00000000-0000-4000-8000-000000000003', '\u0451\u043b\u043a\u0430'),
   ])
-  renderProjects(session, 'ru')
+  renderProjects(session, { language: 'ru' })
   expect(names()).toEqual(['\u0451\u043b\u043a\u0430', '\u0436\u0443\u043a', '\u044f\u043c\u0430'])
 })
 
