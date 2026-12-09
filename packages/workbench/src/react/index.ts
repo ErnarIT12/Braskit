@@ -4,6 +4,7 @@ export {
   type WorkbenchController,
   type WorkbenchNotice,
 } from './controller.ts'
+export { applyAppearance } from './appearance.ts'
 export { createDockviewLayoutBuilder } from './layout-builder.ts'
 export { restoreLayout, restorePresets } from './restore.ts'
 export {
