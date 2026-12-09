@@ -71,3 +71,9 @@ test('the reconnect button asks the session to reconnect now', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
   expect(reconnectNow).toHaveBeenCalledTimes(1)
 })
+
+test('the server panel counts a retry that happened before it was shown', () => {
+  setup({ status: 'reconnecting', attempt: 2, retryAt: 9, reason: 'Connection failed' })
+  expect(screen.getByTestId('server-attempts').textContent).toBe('2')
+  expect(screen.getByTestId('server-reason').textContent).toBe('Connection failed')
+})
