@@ -581,3 +581,129 @@ test('the position and size of a saved window reach dockview as they were saved'
   expect(fake.fromJSONCalls[0]).toHaveProperty('popoutGroups', popoutGroups)
   controller.dispose()
 })
+
+/** A saved layout with one panel in the grid and one in a window. */
+function savedWithWindow() {
+  const source = new FakeDockview()
+  source.addPanel({ id: 'welcome', component: 'welcome' })
+  const server = source.addPanel({
+    id: 'server',
+    component: 'server',
+    position: { referencePanel: 'welcome', direction: 'right' },
+  })
+  source.openPopout({} as Document, server.group)
+  return { version: 1, preset: 'standard', workspaceId: 'main', dockview: source.toJSON() }
+}
+const withWindow = () => ({ 'layout.main': { kind: 'value' as const, value: savedWithWindow() } })
+const windowOpensAfter = (ms: number) => (fake: FakeDockview) => void (fake.popoutOpenDelayMs = ms)
+
+test('nothing is written while the windows of a restored layout open, and the layout then keeps them', async () => {
+  const { fake, storage, controller } = setup(withWindow())
+  windowOpensAfter(500)(fake)
+  await controller.start()
+  expect(fake.popouts).toHaveLength(0)
+
+  await vi.advanceTimersByTimeAsync(300)
+  await controller.flush()
+  expect(storage.keysWritten()).toEqual([])
+
+  await vi.advanceTimersByTimeAsync(200)
+  expect(fake.popouts).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(savedPopouts(storage)).toHaveLength(1)
+  controller.dispose()
+})
+
+test('leaving the page while the windows open writes nothing', async () => {
+  const win = stubWindow()
+  const { fake, storage, controller } = setup(withWindow())
+  windowOpensAfter(500)(fake)
+  await controller.start()
+
+  win.fire('beforeunload')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(storage.keysWritten()).toEqual([])
+  controller.dispose()
+  vi.unstubAllGlobals()
+})
+
+test('a change made while the windows open is saved after them, together with them', async () => {
+  const { fake, storage, controller } = setup(withWindow())
+  windowOpensAfter(500)(fake)
+  await controller.start()
+
+  controller.openPanel('note')
+  await vi.advanceTimersByTimeAsync(400)
+  expect(storage.keysWritten()).toEqual([])
+
+  await vi.advanceTimersByTimeAsync(100 + 300)
+  const saved = storage.read('layout.main') as {
+    dockview: { popoutGroups?: unknown[]; panels: Record<string, unknown> }
+  }
+  expect(saved.dockview.popoutGroups).toHaveLength(1)
+  expect(Object.keys(saved.dockview.panels)).toContain('note')
+  controller.dispose()
+})
+
+test('a window that fails to open leaves its group in the saved grid', async () => {
+  const { fake, storage, controller } = setup(withWindow())
+  fake.popoutRestoration = 'reject'
+  windowOpensAfter(500)(fake)
+  await controller.start()
+
+  await vi.advanceTimersByTimeAsync(500 + 300)
+  const saved = storage.read('layout.main') as {
+    dockview: { popoutGroups?: unknown[]; panels: Record<string, unknown> }
+  }
+  expect(saved.dockview.popoutGroups).toBeUndefined()
+  expect(Object.keys(saved.dockview.panels).sort()).toEqual(['server', 'welcome'])
+  controller.dispose()
+})
+
+test('saving resumes after ten seconds when the windows never settle', async () => {
+  const { fake, storage, controller } = setup(withWindow())
+  fake.popoutRestoration = 'hang'
+  await controller.start()
+
+  await vi.advanceTimersByTimeAsync(9_999)
+  await controller.flush()
+  controller.openPanel('note')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(storage.keysWritten()).toEqual([])
+
+  await vi.advanceTimersByTimeAsync(1 + 300)
+  expect(storage.keysWritten()).toEqual(['layout.main'])
+  controller.dispose()
+})
+
+test('a restored layout without windows is not written back', async () => {
+  const { storage, controller } = setup({
+    'layout.main': { kind: 'value', value: savedLayout('welcome') },
+  })
+  await controller.start()
+  await vi.advanceTimersByTimeAsync(1_000)
+  await controller.flush()
+  expect(storage.keysWritten()).toEqual([])
+  controller.dispose()
+})
+
+test('flushing while the windows of an applied layout open writes nothing', async () => {
+  const preset = {
+    id: crypto.randomUUID(),
+    name: 'Mine',
+    layout: savedWithWindow(),
+    createdAt: new Date().toISOString(),
+  }
+  const { fake, storage, controller } = setup({
+    'layout.main': { kind: 'value', value: savedLayout('welcome') },
+    presets: { kind: 'value', value: [preset] },
+  })
+  await controller.start()
+  windowOpensAfter(500)(fake)
+  controller.openPanel('note')
+  controller.applyPreset(preset.id)
+
+  await controller.flush()
+  expect(storage.keysWritten()).toEqual([])
+  controller.dispose()
+})

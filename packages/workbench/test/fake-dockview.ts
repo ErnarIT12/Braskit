@@ -1,8 +1,6 @@
 // An in-memory stand-in for the parts of DockviewApi that the workbench uses. The real dockview
 // needs layout boxes that jsdom does not compute, so the controller is tested against this and
 // the real library is covered by the end-to-end tests.
-import type { StorageRead } from '@braskit/contracts'
-import { vi } from 'vitest'
 import type { DockviewApi, IDockviewPanelProps, SerializedDockview } from 'dockview-react'
 import {
   createElement,
@@ -94,9 +92,19 @@ export class FakeDockview {
   getPanel(id: string): FakePanel | undefined {
     return this.panels.find((panel) => panel.id === id)
   }
-  /** Settles once the windows of the last fromJSON are open; the fake opens them at once. */
+  /**
+   * What happens to the windows of a layout given to fromJSON, which dockview opens later:
+   * they open, their group falls back into the grid, or they never settle.
+   */
+  popoutRestoration: 'open' | 'reject' | 'hang' = 'open'
+  /** The first window of a restored layout opens after this time, the next ones 100 ms apart. */
+  popoutOpenDelayMs = 0
+  private restoration: Promise<void> = Promise.resolve()
+  private readonly restorationTimers = new Set<ReturnType<typeof setTimeout>>()
+
+  /** Settles once every window of the last fromJSON has opened or failed to. */
   get popoutRestorationPromise(): Promise<void> {
-    return Promise.resolve()
+    return this.restoration
   }
   get width(): number {
     return 800
@@ -212,6 +220,10 @@ export class FakeDockview {
   }
 
   clear(): void {
+    for (const handle of this.restorationTimers) clearTimeout(handle)
+    this.restorationTimers.clear()
+    this.restoration = Promise.resolve()
+    for (const popout of this.popouts) this.closePopout(popout)
     this.groups = []
     this.activeGroup = undefined
     this.changed()
@@ -230,15 +242,17 @@ export class FakeDockview {
       grid: {
         root: {
           type: 'branch',
-          data: this.groups.map((group) => ({
-            type: 'leaf',
-            size: 100,
-            data: {
-              id: group.id,
-              views: group.panels.map((panel) => panel.id),
-              ...(group.activePanel ? { activeView: group.activePanel.id } : {}),
-            },
-          })),
+          data: this.groups
+            .filter((group) => group.api.location.type !== 'popout')
+            .map((group) => ({
+              type: 'leaf',
+              size: 100,
+              data: {
+                id: group.id,
+                views: group.panels.map((panel) => panel.id),
+                ...(group.activePanel ? { activeView: group.activePanel.id } : {}),
+              },
+            })),
         },
         width: 800,
         height: 600,
@@ -296,7 +310,45 @@ export class FakeDockview {
       throw error
     }
     this.activeGroup = this.groups.find((group) => group.id === data.activeGroup) ?? this.groups[0]
+    this.restorePopouts(data)
     this.changed()
+  }
+
+  /** Opens the windows of the layout later, one after the other, as dockview does. */
+  private restorePopouts(data: SerializedDockview): void {
+    const entries = (data.popoutGroups ?? []) as unknown as Array<{
+      data: { views: string[] }
+    }>
+    this.restoration = Promise.all(
+      entries.map(
+        (entry, index) =>
+          new Promise<void>((resolve) => {
+            if (this.popoutRestoration === 'hang') return
+            const handle = setTimeout(
+              () => {
+                this.restorationTimers.delete(handle)
+                const group = this.newGroup()
+                for (const viewId of entry.data.views) {
+                  const state = data.panels[viewId]
+                  if (state)
+                    this.makePanel(group, {
+                      id: state.id,
+                      component: state.contentComponent ?? '',
+                      ...(state.params ? { params: state.params as Record<string, unknown> } : {}),
+                      ...(state.title === undefined ? {} : { title: state.title }),
+                    })
+                }
+                // A window that fails to open leaves its group in the grid.
+                if (this.popoutRestoration === 'open') this.openPopout({} as Document, group)
+                else this.changed()
+                resolve()
+              },
+              this.popoutOpenDelayMs + index * 100,
+            )
+            this.restorationTimers.add(handle)
+          }),
+      ),
+    ).then(() => undefined)
   }
 
   activateNext(): void {
@@ -401,65 +453,5 @@ function useFake(props: FakeReactProps, rerender: () => void): FakeDockview {
   return fake
 }
 
-/** A ClientStorage that keeps values in memory and records the order of writes. */
-export function createMemoryStorage(initial: Record<string, StorageRead> = {}) {
-  const values = new Map<string, StorageRead>(Object.entries(initial))
-  const storage = {
-    writes: [] as Array<[string, unknown]>,
-    /** Keys whose writes reject. */
-    failing: new Set<string>(),
-    /** Keys whose reads reject. */
-    unreadable: new Set<string>(),
-    get(key: string): Promise<StorageRead> {
-      if (storage.unreadable.has(key)) return Promise.reject(new Error('unreadable'))
-      return Promise.resolve(values.get(key) ?? { kind: 'missing' })
-    },
-    set(key: string, value: unknown): Promise<void> {
-      if (storage.failing.has(key)) return Promise.reject(new Error('disk full'))
-      storage.writes.push([key, value])
-      values.set(key, { kind: 'value', value })
-      return Promise.resolve()
-    },
-    /** What is stored under the key, or undefined. */
-    read(key: string): unknown {
-      const stored = values.get(key)
-      return stored?.kind === 'value' ? stored.value : undefined
-    },
-    keysWritten: () => storage.writes.map(([key]) => key),
-  }
-  return storage
-}
-
-/**
- * Fake timers that Testing Library recognises: it only advances them for its own waits when a
- * global named `jest` says so.
- */
-export function useFakeTimersForUi(): () => void {
-  vi.useFakeTimers()
-  vi.stubGlobal('jest', { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) })
-  return () => {
-    vi.unstubAllGlobals()
-    vi.useRealTimers()
-  }
-}
-
-/** Counts the listeners of the given types that are still attached to the targets. */
-export function trackListeners(targets: EventTarget[], types: readonly string[]) {
-  let active = 0
-  const spies = targets.flatMap((target) => {
-    // The target's own methods: jsdom's window is not an instance of Node's EventTarget.
-    const add = target.addEventListener.bind(target)
-    const remove = target.removeEventListener.bind(target)
-    return [
-      vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
-        if (types.includes(type)) active++
-        add(type, listener, options)
-      }),
-      vi.spyOn(target, 'removeEventListener').mockImplementation((type, listener, options) => {
-        if (types.includes(type)) active--
-        remove(type, listener, options)
-      }),
-    ]
-  })
-  return { active: () => active, restore: () => spies.forEach((spy) => spy.mockRestore()) }
-}
+// Kept apart so that this file stays within the length limit; tests import everything from here.
+export { createMemoryStorage, trackListeners, useFakeTimersForUi } from './helpers.ts'
