@@ -8,6 +8,27 @@ export type FileStorage = {
   flush(): Promise<void>
 }
 let sequence = 0
+// Windows refuses a rename while another program, such as a virus scanner, has the file open.
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(from, to)
+      return
+    } catch (error) {
+      if (
+        process.platform !== 'win32' ||
+        attempt >= 5 ||
+        !(
+          error instanceof Error &&
+          'code' in error &&
+          ['EPERM', 'EACCES', 'EBUSY'].includes(String(error.code))
+        )
+      )
+        throw error
+      await delay(20 * (attempt + 1))
+    }
+  }
+}
 export function createFileStorage(dir: string): FileStorage {
   const pending = new Map<string, Promise<void>>()
   async function enqueue<T>(key: string, action: () => Promise<T>): Promise<T> {
@@ -39,7 +60,7 @@ export function createFileStorage(dir: string): FileStorage {
         try {
           return { kind: 'value', value: JSON.parse(raw) }
         } catch {
-          await rename(file, join(dir, key + '.corrupt-' + Date.now() + '.json'))
+          await renameWithRetry(file, join(dir, key + '.corrupt-' + Date.now() + '.json'))
           return { kind: 'corrupt' }
         }
       }),
@@ -54,24 +75,7 @@ export function createFileStorage(dir: string): FileStorage {
           tmp = file + '.' + process.pid + '-' + sequence++ + '.tmp'
         try {
           await writeFile(tmp, raw, { flag: 'wx', mode: 0o600 })
-          for (let attempt = 0; ; attempt++) {
-            try {
-              await rename(tmp, file)
-              break
-            } catch (error) {
-              if (
-                process.platform !== 'win32' ||
-                attempt >= 5 ||
-                !(
-                  error instanceof Error &&
-                  'code' in error &&
-                  ['EPERM', 'EACCES', 'EBUSY'].includes(String(error.code))
-                )
-              )
-                throw error
-              await delay(20 * (attempt + 1))
-            }
-          }
+          await renameWithRetry(tmp, file)
         } finally {
           await rm(tmp, { force: true })
         }
