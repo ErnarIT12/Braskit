@@ -94,7 +94,8 @@
       },
       "add": "Add project…",
       "pathLabel": "Folder path",
-      "pathPlaceholder": "Absolute path of a folder on the server"
+      "pathPlaceholder": "Absolute path of a folder on the server",
+      "nameLabel": "Project name"
     }
   },
   "command": {

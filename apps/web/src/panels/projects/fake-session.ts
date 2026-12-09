@@ -4,7 +4,11 @@ import { vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 
 type Patch = { topic: string; change: { upsert?: Project[]; remove?: string[] } }
-type Handler = (def: { name: string }, input: unknown) => Promise<unknown>
+type Handler = (
+  def: { name: string },
+  input: unknown,
+  server: { confirm(change: Patch['change']): void },
+) => Promise<unknown>
 
 export const NOW = '2026-12-09T10:00:00.000Z'
 
@@ -53,6 +57,12 @@ export function fakeProjectsSession(
     session: { id: 's', scopes: ['read', 'write'] },
   }))
   const calls: Array<{ name: string; input: unknown }> = []
+  /** What the server confirmed: the change is part of the collection from now on. */
+  function confirm(change: Patch['change']) {
+    for (const item of change.upsert ?? []) base.set(item.id, item)
+    for (const id of change.remove ?? []) base.delete(id)
+    publish()
+  }
   const dispatch = vi.fn(
     async (
       def: DomainCommandDef<unknown, unknown>,
@@ -64,7 +74,8 @@ export function fakeProjectsSession(
       publish()
       calls.push({ name: def.name, input })
       try {
-        return await (options.handler?.(def, input) ?? Promise.resolve({ position: 1 }))
+        return await (options.handler?.(def, input, { confirm }) ??
+          Promise.resolve({ position: 1 }))
       } finally {
         for (const layer of added) layers.delete(layer)
         publish()
@@ -83,11 +94,6 @@ export function fakeProjectsSession(
     connection,
     dispatch,
     calls,
-    /** What the server confirmed: the change is part of the collection from now on. */
-    confirm(change: Patch['change']) {
-      for (const item of change.upsert ?? []) base.set(item.id, item)
-      for (const id of change.remove ?? []) base.delete(id)
-      publish()
-    },
+    confirm,
   }
 }
