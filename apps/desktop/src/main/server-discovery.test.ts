@@ -334,3 +334,70 @@ test.each(['ws://127.0.0.1:4000/ws', 'ws://localhost:4000/ws', 'ws://[::1]:4000/
     expect(deps.spawn).not.toHaveBeenCalled()
   },
 )
+
+const turn = () => new Promise((done) => setImmediate(done))
+
+test('stops its own server once, however many times it is asked', async () => {
+  const { world, manager } = fakeWorld()
+  await manager.ensure()
+  const { stop } = world.spawned[0]!.process
+  const stopped = Promise.withResolvers<void>()
+  vi.mocked(stop).mockImplementation(() => stopped.promise)
+  const stopping = [manager.stopOwned(), manager.stopOwned()]
+  await turn()
+  stopped.resolve()
+  await Promise.all(stopping)
+  await manager.stopOwned()
+  expect(stop).toHaveBeenCalledTimes(1)
+})
+
+test('refuses to hand out a server that is being stopped, and to start another', async () => {
+  const { world, deps, manager } = fakeWorld()
+  await manager.ensure()
+  const stopped = Promise.withResolvers<void>()
+  vi.mocked(world.spawned[0]!.process.stop).mockImplementation(() => stopped.promise)
+  const stopping = manager.stopOwned()
+  await expect(manager.ensure()).rejects.toThrow('Server manager is stopping')
+  await expect(manager.ensure({ refresh: true })).rejects.toThrow('Server manager is stopping')
+  // The process is gone, but the app is still on its way out: nothing may replace it.
+  world.spawned[0]!.exit()
+  stopped.resolve()
+  await stopping
+  await expect(manager.ensure()).rejects.toThrow('Server manager is stopping')
+  expect(deps.spawn).toHaveBeenCalledTimes(1)
+})
+
+test('does not probe a published server when asked to stop while reading its file', async () => {
+  const published = info(4000)
+  const { world, deps, manager } = fakeWorld(published)
+  // The server is dead, so a probe would only run into its timeout.
+  const read = Promise.withResolvers<ServerInfo | null>()
+  deps.readInfo.mockImplementationOnce(() => read.promise)
+  const ensuring = manager.ensure()
+  const refused = expect(ensuring).rejects.toThrow('Server manager is stopping')
+  await turn()
+  expect(deps.readInfo).toHaveBeenCalledTimes(1)
+  const stopping = manager.stopOwned()
+  read.resolve(world.published!)
+  await stopping
+  await refused
+  expect(deps.probe).not.toHaveBeenCalled()
+  expect(deps.spawn).not.toHaveBeenCalled()
+})
+
+test('does not start a server when asked to stop while looking for one', async () => {
+  const published = info(4000)
+  const { deps, manager } = fakeWorld(published)
+  const answer = Promise.withResolvers<boolean>()
+  deps.probe.mockImplementationOnce(() => answer.promise)
+  const ensuring = manager.ensure()
+  const refused = expect(ensuring).rejects.toThrow('Server manager is stopping')
+  await turn()
+  expect(deps.probe).toHaveBeenCalledTimes(1)
+  const stopping = manager.stopOwned()
+  // Nobody answers for the file, which would make the manager start a server of its own.
+  answer.resolve(false)
+  await stopping
+  await refused
+  expect(deps.spawn).not.toHaveBeenCalled()
+})
