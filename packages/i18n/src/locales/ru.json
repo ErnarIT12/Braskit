@@ -101,6 +101,17 @@
       "refresh": "Проверить заново",
       "removeTitle": "Удалить «{{name}}»?",
       "removeHint": "Проект исчезнет только из Braskit. Папка на диске останется."
+    },
+    "settings": {
+      "title": "Настройки",
+      "appearance": {
+        "title": "Внешний вид",
+        "theme": "Тема",
+        "density": "Плотность"
+      },
+      "language": {
+        "title": "Язык"
+      }
     }
   },
   "command": {
@@ -116,6 +127,9 @@
     "projects": {
       "open": "Открыть проекты",
       "add": "Добавить проект…"
+    },
+    "settings": {
+      "open": "Открыть настройки"
     }
   },
   "shell": {

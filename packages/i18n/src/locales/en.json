@@ -99,6 +99,17 @@
       "refresh": "Check again",
       "removeTitle": "Remove “{{name}}”?",
       "removeHint": "The project is only removed from Braskit. The folder stays on disk."
+    },
+    "settings": {
+      "title": "Settings",
+      "appearance": {
+        "title": "Appearance",
+        "theme": "Theme",
+        "density": "Density"
+      },
+      "language": {
+        "title": "Language"
+      }
     }
   },
   "command": {
@@ -114,6 +125,9 @@
     "projects": {
       "open": "Open projects",
       "add": "Add project…"
+    },
+    "settings": {
+      "open": "Open settings"
     }
   },
   "shell": {
