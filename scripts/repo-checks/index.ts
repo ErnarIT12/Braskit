@@ -5,6 +5,7 @@ import { checkBoundaries, RULES } from './boundaries.ts'
 import { checkFileLength } from './file-length.ts'
 import allowlist from './file-length-allowlist.json' with { type: 'json' }
 import { checkColors } from './colors.ts'
+import { checkBranding } from './branding.ts'
 import { checkLanguage } from './language.ts'
 import { checkLinks } from './links.ts'
 import { checkTailwind } from './tailwind.ts'
@@ -15,6 +16,7 @@ const violations = [
   ...checkBoundaries(loadWorkspacePackages(root), RULES),
   ...checkFileLength(files, allowlist),
   ...checkColors(files),
+  ...checkBranding(files),
   ...checkTailwind(files),
   ...checkI18n(files),
   ...checkLanguage(files),
