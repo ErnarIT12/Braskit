@@ -985,3 +985,24 @@ test('a wait for windows that was replaced cannot end the wait of the layout tha
   expect(storage.writes.filter(([key]) => key === 'layout.main')).toHaveLength(1)
   controller.dispose()
 })
+
+test('a saved layout that dockview refuses while windows open does not cost the windows', async () => {
+  const refused = userPreset(savedLayout('welcome'))
+  const { fake, storage, notices, controller } = setup({
+    ...withWindow(),
+    presets: { kind: 'value', value: [refused] },
+  })
+  windowOpensAfter(500)(fake)
+  await controller.start()
+
+  fake.failNextFromJSON = new Error('refused')
+  controller.applyPreset(refused.id)
+  expect(notices).toEqual([{ kind: 'layout_restore_failed', detail: 'invalid' }])
+
+  // The layout that comes back is the one that was loaded, windows included, not what dockview
+  // could serialize while they were still opening.
+  await vi.advanceTimersByTimeAsync(500 + 300)
+  expect(fake.popouts).toHaveLength(1)
+  expect(savedPopouts(storage)).toHaveLength(1)
+  controller.dispose()
+})
