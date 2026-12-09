@@ -1,5 +1,7 @@
+import { Button } from '@braskit/ui'
 import type { DockviewPanelApi } from 'dockview-react'
-import { useMemo, type ReactElement } from 'react'
+import { Component, useMemo, type ErrorInfo, type ReactElement, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { AnyPanelDef, PanelHostApi } from '../panels.ts'
 
 /** The part of the dockview panel api that a hosted panel depends on. */
@@ -14,6 +16,61 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function CrashedPanel({ reload }: { reload(): void }): ReactElement {
+  const { t } = useTranslation()
+  return (
+    <div
+      role="alert"
+      className="grid place-content-center justify-items-start gap-(--bk-space-3) p-(--bk-space-4) text-sm"
+      data-testid="panel-crashed"
+    >
+      <p className="font-semibold text-error">{t('workbench.panel.crashed')}</p>
+      <Button variant="secondary" onClick={reload}>
+        {t('workbench.panel.reload')}
+      </Button>
+    </div>
+  )
+}
+
+type BoundaryState = { failed: boolean; attempt: number }
+
+/** Keeps a failing panel from taking down its neighbours and offers to mount it again. */
+class PanelBoundary extends Component<{ panelType: string; children: ReactNode }, BoundaryState> {
+  override state: BoundaryState = { failed: false, attempt: 0 }
+
+  static getDerivedStateFromError(): Partial<BoundaryState> {
+    return { failed: true }
+  }
+
+  override componentDidCatch(error: unknown, info: ErrorInfo): void {
+    console.error(`Panel "${this.props.panelType}" crashed`, error, info.componentStack)
+  }
+
+  private reload = (): void => {
+    this.setState((state) => ({ failed: false, attempt: state.attempt + 1 }))
+  }
+
+  override render(): ReactNode {
+    if (this.state.failed) return <CrashedPanel reload={this.reload} />
+    // A new key mounts the panel from scratch, so it forgets the state that made it fail.
+    return (
+      <div key={this.state.attempt} className="size-full">
+        {this.props.children}
+      </div>
+    )
+  }
+}
+
+type PanelProps = { def: AnyPanelDef; params: unknown; panelId: string; api: PanelHostApi }
+
+/** Parses inside the boundary, so params that no longer fit the schema crash the panel only. */
+function Panel({ def, params, panelId, api }: PanelProps): ReactElement {
+  // Dockview passes {} to a panel that was saved without params.
+  const parsed = useMemo(() => def.params.parse(params ?? {}), [def, params])
+  const Component = def.component
+  return <Component params={parsed} panelId={panelId} api={api} />
+}
+
 /** Renders a registered panel inside a dockview panel. */
 export function PanelHost({ def, api, params }: PanelHostProps): ReactElement {
   const hostApi = useMemo<PanelHostApi>(
@@ -26,12 +83,11 @@ export function PanelHost({ def, api, params }: PanelHostProps): ReactElement {
     }),
     [api],
   )
-  // Dockview passes {} to a panel that was saved without params.
-  const parsed = useMemo(() => def.params.parse(params ?? {}), [def, params])
-  const Component = def.component
   return (
     <div className="size-full overflow-auto" data-panel-type={def.type}>
-      <Component params={parsed} panelId={api.id} api={hostApi} />
+      <PanelBoundary panelType={def.type}>
+        <Panel def={def} params={params} panelId={api.id} api={hostApi} />
+      </PanelBoundary>
     </div>
   )
 }
