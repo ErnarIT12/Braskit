@@ -207,7 +207,33 @@ export function createWorkbenchController(
     },
     openPalette: () => deps.ui.openPalette(),
     openSavePresetDialog: () => deps.ui.openSavePresetDialog(),
-    openPanel() {},
+    openPanel(type, params) {
+      const resolved = deps.registry.resolve(type, params ?? {})
+      // Panels that need params cannot be opened without them, so there is nothing to do.
+      if (!resolved.ok) return
+      if (!resolved.def.multiInstance) {
+        const open = api.panels.find((panel) => panel.api.component === type)
+        if (open) {
+          open.focus()
+          return
+        }
+      }
+      const reference = api.activeGroup?.activePanel
+      const placement = resolved.def.defaultPlacement
+      builder.addPanel({
+        type,
+        ...(params === undefined ? {} : { params }),
+        ...(reference
+          ? {
+              position: {
+                referencePanel: reference.id,
+                direction:
+                  placement === 'center' ? 'within' : placement === 'bottom' ? 'below' : placement,
+              },
+            }
+          : {}),
+      })
+    },
     applyPreset() {},
     resetLayout() {},
     applyPresetAt() {},

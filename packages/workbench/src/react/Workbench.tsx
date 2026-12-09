@@ -1,12 +1,81 @@
-import { DockviewReact, type IDockviewPanelProps } from 'dockview-react'
-import { useMemo, type FunctionComponent, type ReactElement } from 'react'
+import type { Timers } from '@braskit/contracts'
+import { DockviewReact, type DockviewApi, type IDockviewPanelProps } from 'dockview-react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FunctionComponent,
+  type ReactElement,
+} from 'react'
+import { useTranslation } from 'react-i18next'
+import { useStore } from 'zustand'
+import type { CommandDef, CommandServices, WorkbenchApi } from '../commands.ts'
 import { UNAVAILABLE_PANEL } from '../layout.ts'
+import { resolveKeybindings, type KeybindingDef, type Platform } from '../keybindings.ts'
 import type { PanelRegistry } from '../panels.ts'
+import type { BuiltinPreset, UserPreset } from '../presets.ts'
+import type { ClientStorage } from '../storage.ts'
+import type { createSettingsStore } from '../settings.ts'
+import { builtinCommands, builtinKeybindings } from './builtin-commands.ts'
+import {
+  createWorkbenchController,
+  type WorkbenchController,
+  type WorkbenchNotice,
+} from './controller.ts'
 import { PanelHost } from './PanelHost.tsx'
 import { UnavailablePanel } from './UnavailablePanel.tsx'
 
 export type WorkbenchProps = {
   registry: PanelRegistry
+  commands: readonly CommandDef[]
+  /** Shortcuts of the commands of the application. */
+  keybindings?: readonly KeybindingDef[]
+  presets: readonly BuiltinPreset[]
+  defaultPresetId: string
+  storage: ClientStorage
+  settings: ReturnType<typeof createSettingsStore>
+  services: CommandServices
+  platform: Platform
+  timers: Timers
+  onNotice?(notice: WorkbenchNotice): void
+}
+
+export type WorkbenchContextValue = {
+  api: WorkbenchApi
+  platform: Platform
+  settings: WorkbenchProps['settings']
+  /** Built-in commands, then those of the application, then those of the panels. */
+  commands: readonly CommandDef[]
+  defaultKeybindings: readonly KeybindingDef[]
+  keybindings: ReturnType<typeof resolveKeybindings>
+  presets: { builtin: readonly BuiltinPreset[]; user: readonly UserPreset[] }
+  setUserPresets(next: readonly UserPreset[]): void
+}
+
+const WorkbenchContext = createContext<WorkbenchContextValue | null>(null)
+
+/** For panels and everything else that renders inside the workbench. */
+export function useWorkbench(): WorkbenchContextValue {
+  const value = useContext(WorkbenchContext)
+  if (!value) throw new Error('useWorkbench must be used inside a Workbench')
+  return value
+}
+
+/** The api before dockview is ready: no panel exists yet, so nothing calls it. */
+const INERT_API: WorkbenchApi = {
+  openPanel() {},
+  applyPreset() {},
+  resetLayout() {},
+  openPalette() {},
+  applyPresetAt() {},
+  openSavePresetDialog() {},
+  saveLayoutAsPreset() {},
+  focusGroup() {},
+  popoutActiveGroup() {},
 }
 
 /** One dockview component per registered panel type, plus the placeholder for the rest. */
@@ -28,11 +97,100 @@ function panelComponents(
   ])
 }
 
-export function Workbench({ registry }: WorkbenchProps): ReactElement {
+export function Workbench(props: WorkbenchProps): ReactElement {
+  const { registry, platform } = props
+  const { t } = useTranslation()
+  const settings = useStore(props.settings)
+  // Dockview reports ready once, so the controller reads these through refs and keeps
+  // working with the latest translator and notice handler.
+  const latest = useRef({ t, onNotice: props.onNotice })
+  latest.current = { t, onNotice: props.onNotice }
+  const [controller, setController] = useState<WorkbenchController | null>(null)
+  const [userPresets, setUserPresets] = useState<readonly UserPreset[]>([])
+
   const components = useMemo(() => panelComponents(registry), [registry])
+  const onReady = useCallback(
+    ({ api }: { api: DockviewApi }) =>
+      setController(
+        createWorkbenchController(api, {
+          registry,
+          presets: props.presets,
+          defaultPresetId: props.defaultPresetId,
+          storage: props.storage,
+          timers: props.timers,
+          getT: () => latest.current.t,
+          onNotice: (notice) => latest.current.onNotice?.(notice),
+          ui: { openPalette() {}, openSavePresetDialog() {} },
+        }),
+      ),
+    // The first render's props are the ones dockview's single ready event uses.
+    [],
+  )
+
+  // Starting waits for the commit that puts the controller into the context, so panels that
+  // the restored layout creates can already use it.
+  useEffect(() => {
+    if (!controller) return
+    const unsubscribe = controller.userPresets.subscribe(setUserPresets)
+    const flush = () =>
+      controller.flush().catch((error: unknown) => console.error('Cannot save the layout', error))
+    window.addEventListener('pagehide', flush)
+    controller.start().catch((error: unknown) => console.error('Cannot restore the layout', error))
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      unsubscribe()
+      controller.dispose()
+    }
+  }, [controller])
+
+  const commands = useMemo(
+    () => [
+      ...builtinCommands,
+      ...props.commands,
+      ...registry.list().flatMap((def) => def.commands),
+    ],
+    [props.commands, registry],
+  )
+  const defaultKeybindings = useMemo(
+    () => [
+      ...builtinKeybindings,
+      ...(props.keybindings ?? []),
+      ...registry.list().flatMap((def) => def.keybindings),
+    ],
+    [props.keybindings, registry],
+  )
+  const keybindings = useMemo(
+    () => resolveKeybindings(defaultKeybindings, settings.keybindings, platform),
+    [defaultKeybindings, settings.keybindings, platform],
+  )
+  const value = useMemo<WorkbenchContextValue>(
+    () => ({
+      api: controller ?? INERT_API,
+      platform,
+      settings: props.settings,
+      commands,
+      defaultKeybindings,
+      keybindings,
+      presets: { builtin: props.presets, user: userPresets },
+      setUserPresets: (next) => controller?.setUserPresets(next),
+    }),
+    [
+      controller,
+      platform,
+      props.settings,
+      commands,
+      defaultKeybindings,
+      keybindings,
+      props.presets,
+      userPresets,
+    ],
+  )
+
   return (
-    <div className="size-full" data-testid="workbench">
-      <DockviewReact components={components} onReady={() => {}} />
-    </div>
+    <WorkbenchContext value={value}>
+      <div className="size-full" data-testid="workbench">
+        <DockviewReact components={components} onReady={onReady} />
+      </div>
+    </WorkbenchContext>
   )
 }
