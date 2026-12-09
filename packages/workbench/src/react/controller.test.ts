@@ -1,3 +1,4 @@
+import type { StorageRead } from '@braskit/contracts'
 import { createI18n } from '@braskit/i18n'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { z } from 'zod'
@@ -58,21 +59,37 @@ const timers = {
 }
 const i18n = createI18n('en')
 
-function setup(initial: Parameters<typeof createMemoryStorage>[0] = {}) {
+type Memory = ReturnType<typeof createMemoryStorage>
+/** Ways for a test to get between the controller and the storage or the notices. */
+type Hooks = {
+  get?(key: string, memory: Memory): Promise<StorageRead>
+  set?(key: string, value: unknown, memory: Memory): Promise<void>
+  onNotice?(notice: WorkbenchNotice): void
+}
+
+function setup(initial: Parameters<typeof createMemoryStorage>[0] = {}, hooks: Hooks = {}) {
   const fake = new FakeDockview({
     knownComponents: [...registry.list().map((def) => def.type), 'workbench.unavailable'],
   })
   const storage = createMemoryStorage(initial)
+  const reachable = {
+    get: (key: string) => (hooks.get ? hooks.get(key, storage) : storage.get(key)),
+    set: (key: string, value: unknown) =>
+      hooks.set ? hooks.set(key, value, storage) : storage.set(key, value),
+  }
   const notices: WorkbenchNotice[] = []
   const ui = { openPalette: vi.fn(), openSavePresetDialog: vi.fn() }
   const controller = createWorkbenchController(asDockviewApi(fake), {
     registry,
     presets,
     defaultPresetId: 'standard',
-    storage,
+    storage: reachable,
     timers,
     getT: () => i18n.t,
-    onNotice: (notice) => notices.push(notice),
+    onNotice: (notice) => {
+      notices.push(notice)
+      hooks.onNotice?.(notice)
+    },
     ui,
   })
   return { fake, storage, notices, ui, controller }
@@ -706,4 +723,53 @@ test('flushing while the windows of an applied layout open writes nothing', asyn
   await controller.flush()
   expect(storage.keysWritten()).toEqual([])
   controller.dispose()
+})
+
+const brokenPresets = { presets: { kind: 'value' as const, value: [{ nope: true }] } }
+const presetKeys = (storage: Memory) =>
+  storage.keysWritten().filter((key) => key.startsWith('presets'))
+
+test('unreadable presets are copied aside before any preset is written', async () => {
+  let release!: () => void
+  const copyAllowed = new Promise<void>((resolve) => (release = resolve))
+  const context = setup(brokenPresets, {
+    set: (key, value, memory) =>
+      key === 'presets.unrestored'
+        ? copyAllowed.then(() => memory.set(key, value))
+        : memory.set(key, value),
+    // The handler saves a preset, as an application that reacts to the notice might.
+    onNotice: (notice) => {
+      if (notice.kind === 'presets_restore_failed') context.controller.saveLayoutAsPreset('Mine')
+    },
+  })
+  const started = context.controller.start()
+  await vi.advanceTimersByTimeAsync(0)
+
+  // The copy is still on its way: a preset saved now would replace the stored value first.
+  context.controller.saveLayoutAsPreset('Early')
+  expect(presetKeys(context.storage)).toEqual([])
+
+  release()
+  await started
+  expect(presetKeys(context.storage)).toEqual(['presets.unrestored', 'presets'])
+  expect(context.storage.read('presets.unrestored')).toEqual(brokenPresets.presets.value)
+  expect(context.storage.read('presets')).toHaveLength(1)
+  context.controller.dispose()
+})
+
+test('presets are never written when their copy could not be made', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const context = setup(brokenPresets, {
+    onNotice: (notice) => {
+      if (notice.kind === 'presets_restore_failed') context.controller.saveLayoutAsPreset('Mine')
+    },
+  })
+  context.storage.failing.add('presets.unrestored')
+  await context.controller.start()
+
+  context.controller.saveLayoutAsPreset('Later')
+  expect(presetKeys(context.storage)).toEqual([])
+  expect(context.notices).toEqual([{ kind: 'presets_restore_failed', detail: 'invalid' }])
+  log.mockRestore()
+  context.controller.dispose()
 })
