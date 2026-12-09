@@ -151,3 +151,22 @@ test('without a dockview the only window is the main one', () => {
   const { result } = renderHook(() => useWindowDocuments(null))
   expect(result.current).toEqual([document])
 })
+
+test('a preset shortcut typed into a field inside a shadow root is ignored', () => {
+  const run = vi.fn(() => true)
+  render(<Harness documents={[document]} run={run} />)
+  const host = document.body.appendChild(document.createElement('div'))
+  const input = host.attachShadow({ mode: 'open' }).appendChild(document.createElement('input'))
+  const chord = { key: '1', code: 'Digit1', ctrlKey: true, altKey: true, composed: true }
+
+  // Seen from the document, the target of this event is the host, not the input.
+  const event = keydown(chord)
+  input.dispatchEvent(event)
+  expect(run).not.toHaveBeenCalled()
+  expect(event.defaultPrevented).toBe(false)
+
+  // A global shortcut still works there.
+  input.dispatchEvent(keydown({ key: 'k', code: 'KeyK', ctrlKey: true, composed: true }))
+  expect(run).toHaveBeenCalledWith('workbench.palette')
+  host.remove()
+})
