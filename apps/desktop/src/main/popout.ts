@@ -71,6 +71,7 @@ export function popoutWindowOptions(
   parent: BrowserWindow,
   features: string,
   screen: Pick<Screen, 'getAllDisplays' | 'getPrimaryDisplay'>,
+  icon: string,
 ): BrowserWindowConstructorOptions {
   const { x, y, width, height } = parseWindowFeatures(features)
   // Electron opens a window wherever it is told to, even outside every display.
@@ -85,6 +86,7 @@ export function popoutWindowOptions(
   return {
     ...geometry,
     parent,
+    icon,
     autoHideMenuBar: true,
     // The interface asks for the size of the content. Read as the outer size, it would lose
     // the frame every time a layout is restored.

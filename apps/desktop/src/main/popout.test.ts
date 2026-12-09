@@ -113,6 +113,7 @@ test('shrinks a moved window that is larger than the fallback display', () => {
 })
 
 const parent = {} as BrowserWindow
+const icon = '/app/resources/icon.png'
 function fakeScreen() {
   return {
     getAllDisplays: vi.fn(() => [primary, left]),
@@ -121,6 +122,7 @@ function fakeScreen() {
 }
 const base = {
   parent,
+  icon,
   autoHideMenuBar: true,
   // Without this the size would include the frame, and the content would shrink on each restore.
   useContentSize: true,
@@ -134,23 +136,23 @@ const base = {
 
 test('opens a sandboxed child window without a preload, on a visible display', () => {
   const features = 'popup,left=30000,top=30000,width=400,height=300'
-  const options = popoutWindowOptions(parent, features, fakeScreen())
+  const options = popoutWindowOptions(parent, features, fakeScreen(), icon)
   expect(options).toEqual({ ...base, x: 760, y: 370, ...size })
   expect(options.webPreferences).not.toHaveProperty('preload')
 })
 
 test('passes only the size when no position was asked for', () => {
   const screen = fakeScreen()
-  expect(popoutWindowOptions(parent, 'width=400,height=300', screen)).toEqual({
+  expect(popoutWindowOptions(parent, 'width=400,height=300', screen, icon)).toEqual({
     ...base,
     ...size,
   })
-  expect(popoutWindowOptions(parent, 'left=10', screen)).toEqual(base)
+  expect(popoutWindowOptions(parent, 'left=10', screen, icon)).toEqual(base)
   expect(screen.getAllDisplays).not.toHaveBeenCalled()
 })
 
 test('assumes the default window size when only a position was asked for', () => {
-  expect(popoutWindowOptions(parent, 'left=10,top=20', fakeScreen())).toEqual({
+  expect(popoutWindowOptions(parent, 'left=10,top=20', fakeScreen(), icon)).toEqual({
     ...base,
     x: 10,
     y: 20,

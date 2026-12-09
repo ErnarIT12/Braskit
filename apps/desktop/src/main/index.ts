@@ -5,8 +5,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { resolveHome } from '@braskit/server/home'
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, session } from 'electron'
+import iconIco from '../../resources/icon.ico?asset'
+import iconPng from '../../resources/icon.png?asset'
 import { handleAppProtocol, registerAppScheme } from './app-protocol.ts'
 import { createFileStorage, type FileStorage } from './client-storage.ts'
+import { windowIcon } from './icon.ts'
 import { createFolderPicker, registerIpc } from './ipc.ts'
 import { buildMenuTemplate } from './menu.ts'
 import { popoutWindowOptions } from './popout.ts'
@@ -34,6 +37,9 @@ const LOAD_RETRY_MS = 500
 const LOAD_TIMEOUT_MS = 30_000
 // A sandboxed preload script has to be a single CommonJS file.
 const PRELOAD_PATH = fileURLToPath(new URL('../preload/index.cjs', import.meta.url))
+// electron-vite rewrites each ?asset import to a path from out/main to apps/desktop/resources,
+// which development and a build share. A packaged app has to ship that folder.
+const WINDOW_ICON = windowIcon(process.platform, { ico: iconIco, png: iconPng })
 
 let mainWindow: BrowserWindow | undefined
 let services: { servers: ServerManager; storage: FileStorage } | undefined
@@ -71,6 +77,7 @@ async function openMainWindow(target: WebTarget): Promise<void> {
     width: 1280,
     height: 800,
     show: false,
+    icon: WINDOW_ICON,
     // The development menu stays out of sight until Alt is pressed.
     autoHideMenuBar: true,
     webPreferences: { ...SECURE_WEB_PREFERENCES, preload: PRELOAD_PATH },
@@ -85,7 +92,7 @@ async function openMainWindow(target: WebTarget): Promise<void> {
     isPopoutUrl(target, url)
       ? {
           action: 'allow',
-          overrideBrowserWindowOptions: popoutWindowOptions(window, features, screen),
+          overrideBrowserWindowOptions: popoutWindowOptions(window, features, screen, WINDOW_ICON),
         }
       : { action: 'deny' },
   )
