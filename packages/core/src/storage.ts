@@ -28,5 +28,14 @@ export interface CoreStorage extends ReadModel {
   failEffect(id: number, error: string): void
   listRunningEffects(): OutboxRow[]
   abandonEffect(id: number): void
+  abandonPendingEffects(typePrefix: string): OutboxRow[]
   nextEffectDueAt(): number | null
+}
+const effectTypePrefix = /^[a-z][a-z0-9.]{0,63}$/
+// A prefix names whole dotted namespaces: it has to end with a dot, so 'agent.' never reaches
+// 'agents.x' or 'agentx'. The pattern also keeps out the characters that LIKE treats as wildcards.
+export function parseEffectTypePrefix(prefix: string): string {
+  if (!effectTypePrefix.test(prefix) || !prefix.endsWith('.'))
+    throw Error('Invalid effect type prefix')
+  return prefix
 }

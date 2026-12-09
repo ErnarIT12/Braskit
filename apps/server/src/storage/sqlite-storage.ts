@@ -1,7 +1,13 @@
 import { CollectionName, type Entity } from '@braskit/contracts'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { databaseTime } from './database.ts'
-import { parseListQuery, type CoreStorage, type ListPage, type OutboxRow } from '@braskit/core'
+import {
+  parseEffectTypePrefix,
+  parseListQuery,
+  type CoreStorage,
+  type ListPage,
+  type OutboxRow,
+} from '@braskit/core'
 function encode(value: unknown) {
   return JSON.stringify(value) ?? 'null'
 }
@@ -78,16 +84,20 @@ export function createSqliteStorage(db: DatabaseSync): CoreStorage {
   const fail = db.prepare(
     "UPDATE outbox SET status='failed',last_error=?,updated_at=? WHERE id=? AND status='running'",
   )
+  // Compared as plain text: unlike LIKE, substr() = is case sensitive and has no wildcards.
+  const abandonPending = db.prepare(
+    "UPDATE outbox SET status='abandoned',updated_at=? WHERE status='pending' AND substr(type,1,?)=? RETURNING *",
+  )
   const retry = db.prepare(
     "UPDATE outbox SET status='pending',last_error=?,next_attempt_at=?,updated_at=? WHERE id=? AND status='running'",
   )
-  function runningRow(row: Record<string, unknown>): OutboxRow {
+  function outboxRow(row: Record<string, unknown>, status: OutboxRow['status']): OutboxRow {
     return {
       id: Number(row.id),
       lane: String(row.lane),
       type: String(row.type),
       payload: JSON.parse(String(row.payload)),
-      status: 'running',
+      status,
       attempts: Number(row.attempts),
       nextAttemptAt: Number(row.next_attempt_at),
       lastError: row.last_error === null ? null : String(row.last_error),
@@ -124,10 +134,10 @@ export function createSqliteStorage(db: DatabaseSync): CoreStorage {
     claimEffects({ now, limit }) {
       return claim
         .all(Math.trunc(now), Math.trunc(now), Math.max(0, Math.trunc(limit)))
-        .map(runningRow)
+        .map((row) => outboxRow(row, 'running'))
         .sort((a, b) => a.id - b.id)
     },
-    listRunningEffects: () => running.all().map(runningRow),
+    listRunningEffects: () => running.all().map((row) => outboxRow(row, 'running')),
     nextEffectDueAt() {
       const value = due.get()?.due
       return value == null ? null : Number(value)
@@ -137,6 +147,15 @@ export function createSqliteStorage(db: DatabaseSync): CoreStorage {
     },
     abandonEffect(id) {
       settle.run('abandoned', databaseTime(db), id)
+    },
+    abandonPendingEffects(typePrefix) {
+      const prefix = parseEffectTypePrefix(typePrefix)
+      return transaction(() =>
+        abandonPending
+          .all(databaseTime(db), prefix.length, prefix)
+          .map((row) => outboxRow(row, 'abandoned'))
+          .sort((a, b) => a.id - b.id),
+      )
     },
     failEffect(id, error) {
       fail.run(error, databaseTime(db), id)

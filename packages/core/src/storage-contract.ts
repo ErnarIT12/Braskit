@@ -362,4 +362,103 @@ export const storageContractCases: ReadonlyArray<{
       check(s.nextEffectDueAt() === null && !s.listRunningEffects().length)
     },
   },
+  {
+    name: 'abandons pending effects of one namespace only',
+    run(s) {
+      const types = [
+        ['agent:s1', 'agent.deliver'],
+        ['agent:s1', 'agent.answer'],
+        ['agent:s2', 'agent.deliver'],
+        ['p', 'project.inspect'],
+        ['x1', 'agents.deliver'],
+        ['x2', 'agentx'],
+        ['x3', 'agent'],
+        ['x4', 'Agent.deliver'],
+        ['agent:s1', 'work'],
+      ] as const
+      s.enqueueEffects(
+        types.map(([lane, type], i) => ({ lane, type, payload: { i } })),
+        { now: 10 },
+      )
+      const [running] = s.claimEffects({ now: 10, limit: 1 })
+      check(running?.id === 1 && running.type === 'agent.deliver')
+      const abandoned = s.abandonPendingEffects('agent.')
+      check(abandoned.length === 2)
+      check(abandoned[0]?.id === 2 && abandoned[0].type === 'agent.answer')
+      check(abandoned[1]?.id === 3 && abandoned[1].type === 'agent.deliver')
+      check(abandoned.every((row) => row.status === 'abandoned' && row.attempts === 0))
+      check(abandoned[1]?.lane === 'agent:s2' && JSON.stringify(abandoned[1].payload) === '{"i":2}')
+      check(!s.abandonPendingEffects('agent.').length)
+      check(
+        s
+          .listRunningEffects()
+          .map((row) => row.id)
+          .join() === '1',
+      )
+      const claimed = s.claimEffects({ now: 10, limit: 20 })
+      check(claimed.map((row) => row.id).join() === '4,5,6,7,8')
+      s.completeEffect(1)
+      check(
+        s
+          .claimEffects({ now: 10, limit: 20 })
+          .map((row) => row.id)
+          .join() === '9',
+      )
+      check(!s.abandonPendingEffects('work.').length)
+    },
+  },
+  {
+    name: 'abandons only pending effects and keeps their history',
+    run(s) {
+      s.enqueueEffects(
+        ['a', 'b', 'c', 'd'].map((lane) => ({ lane, type: 'agent.deliver', payload: null })),
+        { now: 10 },
+      )
+      const [done, failed, retried] = s.claimEffects({ now: 10, limit: 3 })
+      check(done && failed && retried)
+      s.completeEffect(done.id)
+      s.failEffect(failed.id, 'broken')
+      s.retryEffect(retried.id, { nextAttemptAt: 50, error: 'again' })
+      const abandoned = s.abandonPendingEffects('agent.')
+      check(abandoned.map((row) => row.id).join() === `${retried.id},4`)
+      const [first] = abandoned
+      check(first?.status === 'abandoned' && first.attempts === 1 && first.lastError === 'again')
+      check(first.nextAttemptAt === 50 && abandoned[1]?.attempts === 0)
+      check(s.nextEffectDueAt() === null && !s.claimEffects({ now: 99, limit: 9 }).length)
+      check(!s.listRunningEffects().length && !s.abandonPendingEffects('agent.').length)
+    },
+  },
+  {
+    name: 'rolls back abandoned effects with their transaction',
+    run(s) {
+      enqueue(s, 'a')
+      s.enqueueEffects([{ lane: 'b', type: 'agent.deliver', payload: null }], { now: 10 })
+      throws(() =>
+        s.transaction(() => {
+          check(s.abandonPendingEffects('agent.').length === 1)
+          throw Error('rollback')
+        }),
+      )
+      check(s.nextEffectDueAt() === 10)
+      check(s.abandonPendingEffects('agent.').length === 1)
+      check(
+        s
+          .claimEffects({ now: 10, limit: 9 })
+          .map((row) => row.type)
+          .join() === 'work',
+      )
+    },
+  },
+  {
+    name: 'validates the effect type prefix',
+    run(s) {
+      s.enqueueEffects([{ lane: 'a', type: 'agent.deliver', payload: null }], { now: 10 })
+      const invalid = ['', 'agent', 'Agent.', 'agent_.', 'agent%.', "agent'.", 'agent .', '.agent.']
+      for (const prefix of [...invalid, '1a.', 'a.b;', 'a'.repeat(64) + '.', 'agenté.'])
+        throws(() => s.abandonPendingEffects(prefix))
+      check(!s.abandonPendingEffects('a'.repeat(63) + '.').length)
+      check(!s.abandonPendingEffects('agent.deliver.').length)
+      check(s.abandonPendingEffects('agent.').length === 1)
+    },
+  },
 ]
