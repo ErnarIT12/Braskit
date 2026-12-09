@@ -1,5 +1,10 @@
 import { CollectionName, type Entity } from '@braskit/contracts'
-import type { CoreStorage, OutboxRow, CommandReceipt } from './storage.ts'
+import {
+  parseEffectTypePrefix,
+  type CoreStorage,
+  type OutboxRow,
+  type CommandReceipt,
+} from './storage.ts'
 import { parseListQuery, type StoredEvent } from './types.ts'
 function copy<T>(value: T): T {
   return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T)
@@ -127,6 +132,17 @@ export function createMemoryStorage(): CoreStorage {
     completeEffect: (id) => change(id, { status: 'done' }),
     failEffect: (id, lastError) => change(id, { status: 'failed', lastError }),
     abandonEffect: (id) => change(id, { status: 'abandoned' }),
+    abandonPendingEffects(typePrefix) {
+      const prefix = parseEffectTypePrefix(typePrefix)
+      const abandoned: OutboxRow[] = []
+      for (const [id, row] of rows)
+        if (row.status === 'pending' && row.type.startsWith(prefix)) {
+          const next: OutboxRow = { ...row, status: 'abandoned' }
+          rows.set(id, next)
+          abandoned.push(next)
+        }
+      return copy(abandoned)
+    },
     retryEffect: (id, { nextAttemptAt, error }) =>
       change(id, { status: 'pending', nextAttemptAt, lastError: error }),
     listRunningEffects: () => copy([...rows.values()].filter((r) => r.status === 'running')),
