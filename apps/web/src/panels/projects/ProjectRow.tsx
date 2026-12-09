@@ -22,7 +22,7 @@ import { CheckIcon, PencilIcon, RefreshCwIcon, Trash2Icon, XIcon } from 'lucide-
 import { useState, type FormEvent, type KeyboardEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../providers.tsx'
-import { projectErrorKey } from './errors.ts'
+import { projectErrorKey, type ProjectErrorKey } from './errors.ts'
 
 const TONE = {
   ok: 'ok',
@@ -32,7 +32,7 @@ const TONE = {
   error: 'error',
 } as const
 
-export type RowError = ReturnType<typeof projectErrorKey>
+export type RowError = ProjectErrorKey
 
 /**
  * The error belongs to the panel, not to the row: a removal that fails brings the row back, and

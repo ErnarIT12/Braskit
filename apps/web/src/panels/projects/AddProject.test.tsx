@@ -90,3 +90,13 @@ test('the add command opens the panel and starts the flow', async () => {
   expect(openPanel).toHaveBeenCalledWith('projects')
   await waitFor(() => expect(calls).toHaveLength(1))
 })
+
+test('a rejected path says what is wrong with it', async () => {
+  const { session } = fakeProjectsSession([], {
+    handler: () =>
+      Promise.reject(new RpcCallError('rejected', 'No such folder', { reason: 'not_found' })),
+  })
+  renderProjects(session)
+  await userEvent.type(screen.getByRole('textbox', { name: 'Folder path' }), '/srv/none{Enter}')
+  expect((await screen.findByRole('alert')).textContent).toBe('The folder does not exist.')
+})

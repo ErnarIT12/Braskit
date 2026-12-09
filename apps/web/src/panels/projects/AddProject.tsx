@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { useStore } from 'zustand'
 import { useBridge, useSession } from '../../providers.tsx'
 import { addRequests } from './add-request.ts'
-import { projectErrorKey } from './errors.ts'
+import { projectErrorKey, type ProjectErrorKey } from './errors.ts'
 
 /**
  * The desktop app asks for a folder with its own dialog. A browser cannot see the disk of the
@@ -18,7 +18,7 @@ export function AddProject(): ReactElement {
   const bridge = useBridge()
   const [path, setPath] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<ReturnType<typeof projectErrorKey> | null>(null)
+  const [error, setError] = useState<ProjectErrorKey | null>(null)
   const field = useRef<HTMLInputElement>(null)
 
   /** True when the command went through. */

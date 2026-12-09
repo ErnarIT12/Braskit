@@ -154,6 +154,12 @@
   },
   "projects": {
     "errors": {
+      "project_path_exists": "This folder is already in the list.",
+      "project_not_found": "This project no longer exists.",
+      "not_absolute": "Enter the full path of the folder, starting from the drive or the root.",
+      "not_found": "The folder does not exist.",
+      "not_directory": "The path points to a file, not to a folder.",
+      "not_accessible": "The folder cannot be opened. Check its permissions.",
       "unknown": "The server could not do that."
     }
   }

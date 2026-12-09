@@ -184,6 +184,21 @@ test('a rejected refresh is told at the row', async () => {
   expect(await screen.findByTestId('project-error')).toBeTruthy()
 })
 
+test('the message at the row names the reason of the rejection', async () => {
+  const { session } = fakeProjectsSession([project(ID, 'site')], {
+    handler: () =>
+      Promise.reject(
+        new RpcCallError('rejected', 'No such project', { reason: 'project_not_found' }),
+      ),
+  })
+  renderProjects(session)
+  await startRename('portal')
+  await userEvent.keyboard('{Enter}')
+  expect((await screen.findByTestId('project-error')).textContent).toBe(
+    'This project no longer exists.',
+  )
+})
+
 test('the list stays busy until the last of several commands is answered', async () => {
   const outcomes = [Promise.withResolvers<unknown>(), Promise.withResolvers<unknown>()]
   let sent = 0
