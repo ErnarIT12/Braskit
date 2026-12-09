@@ -103,16 +103,25 @@ export class FakeDockview {
   popoutOpenDelayMs = 0
   private restoration: Promise<void> = Promise.resolve()
   private readonly restorationTimers = new Set<ReturnType<typeof setTimeout>>()
+  private readonly restorationResolvers = new Set<() => void>()
+  /** Groups of windows that are waiting to open; they are not in the layout until they do. */
+  private readonly pendingGroups = new Set<FakeGroup>()
+  /**
+   * What dockview would fail on: a restoration that ran for a group that was removed meanwhile.
+   * The fake throws from the timer as well, so a test cannot pass over it.
+   */
+  readonly violations: string[] = []
 
-  /** Settles once every window of the last fromJSON has opened or failed to. */
-  get popoutRestorationPromise(): Promise<void> {
-    return this.restoration
-  }
   get width(): number {
     return 800
   }
   get height(): number {
     return 600
+  }
+
+  /** Settles once every window of the last fromJSON has opened or failed to. */
+  get popoutRestorationPromise(): Promise<void> {
+    return this.restoration
   }
   getPopouts(): FakePopout[] {
     return [...this.popouts]
@@ -122,7 +131,7 @@ export class FakeDockview {
     this.layoutChange.fire({ reasons: new Set(['structure']) })
   }
 
-  private newGroup(index?: number): FakeGroup {
+  private newGroup(index?: number, attach = true): FakeGroup {
     const group: FakeGroup = {
       id: String(this.nextGroup++),
       panels: [],
@@ -130,8 +139,10 @@ export class FakeDockview {
       element: { getRootNode: () => this },
       api: { isVisible: true, location: { type: 'grid' } },
     }
-    this.groups.splice(index ?? this.groups.length, 0, group)
-    this.activeGroup ??= group
+    if (attach) {
+      this.groups.splice(index ?? this.groups.length, 0, group)
+      this.activeGroup ??= group
+    }
     return group
   }
 
@@ -221,10 +232,9 @@ export class FakeDockview {
     this.changed()
   }
 
+  /** Like dockview's, this does not cancel the windows that are still waiting to open. */
   clear(): void {
-    for (const handle of this.restorationTimers) clearTimeout(handle)
-    this.restorationTimers.clear()
-    this.restoration = Promise.resolve()
+    this.pendingGroups.clear()
     for (const popout of this.popouts) this.closePopout(popout)
     this.groups = []
     this.activeGroup = undefined
@@ -280,6 +290,8 @@ export class FakeDockview {
 
   fromJSON(data: SerializedDockview): void {
     this.fromJSONCalls.push(data)
+    // Dockview cancels the windows of the previous layout first, whatever the new one is.
+    this.cancelRestorations()
     this.clear()
     const leaves = (
       data.grid.root as unknown as {
@@ -310,49 +322,70 @@ export class FakeDockview {
         const active = group.panels.find((panel) => panel.id === leaf.data.activeView)
         group.activePanel = active ?? group.panels.at(-1)
       }
+      this.restorePopouts(data)
     } catch (error) {
       this.clear()
       throw error
     }
     this.activeGroup = this.groups.find((group) => group.id === data.activeGroup) ?? this.groups[0]
-    this.restorePopouts(data)
     this.changed()
   }
 
-  /** Opens the windows of the layout later, one after the other, as dockview does. */
+  /** Stops the windows that wait to open; their promise settles, as dockview's does. */
+  private cancelRestorations(): void {
+    for (const handle of this.restorationTimers) clearTimeout(handle)
+    this.restorationTimers.clear()
+    for (const resolve of this.restorationResolvers) resolve()
+    this.restorationResolvers.clear()
+    this.restoration = Promise.resolve()
+  }
+
+  /**
+   * Creates the groups of the windows at once, outside the layout, and opens each window later,
+   * one after the other, as dockview does.
+   */
   private restorePopouts(data: SerializedDockview): void {
     const entries = (data.popoutGroups ?? []) as unknown as Array<{
       data: { views: string[] }
     }>
     this.restoration = Promise.all(
-      entries.map(
-        (entry, index) =>
-          new Promise<void>((resolve) => {
-            if (this.popoutRestoration === 'hang') return
-            const handle = setTimeout(
-              () => {
-                this.restorationTimers.delete(handle)
-                const group = this.newGroup()
-                for (const viewId of entry.data.views) {
-                  const state = data.panels[viewId]
-                  if (state)
-                    this.makePanel(group, {
-                      id: state.id,
-                      component: state.contentComponent ?? '',
-                      ...(state.params ? { params: state.params as Record<string, unknown> } : {}),
-                      ...(state.title === undefined ? {} : { title: state.title }),
-                    })
-                }
-                // A window that fails to open leaves its group in the grid.
-                if (this.popoutRestoration === 'open') this.openPopout({} as Document, group)
-                else this.changed()
-                resolve()
-              },
-              this.popoutOpenDelayMs + index * 100,
-            )
-            this.restorationTimers.add(handle)
-          }),
-      ),
+      entries.map((entry, index) => {
+        const group = this.newGroup(undefined, false)
+        for (const viewId of entry.data.views) {
+          const state = data.panels[viewId]
+          if (state)
+            this.makePanel(group, {
+              id: state.id,
+              component: state.contentComponent ?? '',
+              ...(state.params ? { params: state.params as Record<string, unknown> } : {}),
+              ...(state.title === undefined ? {} : { title: state.title }),
+            })
+        }
+        this.pendingGroups.add(group)
+        return new Promise<void>((resolve) => {
+          if (this.popoutRestoration === 'hang') return
+          const handle = setTimeout(
+            () => {
+              this.restorationTimers.delete(handle)
+              this.restorationResolvers.delete(resolve)
+              if (!this.pendingGroups.delete(group)) {
+                const message = `window ${index} was restored for a group that is no longer there`
+                this.violations.push(message)
+                throw new Error(message)
+              }
+              this.groups.push(group)
+              this.activeGroup ??= group
+              // A window that fails to open leaves its group in the grid.
+              if (this.popoutRestoration === 'open') this.openPopout({} as Document, group)
+              else this.changed()
+              resolve()
+            },
+            this.popoutOpenDelayMs + index * 100,
+          )
+          this.restorationTimers.add(handle)
+          this.restorationResolvers.add(resolve)
+        })
+      }),
     ).then(() => undefined)
   }
 
