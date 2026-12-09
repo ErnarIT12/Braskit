@@ -1,5 +1,9 @@
-import { decodeServerMessage, PROTOCOL_VERSION, type ClientHello } from '@braskit/contracts'
-import type { ServerEndpoint } from './server-url.ts'
+import {
+  decodeServerMessage,
+  PROTOCOL_VERSION,
+  type ClientHello,
+  type Endpoint,
+} from '@braskit/contracts'
 export type ConnectionState =
   | { status: 'connecting' }
   | { status: 'connected'; server: { name: string; version: string }; protocol: number }
@@ -27,7 +31,7 @@ export function reduceConnection(state: ConnectionState, event: ConnectionEvent)
   return { status: 'failed', message: message.message }
 }
 export function openConnection(
-  { url, token }: ServerEndpoint,
+  { wsUrl, token }: Endpoint,
   onState: (state: ConnectionState) => void,
   WebSocketImpl: typeof WebSocket = WebSocket,
 ): () => void {
@@ -41,7 +45,7 @@ export function openConnection(
   }
   let socket: WebSocket
   try {
-    socket = new WebSocketImpl(url)
+    socket = new WebSocketImpl(wsUrl)
   } catch {
     dispatch({ type: 'socket-error' })
     return () => {}

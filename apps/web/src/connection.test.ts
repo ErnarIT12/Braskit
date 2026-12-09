@@ -97,7 +97,7 @@ function mockConnection() {
     },
   )
   const onState = vi.fn()
-  const endpoint = { url: 'ws://localhost/ws', token }
+  const endpoint = { wsUrl: 'ws://localhost/ws', token }
   const cleanup = openConnection(endpoint, onState, Socket as unknown as typeof WebSocket)
   return { Socket, socket, onState, cleanup }
 }
@@ -133,7 +133,7 @@ test('reports a socket constructor failure', () => {
     }
   }
   const onState = vi.fn()
-  const endpoint = { url: 'ws://localhost/ws', token }
+  const endpoint = { wsUrl: 'ws://localhost/ws', token }
   openConnection(endpoint, onState, BrokenSocket as unknown as typeof WebSocket)
   expect(onState.mock.calls).toEqual([[start], [failed]])
 })

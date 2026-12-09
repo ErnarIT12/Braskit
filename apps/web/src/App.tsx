@@ -1,6 +1,6 @@
 import type { BraskitBridge } from '@braskit/contracts'
 import { useEffect, useMemo, useState } from 'react'
-import { resolveEndpoint } from './server-url.ts'
+import { createEndpointResolver } from './endpoint.ts'
 import { openConnection, type ConnectionState } from './connection.ts'
 declare global {
   interface Window {
@@ -18,17 +18,19 @@ const labels = {
 }
 function readEndpoint() {
   const { pathname, search, hash } = window.location
-  const endpoint = resolveEndpoint({
-    search,
-    hash,
+  return createEndpointResolver({
+    location: { search, hash },
+    sessionStorage: window.sessionStorage,
+    replaceHash: () => window.history.replaceState(window.history.state, '', pathname + search),
     envUrl: import.meta.env.VITE_BRASKIT_SERVER_URL,
-    storage: window.sessionStorage,
     bridge: window.braskit,
-  })
-  // The token must not stay in the address bar or the history.
-  if (new URLSearchParams(hash.slice(1)).has('token'))
-    window.history.replaceState(window.history.state, '', pathname + search)
-  return endpoint
+  })({ attempt: 1, refresh: false }).then(
+    (endpoint) => ({ ok: true as const, ...endpoint }),
+    (error: unknown) => ({
+      ok: false as const,
+      error: error instanceof Error ? error.message : 'Cannot find the Braskit server',
+    }),
+  )
 }
 export function App() {
   const endpoint = useMemo(readEndpoint, [])
