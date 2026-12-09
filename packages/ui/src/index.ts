@@ -8,6 +8,7 @@ export {
   AlertDialogTrigger,
 } from './components/alert-dialog.tsx'
 export { Badge, type BadgeProps } from './components/badge.tsx'
+export { BraskitMark, type BraskitMarkProps } from './components/braskit-mark.tsx'
 export { Button, type ButtonProps } from './components/button.tsx'
 export {
   Command,
