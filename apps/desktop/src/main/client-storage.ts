@@ -48,7 +48,8 @@ export function createFileStorage(dir: string): FileStorage {
       if (raw === undefined || Buffer.byteLength(raw) > 2 * 1024 * 1024)
         throw Error('Invalid storage value')
       await enqueue(key, async () => {
-        await mkdir(dir, { recursive: true })
+        // Owner only, as the files in it. On Windows the folder inherits the access of the profile.
+        await mkdir(dir, { recursive: true, mode: 0o700 })
         const file = join(dir, key + '.json'),
           tmp = file + '.' + process.pid + '-' + sequence++ + '.tmp'
         try {
