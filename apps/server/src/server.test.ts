@@ -355,3 +355,26 @@ test('checks origin before upgrading', async () => {
   socket.send(hello(server.token))
   expect(JSON.parse(await nextMessage(socket)).type).toBe('welcome')
 })
+test('keeps the token out of what the server logs', async () => {
+  const token = 'tok-'.repeat(12)
+  const entries: string[] = []
+  const logger = {
+    warn: (message: string, details?: object) => entries.push(JSON.stringify([message, details])),
+    error: (message: string, details?: object) => entries.push(JSON.stringify([message, details])),
+  }
+  let failing = false
+  const clock = {
+    now() {
+      if (failing) throw new Error(`The clock stopped for ${token}`)
+      return Date.now()
+    },
+  }
+  const server = await start({ token, logger, clock })
+  const client = await session(server)
+  failing = true
+  const reply = await client.ask(call(1, 'project.remove', { projectId: randomUUID() }))
+  failing = false
+  expect(reply).toMatchObject({ type: 'result', ok: false, error: { code: 'internal' } })
+  expect(entries.join('\n')).toContain('The clock stopped for [redacted]')
+  expect(entries.join('\n')).not.toContain(token)
+})
