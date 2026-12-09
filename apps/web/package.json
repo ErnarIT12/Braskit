@@ -19,9 +19,11 @@
     "@braskit/ui": "workspace:*",
     "@braskit/workbench": "workspace:*",
     "i18next": "catalog:",
+    "lucide-react": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-i18next": "catalog:",
+    "zod": "catalog:",
     "zustand": "catalog:"
   },
   "devDependencies": {
