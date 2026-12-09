@@ -111,6 +111,23 @@
       },
       "language": {
         "title": "Язык"
+      },
+      "shortcuts": {
+        "title": "Сочетания клавиш",
+        "command": "Команда",
+        "shortcut": "Сочетание",
+        "actions": "Действия",
+        "none": "Без сочетания",
+        "change": "Изменить",
+        "changeFor": "Изменить сочетание: {{command}}",
+        "pressKeys": "Нажмите клавиши…",
+        "recording": "Нажмите новое сочетание для «{{command}}». Escape отменяет.",
+        "assigned": "Сочетание для «{{command}}»: {{shortcut}}.",
+        "resetFor": "Сбросить сочетание: {{command}}",
+        "resetAll": "Сбросить все",
+        "resetDone": "Сочетание для «{{command}}» сброшено.",
+        "resetAllDone": "Все сочетания сброшены.",
+        "conflict": "Также используется для: {{commands}}"
       }
     }
   },

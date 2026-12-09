@@ -3,6 +3,7 @@ import { createI18n, type i18n, type Language } from '@braskit/i18n'
 import {
   createSettingsStore,
   parseSettings,
+  resolveKeybindings,
   type ClientSettings,
   type UserPreset,
 } from '@braskit/workbench'
@@ -48,7 +49,10 @@ export function renderSettings(
     settings,
     commands: builtinCommands,
     defaultKeybindings: builtinKeybindings,
-    keybindings: undefined,
+    // Worked out at each read, as the workbench does when the settings change.
+    get keybindings() {
+      return resolveKeybindings(builtinKeybindings, settings.getState().keybindings, 'windows')
+    },
     presets: { builtin: [], user: options.presets ?? [] },
     setUserPresets,
   }

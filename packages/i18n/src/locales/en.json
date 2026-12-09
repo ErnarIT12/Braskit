@@ -109,6 +109,23 @@
       },
       "language": {
         "title": "Language"
+      },
+      "shortcuts": {
+        "title": "Keyboard shortcuts",
+        "command": "Command",
+        "shortcut": "Shortcut",
+        "actions": "Actions",
+        "none": "No shortcut",
+        "change": "Change",
+        "changeFor": "Change shortcut: {{command}}",
+        "pressKeys": "Press keys…",
+        "recording": "Press the new shortcut for “{{command}}”. Escape cancels.",
+        "assigned": "Shortcut of “{{command}}” is now {{shortcut}}.",
+        "resetFor": "Reset shortcut: {{command}}",
+        "resetAll": "Reset all",
+        "resetDone": "The shortcut of “{{command}}” was reset.",
+        "resetAllDone": "All shortcuts were reset.",
+        "conflict": "Also used by: {{commands}}"
       }
     }
   },

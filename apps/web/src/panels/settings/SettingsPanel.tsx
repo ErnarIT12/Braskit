@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import { Appearance } from './Appearance.tsx'
 import { Language } from './Language.tsx'
+import { Shortcuts } from './Shortcuts.tsx'
 
 export function SettingsPanel(): ReactElement {
   return (
@@ -10,6 +11,7 @@ export function SettingsPanel(): ReactElement {
     >
       <Appearance />
       <Language />
+      <Shortcuts />
     </div>
   )
 }
