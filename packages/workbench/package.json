@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./react": "./src/react/index.ts",
+    "./dockview-theme.css": "./src/react/dockview-theme.css"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
@@ -20,9 +22,19 @@
     "zustand": "catalog:"
   },
   "devDependencies": {
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@testing-library/user-event": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
+    "i18next": "catalog:",
+    "jsdom": "catalog:",
+    "react-i18next": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "i18next": "catalog:",
+    "react-i18next": "catalog:"
   }
 }
