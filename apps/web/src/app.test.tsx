@@ -1,0 +1,111 @@
+import type { ClientSession, ConnectionState } from '@braskit/client-core'
+import { createI18n } from '@braskit/i18n'
+import { createSettingsStore, parseSettings } from '@braskit/workbench'
+import type { WorkbenchNotice } from '@braskit/workbench/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
+import type { ReactNode } from 'react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { createStore } from 'zustand/vanilla'
+import { App } from './App.tsx'
+
+// The real workbench needs a laid out dockview; here it only has to hold its children.
+const shown: { onNotice?: (notice: WorkbenchNotice) => void; openPanel: ReturnType<typeof vi.fn> } =
+  { openPanel: vi.fn() }
+vi.mock('@braskit/workbench/react', () => ({
+  Workbench: (props: { children?: ReactNode; onNotice?: (notice: WorkbenchNotice) => void }) => {
+    if (props.onNotice) shown.onNotice = props.onNotice
+    return <div data-testid="workbench">{props.children}</div>
+  },
+  useWorkbench: () => ({ api: { openPanel: shown.openPanel } }),
+}))
+
+afterEach(() => {
+  cleanup()
+  shown.openPanel.mockReset()
+})
+
+function setup(initial: ConnectionState, startNotices: Parameters<typeof App>[0]['notices'] = []) {
+  const connection = createStore<ConnectionState>(() => initial)
+  const reconnectNow = vi.fn()
+  const session = { connection, reconnectNow } as unknown as ClientSession
+  render(
+    <App
+      session={session}
+      storage={{ get: async () => ({ kind: 'missing' }), set: async () => {} }}
+      settings={createSettingsStore(parseSettings(undefined), { schedule() {} })}
+      i18n={createI18n('en')}
+      platform="windows"
+      notices={startNotices}
+      dispose={() => {}}
+    />,
+  )
+  return { connection, reconnectNow }
+}
+
+test('shows the workbench with the status bar while connecting and when open', () => {
+  const { connection } = setup({ status: 'connecting', attempt: 1 })
+  expect(screen.getByTestId('workbench')).toBeTruthy()
+  expect(screen.getByTestId('connection-status').dataset.status).toBe('connecting')
+  act(() =>
+    connection.setState(
+      {
+        status: 'open',
+        server: { name: 'braskit-server', version: '1.0.0' },
+        protocol: 1,
+        session: { id: 's', scopes: [] },
+      },
+      true,
+    ),
+  )
+  expect(screen.getByTestId('workbench')).toBeTruthy()
+  expect(screen.getByTestId('connection-status').dataset.status).toBe('open')
+})
+
+test('clicking the status opens the server panel', async () => {
+  setup({ status: 'connecting', attempt: 1 })
+  await userEvent.click(screen.getByTestId('connection-status'))
+  expect(shown.openPanel).toHaveBeenCalledExactlyOnceWith('server')
+})
+
+test('an unauthorized client sees the hint instead of the workbench and can retry', async () => {
+  const { connection, reconnectNow } = setup({
+    status: 'unauthorized',
+    message: 'Authorization failed',
+  })
+  expect(screen.queryByTestId('workbench')).toBeNull()
+  expect(screen.getByTestId('connection-blocked').dataset.reason).toBe('unauthorized')
+  expect(screen.getByRole('heading', { name: 'Access denied' })).toBeTruthy()
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(reconnectNow).toHaveBeenCalledTimes(1)
+
+  act(() => connection.setState({ status: 'connecting', attempt: 1 }, true))
+  expect(screen.getByTestId('workbench')).toBeTruthy()
+  expect(screen.queryByTestId('connection-blocked')).toBeNull()
+})
+
+test('an incompatible server is reported with the protocol versions it supports', () => {
+  setup({ status: 'incompatible', message: 'Unsupported protocol', supported: [2, 3] })
+  expect(screen.queryByTestId('workbench')).toBeNull()
+  const blocked = screen.getByTestId('connection-blocked')
+  expect(blocked.dataset.reason).toBe('incompatible')
+  expect(blocked.textContent).toContain('2, 3')
+})
+
+test('notices from the start and from the workbench are shown until dismissed', async () => {
+  setup({ status: 'connecting', attempt: 1 }, [
+    { kind: 'settings_restore_failed', detail: 'corrupt' },
+  ])
+  expect(screen.getAllByTestId('notice').map((notice) => notice.dataset.kind)).toEqual([
+    'settings_restore_failed',
+  ])
+  act(() => shown.onNotice?.({ kind: 'layout_restore_failed', detail: 'corrupt' }))
+  expect(screen.getAllByTestId('notice').map((notice) => notice.dataset.kind)).toEqual([
+    'settings_restore_failed',
+    'layout_restore_failed',
+  ])
+  await userEvent.click(screen.getAllByRole('button', { name: 'Dismiss' })[0]!)
+  expect(screen.getAllByTestId('notice').map((notice) => notice.dataset.kind)).toEqual([
+    'layout_restore_failed',
+  ])
+})
