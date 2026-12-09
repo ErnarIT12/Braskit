@@ -7,6 +7,9 @@ import { createInterface } from 'node:readline'
 import { parseReadyLine, parseServerInfo } from '@braskit/contracts'
 import { test, expect } from 'vitest'
 
+// Starting a node process can take much longer than the default when the machine is busy.
+const PROCESS_TEST_TIMEOUT_MS = 30_000
+
 function serve(home: string) {
   const child = spawn(
     process.execPath,
@@ -34,10 +37,18 @@ function serve(home: string) {
   }
 }
 
-test('reports readiness and exits when its parent closes stdin', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'braskit-'))
-  const server = serve(home)
-  try {
+test(
+  'reports readiness and exits when its parent closes stdin',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async ({ onTestFinished }) => {
+    const home = await mkdtemp(join(tmpdir(), 'braskit-'))
+    const servers: ReturnType<typeof serve>[] = []
+    onTestFinished(async () => {
+      for (const server of servers) await server.stop()
+      await rm(home, { recursive: true, force: true })
+    }, PROCESS_TEST_TIMEOUT_MS)
+    const server = serve(home)
+    servers.push(server)
     const ready = await server.ready()
     expect(ready?.pid).toBe(server.child.pid)
     expect(
@@ -55,19 +66,24 @@ test('reports readiness and exits when its parent closes stdin', async () => {
     expect(log).toContain('[info] Server stopped')
     expect(server.output.stderr).toContain(log)
     expect(ready && (log + server.output.stderr).includes(ready.token)).toBe(false)
-  } finally {
-    await server.stop()
-    await rm(home, { recursive: true, force: true })
-  }
-})
+  },
+)
 
-test('refuses a data directory in use and leaves its server alone', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'braskit-'))
-  const first = serve(home)
-  let second: ReturnType<typeof serve> | undefined
-  try {
+test(
+  'refuses a data directory in use and leaves its server alone',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async ({ onTestFinished }) => {
+    const home = await mkdtemp(join(tmpdir(), 'braskit-'))
+    const servers: ReturnType<typeof serve>[] = []
+    onTestFinished(async () => {
+      for (const server of servers) await server.stop()
+      await rm(home, { recursive: true, force: true })
+    }, PROCESS_TEST_TIMEOUT_MS)
+    const first = serve(home)
+    servers.push(first)
     const ready = await first.ready()
-    second = serve(home)
+    const second = serve(home)
+    servers.push(second)
     expect((await second.exited)[0]).toBe(3)
     expect(second.output.stderr).toContain(
       `Another Braskit server is using ${join(home, 'state.sqlite')}`,
@@ -77,9 +93,5 @@ test('refuses a data directory in use and leaves its server alone', async () => 
     expect(await readdir(join(home, 'logs'))).toEqual(['server.log'])
     first.child.stdin.end()
     expect((await first.exited)[0]).toBe(0)
-  } finally {
-    await second?.stop()
-    await first.stop()
-    await rm(home, { recursive: true, force: true })
-  }
-})
+  },
+)
