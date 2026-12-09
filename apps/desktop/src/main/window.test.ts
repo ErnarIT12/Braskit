@@ -191,6 +191,21 @@ test.each([
   expect(isPopoutUrl(target, url)).toBe(expected)
 })
 
+test.each([
+  [app, 'braskit://app/popout.html?'],
+  [app, 'braskit://app/popout.html#'],
+  [app, 'braskit://app/popout.html?x'],
+  [app, 'braskit://app/popout.html#x'],
+  [app, 'braskit://app/popout.html?#'],
+  [devTarget, 'http://127.0.0.1:5173/popout.html?'],
+  [devTarget, 'http://127.0.0.1:5173/popout.html#'],
+  [devTarget, 'http://127.0.0.1:5173/popout.html?server=x#token=y'],
+] as const)('opens the popout page only without a query or a fragment %o %s', (target, url) => {
+  // Still a page of the interface, so the window itself may stay on it.
+  expect(isAllowedNavigation(target, url)).toBe(true)
+  expect(isPopoutUrl(target, url)).toBe(false)
+})
+
 test('locks down navigation, new windows and webviews of any web contents', () => {
   const listeners = new Map<string, (event: unknown) => void>()
   const setWindowOpenHandler = vi.fn()
