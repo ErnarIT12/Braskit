@@ -78,6 +78,20 @@
       "lastReason": "Last reason",
       "none": "None",
       "reconnect": "Reconnect"
+    },
+    "projects": {
+      "title": "Projects",
+      "loading": "Loading projects…",
+      "empty": "No projects yet.",
+      "offline": "No connection",
+      "git": "Git",
+      "inspection": {
+        "pending": "Checking…",
+        "ok": "Ready",
+        "missing": "Folder not found",
+        "not_directory": "Not a folder",
+        "error": "Cannot be checked"
+      }
     }
   },
   "command": {
@@ -89,6 +103,9 @@
       "focusNextGroup": "Focus next group",
       "focusPreviousGroup": "Focus previous group",
       "popoutGroup": "Move group to a new window"
+    },
+    "projects": {
+      "open": "Open projects"
     }
   },
   "shell": {
