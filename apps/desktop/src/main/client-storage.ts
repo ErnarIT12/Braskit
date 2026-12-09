@@ -78,7 +78,8 @@ export function createFileStorage(dir: string): FileStorage {
       })
     },
     async flush() {
-      await Promise.all(pending.values())
+      // A write queued in the meantime, such as one from a page that is closing, counts too.
+      while (pending.size > 0) await Promise.all(pending.values())
     },
   }
 }
