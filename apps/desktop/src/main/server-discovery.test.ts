@@ -278,3 +278,59 @@ test('gives up on a server that never answers', async () => {
     vi.useRealTimers()
   }
 })
+
+// A server.json can be written by anything that runs as the user. Its address must not make
+// the app send the token to another machine, or hand such an address to the interface.
+const foreignAddresses = [
+  'ws://evil.example:4000/ws',
+  'ws://user@127.0.0.1:4000/ws',
+  'ws://user:secret@127.0.0.1:4000/ws',
+  'ws://127.0.0.1:4000/other',
+  'ws://127.0.0.1:4000/ws/',
+  'ws://127.0.0.1:4000/WS',
+  'wss://127.0.0.1:4000/ws',
+  'ws://127.0.0.1:4000/ws#x',
+  'ws://127.0.0.1:4000/ws#',
+  'ws://127.0.0.1.evil.example:4000/ws',
+  'ws://0.0.0.0:4000/ws',
+  'not an address',
+]
+
+test.each(foreignAddresses)('does not read %s from server.json', async (wsUrl) => {
+  const home = await temporaryDir()
+  await writeFile(join(home, SERVER_INFO_FILE), JSON.stringify({ ...info(4000), wsUrl }))
+  await expect(readServerInfo(home)).resolves.toBeNull()
+})
+
+test.each(foreignAddresses)('starts its own server instead of probing %s', async (wsUrl) => {
+  const { world, deps, manager } = fakeWorld({ ...info(4000), wsUrl })
+  world.alive.add(world.published!.token)
+  const endpoint = await manager.ensure()
+  expect(deps.probe).not.toHaveBeenCalled()
+  expect(endpoint).toEqual(endpointOf(world.spawned[0]!.process))
+})
+
+test.each(foreignAddresses)('does not open a socket to %s', async (wsUrl) => {
+  const sockets = vi.fn()
+  class RecordingSocket {
+    constructor(url: string) {
+      sockets(url)
+    }
+    close() {}
+  }
+  const probe = createProbe('0.0.0', RecordingSocket as unknown as typeof WebSocket)
+  await expect(probe({ wsUrl, token: token('any') }, 2000)).resolves.toBe(false)
+  expect(sockets).not.toHaveBeenCalled()
+})
+
+test.each(['ws://127.0.0.1:4000/ws', 'ws://localhost:4000/ws', 'ws://[::1]:4000/ws'])(
+  'still probes the loopback address %s',
+  async (wsUrl) => {
+    const published = { ...info(4000), wsUrl }
+    const { world, deps, manager } = fakeWorld(published)
+    world.alive.add(published.token)
+    await expect(manager.ensure()).resolves.toEqual({ wsUrl, token: published.token })
+    expect(deps.probe).toHaveBeenCalledTimes(1)
+    expect(deps.spawn).not.toHaveBeenCalled()
+  },
+)
