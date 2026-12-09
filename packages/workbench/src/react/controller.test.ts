@@ -856,3 +856,16 @@ test('a storage that throws instead of rejecting counts as unreadable', async ()
   ])
   controller.dispose()
 })
+
+test('a layout that dockview only half loads is cleared before the default one is built', async () => {
+  const { fake, notices, controller } = setup({
+    'layout.main': { kind: 'value', value: savedLayout('server') },
+  })
+  fake.failFromJSON = new Error('stopped halfway')
+  fake.leaveHalfRestored = true
+
+  await controller.start()
+  expect(fake.panels.map((candidate) => candidate.id)).toEqual(['welcome', 'server'])
+  expect(notices).toEqual([{ kind: 'layout_restore_failed', detail: 'invalid' }])
+  controller.dispose()
+})

@@ -64,6 +64,8 @@ export class FakeDockview {
   activeGroup: FakeGroup | undefined
   /** When set, fromJSON clears the layout and throws it. */
   failFromJSON: Error | undefined
+  /** Makes a failing fromJSON leave a panel behind, as a library may when it stops halfway. */
+  leaveHalfRestored = false
   /** Like failFromJSON for the next call only. */
   failNextFromJSON: Error | undefined
   readonly fromJSONCalls: SerializedDockview[] = []
@@ -288,7 +290,10 @@ export class FakeDockview {
     const isEmpty = leaves.length === 0 && (data.popoutGroups ?? []).length === 0
     const failure = this.failNextFromJSON ?? this.failFromJSON
     if (!isEmpty) this.failNextFromJSON = undefined
-    if (failure && !isEmpty) throw failure
+    if (failure && !isEmpty) {
+      if (this.leaveHalfRestored) this.addPanel({ id: 'half-restored', component: 'welcome' })
+      throw failure
+    }
     try {
       for (const leaf of leaves) {
         const group = this.newGroup()
