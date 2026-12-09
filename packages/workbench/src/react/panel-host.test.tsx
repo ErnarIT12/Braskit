@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { createI18n } from '@braskit/i18n'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import type { ReactElement } from 'react'
+import { createI18n, resources } from '@braskit/i18n'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useEffect, type ReactElement } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, test, vi, type Mock } from 'vitest'
 import { z } from 'zod'
@@ -82,4 +82,47 @@ test('a panel that throws while rendering shows a fallback and leaves its neighb
   expect(screen.getByText('recovered')).toBeTruthy()
   expect(screen.queryByText('Panel crashed')).toBeNull()
   log.mockRestore()
+})
+
+function titledPanel(onMount?: (api: PanelProps<object>['api']) => void) {
+  return definePanel({
+    type: 'titled',
+    title: (t) => t('common.close'),
+    icon: () => null,
+    params: z.object({}),
+    component: ({ api }: PanelProps<object>) => {
+      useEffect(() => onMount?.(api), [api])
+      return null
+    },
+  })
+}
+
+test('sets the tab title when mounted and again when the language changes', async () => {
+  const i18n = createI18n('en')
+  const api = fakeApi('t1')
+  render(
+    <I18nextProvider i18n={i18n}>
+      <PanelHost def={titledPanel()} api={api} params={undefined} />
+    </I18nextProvider>,
+  )
+  expect(api.setTitle).toHaveBeenLastCalledWith(resources.en.translation.common.close)
+
+  await act(() => i18n.changeLanguage('ru'))
+  expect(api.setTitle).toHaveBeenLastCalledWith(resources.ru.translation.common.close)
+  expect(api.setTitle).toHaveBeenCalledTimes(2)
+})
+
+test('a panel that sets its own title keeps it when the language changes', async () => {
+  const i18n = createI18n('en')
+  const api = fakeApi('t2')
+  render(
+    <I18nextProvider i18n={i18n}>
+      <PanelHost def={titledPanel((host) => host.setTitle('x'))} api={api} params={undefined} />
+    </I18nextProvider>,
+  )
+  expect(api.setTitle).toHaveBeenCalledTimes(1)
+  expect(api.setTitle).toHaveBeenLastCalledWith('x')
+
+  await act(() => i18n.changeLanguage('ru'))
+  expect(api.setTitle).toHaveBeenCalledTimes(1)
 })

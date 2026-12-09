@@ -1,6 +1,14 @@
 import { Button } from '@braskit/ui'
 import type { DockviewPanelApi } from 'dockview-react'
-import { Component, useMemo, type ErrorInfo, type ReactElement, type ReactNode } from 'react'
+import {
+  Component,
+  useEffect,
+  useMemo,
+  useRef,
+  type ErrorInfo,
+  type ReactElement,
+  type ReactNode,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AnyPanelDef, PanelHostApi } from '../panels.ts'
 
@@ -73,9 +81,15 @@ function Panel({ def, params, panelId, api }: PanelProps): ReactElement {
 
 /** Renders a registered panel inside a dockview panel. */
 export function PanelHost({ def, api, params }: PanelHostProps): ReactElement {
+  const { t } = useTranslation()
+  // Once the panel has set a title itself, the host stops translating it.
+  const ownsTitle = useRef(false)
   const hostApi = useMemo<PanelHostApi>(
     () => ({
-      setTitle: (title) => api.setTitle(title),
+      setTitle(title) {
+        ownsTitle.current = true
+        api.setTitle(title)
+      },
       close: () => api.close(),
       updateParams(next) {
         if (isRecord(next)) api.updateParameters(next)
@@ -83,6 +97,13 @@ export function PanelHost({ def, api, params }: PanelHostProps): ReactElement {
     }),
     [api],
   )
+  // A saved layout keeps the titles of the language it was saved in. The panel's own effects run
+  // before this one, so a panel that sets a title on mount is already marked as its owner.
+  useEffect(() => {
+    if (ownsTitle.current) return
+    const title = def.title(t)
+    if (api.title !== title) api.setTitle(title)
+  }, [def, t, api])
   return (
     <div className="size-full overflow-auto" data-panel-type={def.type}>
       <PanelBoundary panelType={def.type}>
