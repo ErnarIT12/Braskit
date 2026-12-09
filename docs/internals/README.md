@@ -4,3 +4,4 @@ This section records architectural decisions and constraints as they appear in t
 
 - [Event core](./event-core.md): how commands become events, projections and client deltas, and how queued side effects run and recover.
 - [WebSocket protocol](./protocol.md)
+- [Workbench](./workbench.md): panels, saved layouts, presets, commands and shortcuts, and popout windows of the client.
