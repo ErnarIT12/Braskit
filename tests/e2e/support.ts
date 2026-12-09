@@ -1,7 +1,15 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { connect } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { _electron as electron, type ElectronApplication } from '@playwright/test'
+import {
+  _electron as electron,
+  expect,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test'
 
 // Outside Electron, the "electron" package exports the path of its executable.
 const electronBinary = createRequire(import.meta.url)('electron') as string
@@ -34,4 +42,56 @@ export function isPortOpen(port: number): Promise<boolean> {
     socket.once('connect', () => settle(true))
     socket.once('error', () => settle(false))
   })
+}
+
+// Chromium reports this once a popout window has closed. It is harmless, and nothing else is let by.
+const HARMLESS = 'ResizeObserver loop completed with undelivered notifications.'
+
+/** Temporary data folders that outlive restarts of the app, and everything that ran on them. */
+export function createRun() {
+  const apps: ElectronApplication[] = []
+  const errors: string[] = []
+  let temporary: string | undefined
+  const watch = (page: Page) => {
+    page.on('console', (message) => {
+      if (message.type() === 'error' && message.text() !== HARMLESS) errors.push(message.text())
+    })
+    page.on('pageerror', (error) => {
+      if (error.message !== HARMLESS) errors.push(error.message)
+    })
+  }
+  const run = {
+    home: '',
+    userData: '',
+    clientState: '',
+    layoutFile: '',
+    errors,
+    async init() {
+      temporary = await mkdtemp(join(tmpdir(), 'braskit-e2e-'))
+      run.home = join(temporary, 'home')
+      run.userData = join(temporary, 'user-data')
+      run.clientState = join(run.userData, 'client-state')
+      run.layoutFile = join(run.clientState, 'layout.main.json')
+    },
+    /** Starts the app and waits until it is connected. */
+    async launch(): Promise<{ app: ElectronApplication; page: Page }> {
+      const app = await launchDesktop(run.home, run.userData)
+      apps.push(app)
+      app.on('window', watch)
+      const page = await app.firstWindow()
+      watch(page)
+      await expect(page.locator(CONNECTED)).toBeVisible({ timeout: 20_000 })
+      return { app, page }
+    },
+    /** The text of the saved layout, or undefined while there is none. */
+    async layoutText(): Promise<string | undefined> {
+      return readFile(run.layoutFile, 'utf8').catch(() => undefined)
+    },
+    async dispose() {
+      // A failed assertion must not leave the application running.
+      await Promise.all(apps.map((app) => app.close().catch(() => {})))
+      if (temporary) await rm(temporary, { recursive: true, force: true, maxRetries: 10 })
+    },
+  }
+  return run
 }
