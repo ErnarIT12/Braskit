@@ -378,3 +378,32 @@ test('keeps the token out of what the server logs', async () => {
   expect(entries.join('\n')).toContain('The clock stopped for [redacted]')
   expect(entries.join('\n')).not.toContain(token)
 })
+
+// Everything the server sends to a socket until it closes.
+function collect(socket: WebSocket) {
+  const received: unknown[] = []
+  socket.on('message', (data) => received.push(JSON.parse(data.toString())))
+  return received
+}
+test('does not run a call that arrives before the handshake', async () => {
+  const server = await start()
+  const socket = await connect(server.wsUrl)
+  const received = collect(socket)
+  const closing = closed(socket)
+  socket.send(JSON.stringify(call(1, 'project.add', { path: await temporaryHome() })))
+  expect(await closing).toEqual({ code: 4400 })
+  expect(received).toMatchObject([{ type: 'error', code: 'bad_message' }])
+  // The call was handled, if at all, before this snapshot is taken.
+  expect(await (await session(server)).projects()).toMatchObject({ data: { items: [] } })
+})
+test('does not run a call that follows a hello with the wrong token', async () => {
+  const server = await start()
+  const socket = await connect(server.wsUrl)
+  const received = collect(socket)
+  const closing = closed(socket)
+  socket.send(hello(randomBytes(32).toString('base64url')))
+  socket.send(JSON.stringify(call(1, 'project.add', { path: await temporaryHome() })))
+  expect(await closing).toEqual({ code: 4401 })
+  expect(received).toMatchObject([{ type: 'error', code: 'unauthorized' }])
+  expect(await (await session(server)).projects()).toMatchObject({ data: { items: [] } })
+})
