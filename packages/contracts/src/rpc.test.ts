@@ -1,5 +1,11 @@
 import { expect, test } from 'vitest'
-import { decodeRpcClientMessage, decodeRpcServerMessage } from './rpc.ts'
+import { z } from 'zod'
+import {
+  decodeRpcClientMessage,
+  decodeRpcServerMessage,
+  defineLiveTopic,
+  defineTopic,
+} from './rpc.ts'
 const call = { type: 'call', id: 1, method: 'x', params: null }
 const subscribe = { type: 'subscribe', id: 1, topic: 'x', params: {}, resumeFrom: 0 }
 const error = { code: 'internal', message: 'Failed' }
@@ -65,4 +71,39 @@ test.each([
 test.each(['null', '[]', '123', '"x"'])('rejects non-object JSON %s in either direction', (raw) => {
   expect(decodeRpcClientMessage(raw)).toBeNull()
   expect(decodeRpcServerMessage(raw)).toBeNull()
+})
+test('defines a live topic with its own snapshot and live schemas', () => {
+  const topic = defineLiveTopic({
+    name: 'feed',
+    scope: 'read',
+    params: z.strictObject({ id: z.string() }),
+    snapshot: z.object({ text: z.string() }),
+    live: z.object({ append: z.string() }),
+  })
+  expect(topic.kind).toBe('live')
+  expect(topic.name).toBe('feed')
+  expect(topic.scope).toBe('read')
+  expect(topic.params.parse({ id: 'a' })).toEqual({ id: 'a' })
+  expect(topic.params.safeParse({}).success).toBe(false)
+  expect(topic.snapshot.parse({ text: 'a' })).toEqual({ text: 'a' })
+  expect(topic.live.parse({ append: 'b' })).toEqual({ append: 'b' })
+  expect(topic.live.safeParse({ text: 'b' }).success).toBe(false)
+})
+test('tells a live topic from a delta topic by its kind', () => {
+  const schema = z.object({})
+  const live = defineLiveTopic({
+    name: 'a',
+    scope: 'read',
+    params: schema,
+    snapshot: schema,
+    live: schema,
+  })
+  const delta = defineTopic({
+    name: 'a',
+    scope: 'read',
+    params: schema,
+    snapshot: schema,
+    delta: schema,
+  })
+  expect([live.kind, delta.kind]).toEqual(['live', 'topic'])
 })

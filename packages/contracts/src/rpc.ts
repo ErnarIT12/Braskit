@@ -109,3 +109,16 @@ export type TopicDef<P, S, D> = {
 export function defineTopic<P, S, D>(def: Omit<TopicDef<P, S, D>, 'kind'>): TopicDef<P, S, D> {
   return { ...def, kind: 'topic' }
 }
+export type LiveTopicDef<P, S, L> = {
+  kind: 'live'
+  name: string
+  scope: Scope
+  params: z.ZodType<P>
+  snapshot: z.ZodType<S>
+  live: z.ZodType<L>
+}
+export function defineLiveTopic<P, S, L>(
+  def: Omit<LiveTopicDef<P, S, L>, 'kind'>,
+): LiveTopicDef<P, S, L> {
+  return { ...def, kind: 'live' }
+}
