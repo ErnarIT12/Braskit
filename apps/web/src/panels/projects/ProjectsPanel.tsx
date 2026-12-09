@@ -1,12 +1,12 @@
 import { projectsTopic, type Project } from '@braskit/contracts'
 import { Button, cn } from '@braskit/ui'
-import { useMemo, type ReactElement } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from 'zustand'
 import { useSession } from '../../providers.tsx'
 import { AddProject } from './AddProject.tsx'
 import { requestAddProject } from './add-request.ts'
-import { ProjectRow } from './ProjectRow.tsx'
+import { ProjectRow, type RowError } from './ProjectRow.tsx'
 
 /** By name without regard to case, by the rules of the interface language. */
 function sortProjects(projects: Project[], language: string): Project[] {
@@ -30,6 +30,11 @@ export function ProjectsPanel(): ReactElement {
       ),
     [collection.ids, collection.byId, i18n.language],
   )
+  const [errors, setErrors] = useState<Readonly<Record<string, RowError>>>({})
+  const setError = (id: string, error: RowError | null) =>
+    setErrors(({ [id]: _previous, ...rest }) => (error === null ? rest : { ...rest, [id]: error }))
+  // Counted here and not at the row: a removed row is gone before the server has answered.
+  const [pending, setPending] = useState(0)
   const stale = collection.status === 'stale'
   return (
     <div className="flex h-full flex-col overflow-auto" data-testid="panel-projects">
@@ -63,9 +68,16 @@ export function ProjectsPanel(): ReactElement {
         className={cn('flex flex-col', stale && 'opacity-60')}
         data-testid="projects-list"
         data-stale={stale}
+        aria-busy={pending > 0}
       >
         {projects.map((project) => (
-          <ProjectRow key={project.id} project={project} />
+          <ProjectRow
+            key={project.id}
+            project={project}
+            error={errors[project.id] ?? null}
+            onError={(error) => setError(project.id, error)}
+            onPending={(change) => setPending((count) => count + change)}
+          />
         ))}
       </ul>
     </div>

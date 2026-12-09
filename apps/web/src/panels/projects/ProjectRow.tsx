@@ -1,7 +1,24 @@
 import { optimistic } from '@braskit/client-core'
-import { projectsTopic, renameProject, type Project } from '@braskit/contracts'
-import { Badge, Button, Input } from '@braskit/ui'
-import { CheckIcon, PencilIcon, XIcon } from 'lucide-react'
+import {
+  projectsTopic,
+  refreshProject,
+  removeProject,
+  renameProject,
+  type Project,
+} from '@braskit/contracts'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+  Badge,
+  Button,
+  Input,
+} from '@braskit/ui'
+import { CheckIcon, PencilIcon, RefreshCwIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { useState, type FormEvent, type KeyboardEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../providers.tsx'
@@ -15,21 +32,36 @@ const TONE = {
   error: 'error',
 } as const
 
-export function ProjectRow(props: { project: Project }): ReactElement {
+export type RowError = ReturnType<typeof projectErrorKey>
+
+/**
+ * The error belongs to the panel, not to the row: a removal that fails brings the row back, and
+ * the message has to be there for the new row to show.
+ */
+export function ProjectRow(props: {
+  project: Project
+  error: RowError | null
+  onError(error: RowError | null): void
+  /** One more command waits for the server, or one less. */
+  onPending(change: 1 | -1): void
+}): ReactElement {
   const { t } = useTranslation()
   const session = useSession()
   const { project } = props
   const { status, isGitRepo } = project.inspection
   const [draft, setDraft] = useState<string | null>(null)
-  const [error, setError] = useState<ReturnType<typeof projectErrorKey> | null>(null)
+  const { error, onError, onPending } = props
 
   /** A refusal rolls the change back and is told at the row; a broken link is no refusal. */
   async function run(action: () => Promise<unknown>): Promise<void> {
-    setError(null)
+    onError(null)
+    onPending(1)
     try {
       await action()
     } catch (cause) {
-      setError(projectErrorKey(cause))
+      onError(projectErrorKey(cause))
+    } finally {
+      onPending(-1)
     }
   }
 
@@ -43,6 +75,16 @@ export function ProjectRow(props: { project: Project }): ReactElement {
         renameProject,
         { projectId: project.id, name },
         { optimistic: [optimistic(projectsTopic, { upsert: [{ ...project, name }] })] },
+      ),
+    )
+  }
+
+  function remove(): void {
+    void run(() =>
+      session.dispatch(
+        removeProject,
+        { projectId: project.id },
+        { optimistic: [optimistic(projectsTopic, { remove: [project.id] })] },
       ),
     )
   }
@@ -81,6 +123,45 @@ export function ProjectRow(props: { project: Project }): ReactElement {
               >
                 <PencilIcon aria-hidden="true" />
               </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t('panel.projects.refresh')}
+                title={t('panel.projects.refresh')}
+                onClick={() =>
+                  void run(() => session.dispatch(refreshProject, { projectId: project.id }))
+                }
+              >
+                <RefreshCwIcon aria-hidden="true" />
+              </Button>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t('common.remove')}
+                    title={t('common.remove')}
+                  >
+                    <Trash2Icon aria-hidden="true" />
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogTitle>
+                    {t('panel.projects.removeTitle', { name: project.name })}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>{t('panel.projects.removeHint')}</AlertDialogDescription>
+                  <div className="flex justify-end gap-(--bk-space-2)">
+                    <AlertDialogCancel asChild>
+                      <Button variant="secondary">{t('common.cancel')}</Button>
+                    </AlertDialogCancel>
+                    <AlertDialogAction asChild>
+                      <Button variant="danger" onClick={remove}>
+                        {t('common.remove')}
+                      </Button>
+                    </AlertDialogAction>
+                  </div>
+                </AlertDialogContent>
+              </AlertDialog>
             </span>
           </>
         ) : (

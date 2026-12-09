@@ -95,7 +95,10 @@
       "add": "Add project…",
       "pathLabel": "Folder path",
       "pathPlaceholder": "Absolute path of a folder on the server",
-      "nameLabel": "Project name"
+      "nameLabel": "Project name",
+      "refresh": "Check again",
+      "removeTitle": "Remove “{{name}}”?",
+      "removeHint": "The project is only removed from Braskit. The folder stays on disk."
     }
   },
   "command": {

@@ -9,6 +9,8 @@ afterEach(cleanup)
 
 const ID = '00000000-0000-4000-8000-000000000001'
 const name = () => screen.getByTestId('project-name').textContent
+/** Whether the list says that a command is still waiting for the server. */
+const busy = () => screen.getByTestId('projects-list').getAttribute('aria-busy')
 
 async function startRename(to?: string) {
   await userEvent.click(screen.getByRole('button', { name: 'Rename' }))
@@ -26,10 +28,12 @@ test('renaming shows the new name at once and keeps it when the server agrees', 
     handler: async () => outcome.promise,
   })
   renderProjects(session)
+  expect(busy()).toBe('false')
   await startRename('portal')
   await userEvent.keyboard('{Enter}')
 
   // The command is still out.
+  expect(busy()).toBe('true')
   expect(calls).toEqual([{ name: 'project.rename', input: { projectId: ID, name: 'portal' } }])
   expect(name()).toBe('portal')
   expect(screen.queryByRole('textbox', { name: 'Project name' })).toBeNull()
@@ -38,6 +42,7 @@ test('renaming shows the new name at once and keeps it when the server agrees', 
     confirm({ upsert: [project(ID, 'portal')] })
     outcome.resolve({ position: 2 })
   })
+  expect(busy()).toBe('false')
   expect(name()).toBe('portal')
   expect(screen.queryByTestId('project-error')).toBeNull()
 })
@@ -51,6 +56,7 @@ test('a rejected rename brings the old name back and says why at the row', async
   await userEvent.keyboard('{Enter}')
 
   const error = await screen.findByTestId('project-error')
+  expect(busy()).toBe('false')
   expect(name()).toBe('site')
   expect(within(screen.getByTestId('project-row')).getByRole('alert')).toBe(error)
   expect(error.textContent).toBe('The server could not do that.')
@@ -105,4 +111,92 @@ test.each(['site', '   '])('the name %j is not sent', async (text) => {
   await userEvent.keyboard('{Enter}')
   expect(dispatch).not.toHaveBeenCalled()
   expect(name()).toBe('site')
+})
+
+const dialog = () => screen.queryByRole('alertdialog')
+
+test('removing asks first, and the project is gone at once after the answer', async () => {
+  const outcome = Promise.withResolvers<unknown>()
+  const { session, calls, confirm } = fakeProjectsSession([project(ID, 'site')], {
+    handler: async () => outcome.promise,
+  })
+  renderProjects(session)
+  await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
+  expect(dialog()).toBeTruthy()
+  expect(calls).toEqual([])
+  expect(screen.getByTestId('project-row')).toBeTruthy()
+
+  await userEvent.click(within(dialog()!).getByRole('button', { name: 'Remove' }))
+  expect(calls).toEqual([{ name: 'project.remove', input: { projectId: ID } }])
+  expect(screen.queryByTestId('project-row')).toBeNull()
+  expect(dialog()).toBeNull()
+  // The row is gone already, so the list is what says that the server has not answered.
+  expect(busy()).toBe('true')
+
+  await act(async () => {
+    confirm({ remove: [ID] })
+    outcome.resolve({ position: 2 })
+  })
+  expect(busy()).toBe('false')
+  expect(screen.queryByTestId('project-row')).toBeNull()
+  expect(screen.getByTestId('projects-empty')).toBeTruthy()
+})
+
+test('cancelling the question removes nothing', async () => {
+  const { session, dispatch } = fakeProjectsSession([project(ID, 'site')])
+  renderProjects(session)
+  await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
+  await userEvent.click(within(dialog()!).getByRole('button', { name: 'Cancel' }))
+  expect(dialog()).toBeNull()
+  expect(dispatch).not.toHaveBeenCalled()
+  expect(screen.getByTestId('project-row')).toBeTruthy()
+})
+
+test('a rejected removal brings the row back with the reason', async () => {
+  const { session } = fakeProjectsSession([project(ID, 'site')], {
+    handler: () => Promise.reject(new RpcCallError('rejected', 'No such project', { reason: 'x' })),
+  })
+  renderProjects(session)
+  await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
+  await userEvent.click(within(dialog()!).getByRole('button', { name: 'Remove' }))
+
+  const error = await screen.findByTestId('project-error')
+  expect(within(screen.getByTestId('project-row')).getByRole('alert')).toBe(error)
+  expect(name()).toBe('site')
+})
+
+test('refreshing sends the command for that project', async () => {
+  const { session, calls } = fakeProjectsSession([project(ID, 'site')])
+  renderProjects(session)
+  await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
+  await waitFor(() =>
+    expect(calls).toEqual([{ name: 'project.refresh', input: { projectId: ID } }]),
+  )
+  expect(screen.queryByTestId('project-error')).toBeNull()
+})
+
+test('a rejected refresh is told at the row', async () => {
+  const { session } = fakeProjectsSession([project(ID, 'site')], {
+    handler: () => Promise.reject(new RpcCallError('rejected', 'Gone', { reason: 'x' })),
+  })
+  renderProjects(session)
+  await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
+  expect(await screen.findByTestId('project-error')).toBeTruthy()
+})
+
+test('the list stays busy until the last of several commands is answered', async () => {
+  const outcomes = [Promise.withResolvers<unknown>(), Promise.withResolvers<unknown>()]
+  let sent = 0
+  const { session } = fakeProjectsSession([project(ID, 'site')], {
+    handler: async () => outcomes[sent++]!.promise,
+  })
+  renderProjects(session)
+  const refresh = screen.getByRole('button', { name: 'Check again' })
+  await userEvent.click(refresh)
+  await userEvent.click(refresh)
+
+  await act(async () => outcomes[0]!.resolve({ position: 2 }))
+  expect(busy()).toBe('true')
+  await act(async () => outcomes[1]!.resolve({ position: 3 }))
+  expect(busy()).toBe('false')
 })
