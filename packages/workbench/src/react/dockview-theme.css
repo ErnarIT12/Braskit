@@ -1,0 +1,50 @@
+@import 'dockview-react/dist/styles/dockview.css';
+
+/* Dockview takes its colors, sizes and spacing from these variables; here they all come from
+   the design tokens, so both color schemes and both densities apply to the layout as well. */
+.dockview-theme-braskit {
+  --dv-tabs-and-actions-container-font-size: inherit;
+  --dv-tabs-and-actions-container-height: var(--bk-row-height);
+  --dv-tab-font-size: inherit;
+  --dv-tab-margin: 0;
+  --dv-border-radius: var(--bk-radius);
+  --dv-tab-border-radius: 0;
+  --dv-sash-border-radius: 0;
+  --dv-dropdown-border-radius: var(--bk-radius);
+  --dv-spacing-padding: 0;
+  --dv-tab-close-icon-size: inherit;
+  --dv-overlay-z-index: 999;
+  --dv-floating-titlebar-height: var(--bk-row-height);
+  --dv-floating-group-border: none;
+  --dv-floating-group-dragging-opacity: 0.5;
+  --dv-drag-over-border: none;
+  --dv-active-sash-transition-duration: 0.1s;
+  --dv-active-sash-transition-delay: 0.5s;
+
+  --dv-group-view-background-color: var(--bk-color-bg);
+  --dv-tabs-and-actions-container-background-color: var(--bk-color-surface);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bk-color-bg);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--bk-color-surface);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bk-color-bg);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--bk-color-surface);
+  --dv-tab-divider-color: var(--bk-color-border);
+  --dv-activegroup-visiblepanel-tab-color: var(--bk-color-fg);
+  --dv-activegroup-hiddenpanel-tab-color: var(--bk-color-muted);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--bk-color-muted);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--bk-color-muted);
+  --dv-separator-border: var(--bk-color-border);
+  --dv-paneview-header-border-color: var(--bk-color-border);
+  --dv-paneview-active-outline-color: var(--bk-color-focus);
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: var(--bk-color-accent);
+  --dv-icon-hover-background-color: var(--bk-color-surface-raised);
+  --dv-tabs-container-scrollbar-color: var(--bk-color-border-strong);
+  --dv-drag-over-background-color: color-mix(in srgb, var(--bk-color-accent) 20%, transparent);
+  --dv-drag-over-border-color: var(--bk-color-accent);
+  --dv-edge-dock-indicator-color: var(--bk-color-accent);
+  --dv-floating-box-shadow: 0 var(--bk-space-2) var(--bk-space-5)
+    color-mix(in srgb, var(--bk-color-bg) 60%, transparent);
+  --dv-floating-border: 1px solid var(--bk-color-border-strong);
+  --dv-floating-titlebar-background-color: var(--bk-color-surface);
+  --dv-floating-titlebar-border-bottom: 1px solid var(--bk-color-border);
+}

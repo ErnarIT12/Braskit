@@ -370,3 +370,11 @@ test('the theme, density and language reach the main window and every popout, an
   delete root.dataset.theme
   delete root.dataset.density
 })
+
+test('dockview gets the theme that the stylesheet defines', async () => {
+  mountWorkbench()
+  await settle()
+  expect(screen.getByTestId('fake-dockview').getAttribute('data-theme-class')).toBe(
+    'dockview-theme-braskit',
+  )
+})
