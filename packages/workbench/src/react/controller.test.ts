@@ -454,3 +454,130 @@ test('with a single group its panel takes focus, and with no group nothing happe
   expect(() => controller.focusGroup('previous')).not.toThrow()
   controller.dispose()
 })
+
+test('popping out sends the active group to a window with the page for popouts', async () => {
+  const { fake, controller } = setup()
+  await controller.start()
+
+  controller.popoutActiveGroup()
+  expect(fake.popoutCalls).toEqual([
+    { group: fake.activeGroup, options: { popoutUrl: '/popout.html' } },
+  ])
+  controller.dispose()
+})
+
+test('a group that is already in a window, or no group at all, is not popped out', async () => {
+  const { fake, controller } = setup()
+  await controller.start()
+  const group = fake.activeGroup
+  if (!group) throw new Error('expected an active group')
+  group.api.location = { type: 'popout' }
+  controller.popoutActiveGroup()
+
+  fake.clear()
+  controller.popoutActiveGroup()
+  expect(fake.popoutCalls).toEqual([])
+  controller.dispose()
+})
+
+test('a window that cannot be opened is reported to the console and nothing else', async () => {
+  const { fake, notices, controller } = setup()
+  await controller.start()
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  fake.addPopoutGroup = () => Promise.reject(new Error('blocked'))
+
+  controller.popoutActiveGroup()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(log).toHaveBeenCalledTimes(1)
+  expect(notices).toEqual([])
+  log.mockRestore()
+  controller.dispose()
+})
+
+function stubWindow() {
+  const listeners = new Map<string, Set<() => void>>()
+  vi.stubGlobal('window', {
+    addEventListener: (type: string, listener: () => void) => {
+      const set = listeners.get(type) ?? new Set()
+      set.add(listener)
+      listeners.set(type, set)
+    },
+    removeEventListener: (type: string, listener: () => void) =>
+      listeners.get(type)?.delete(listener),
+  })
+  return {
+    count: (type: string) => listeners.get(type)?.size ?? 0,
+    fire: (type: string) => {
+      for (const listener of listeners.get(type) ?? []) listener()
+    },
+  }
+}
+
+const savedPopouts = (storage: ReturnType<typeof createMemoryStorage>) =>
+  (storage.read('layout.main') as { dockview: { popoutGroups?: unknown[] } }).dockview.popoutGroups
+
+test('on unload the layout is saved with its windows, and closing them afterwards is not saved', async () => {
+  const win = stubWindow()
+  const { fake, storage, controller } = setup()
+  await controller.start()
+  await vi.advanceTimersByTimeAsync(300)
+  fake.openPopout({} as Document)
+  const [popout] = fake.popouts
+
+  win.fire('beforeunload')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(savedPopouts(storage)).toHaveLength(1)
+
+  // Windows close together with the page; that must not replace the saved layout.
+  if (popout) fake.closePopout(popout)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(savedPopouts(storage)).toHaveLength(1)
+  controller.dispose()
+  vi.unstubAllGlobals()
+})
+
+test('saving resumes when the page stays open after all', async () => {
+  const win = stubWindow()
+  const { fake, storage, controller } = setup()
+  await controller.start()
+  fake.openPopout({} as Document)
+  win.fire('beforeunload')
+  await vi.advanceTimersByTimeAsync(0)
+
+  const [popout] = fake.popouts
+  await vi.advanceTimersByTimeAsync(1000)
+  if (popout) fake.closePopout(popout)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(savedPopouts(storage)).toBeUndefined()
+  controller.dispose()
+  vi.unstubAllGlobals()
+})
+
+test('the unload listener and its timer go away with the controller', async () => {
+  const win = stubWindow()
+  const { controller } = setup()
+  await controller.start()
+  expect(win.count('beforeunload')).toBe(1)
+
+  win.fire('beforeunload')
+  controller.dispose()
+  expect(win.count('beforeunload')).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
+  vi.unstubAllGlobals()
+})
+
+test('the position and size of a saved window reach dockview as they were saved', async () => {
+  const layout = savedLayout('welcome')
+  const popoutGroups = [
+    {
+      data: { id: '9', views: ['server'] },
+      gridReferenceGroup: '1',
+      position: { left: 40, top: 60, width: 1024, height: 768 },
+    },
+  ]
+  const raw = { ...layout, dockview: { ...layout.dockview, popoutGroups } }
+  const { fake, controller } = setup({ 'layout.main': { kind: 'value', value: raw } })
+  await controller.start()
+  expect(fake.fromJSONCalls[0]).toHaveProperty('popoutGroups', popoutGroups)
+  controller.dispose()
+})
