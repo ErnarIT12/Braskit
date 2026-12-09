@@ -33,10 +33,25 @@ const welcome = definePanel({
     return <p>welcome</p>
   },
 })
+const server = definePanel({
+  type: 'server',
+  title: () => 'Server',
+  icon: () => null,
+  params: z.object({}),
+  component: () => <p>server</p>,
+})
 const presets: BuiltinPreset[] = [
   {
     id: 'standard',
     title: () => 'Standard',
+    build(builder) {
+      const first = builder.addPanel({ type: 'welcome' })
+      builder.addPanel({ type: 'server', position: { referencePanel: first, direction: 'below' } })
+    },
+  },
+  {
+    id: 'focus',
+    title: () => 'Focus',
     build: (builder) => void builder.addPanel({ type: 'welcome' }),
   },
 ]
@@ -48,7 +63,7 @@ function mountWorkbench(overrides: Partial<Parameters<typeof Workbench>[0]> = {}
     <I18nextProvider i18n={createI18n('en')}>
       <button>outside</button>
       <Workbench
-        registry={createPanelRegistry([welcome])}
+        registry={createPanelRegistry([welcome, server])}
         commands={[defineCommand({ id: 'app.hello', title: () => 'App', run() {} })]}
         keybindings={[{ command: 'app.hello', key: 'Mod+L' }]}
         presets={presets}
@@ -88,7 +103,7 @@ test('panels read commands, shortcuts and presets from the workbench context', a
   )
   const bound = captured?.keybindings.bindings.map((binding) => binding.command) ?? []
   expect(bound).toEqual(expect.arrayContaining(['workbench.palette', 'app.hello', 'welcome.hello']))
-  expect(captured?.presets.builtin.map((preset) => preset.id)).toEqual(['standard'])
+  expect(captured?.presets.builtin.map((preset) => preset.id)).toEqual(['standard', 'focus'])
   expect(captured?.presets.user).toEqual([])
   expect(captured?.platform).toBe('windows')
 })
@@ -138,4 +153,44 @@ test('Escape closes the save dialog without saving and focus goes back', async (
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(captured?.presets.user).toEqual([])
   expect(document.activeElement).toBe(outside)
+})
+
+const panelIds = () => mounted[0]?.panels.map((panel) => panel.id)
+const keydown = (init: KeyboardEventInit) =>
+  new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+
+test('Ctrl+Alt+2 applies the second preset unless focus is in a text field', async () => {
+  mountWorkbench()
+  await settle()
+  expect(panelIds()).toEqual(['welcome', 'server'])
+  const outside = screen.getByRole('button', { name: 'outside' })
+
+  const chord = { key: '2', code: 'Digit2', ctrlKey: true, altKey: true }
+  const field = document.body.appendChild(document.createElement('input'))
+  field.dispatchEvent(keydown(chord))
+  expect(panelIds()).toEqual(['welcome', 'server'])
+  field.remove()
+
+  outside.dispatchEvent(keydown(chord))
+  expect(panelIds()).toEqual(['welcome'])
+})
+
+test('a shortcut pressed in a popout window runs the command and stops after it closes', async () => {
+  mountWorkbench()
+  await settle()
+  const dockview = mounted[0]
+  const popoutDocument = document.implementation.createHTMLDocument('popout')
+  const chord = { key: '2', code: 'Digit2', ctrlKey: true, altKey: true }
+
+  let popout!: ReturnType<NonNullable<typeof dockview>['openPopout']>
+  await act(async () => {
+    popout = dockview?.openPopout(popoutDocument) as typeof popout
+  })
+  popoutDocument.body.dispatchEvent(keydown(chord))
+  expect(panelIds()).toEqual(['welcome'])
+
+  await act(async () => dockview?.closePopout(popout))
+  captured?.api.applyPreset('standard')
+  popoutDocument.body.dispatchEvent(keydown(chord))
+  expect(panelIds()).toEqual(['welcome', 'server'])
 })

@@ -13,7 +13,12 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from 'zustand'
-import type { CommandDef, CommandServices, WorkbenchApi } from '../commands.ts'
+import {
+  createCommandRegistry,
+  type CommandDef,
+  type CommandServices,
+  type WorkbenchApi,
+} from '../commands.ts'
 import { UNAVAILABLE_PANEL } from '../layout.ts'
 import { resolveKeybindings, type KeybindingDef, type Platform } from '../keybindings.ts'
 import type { PanelRegistry } from '../panels.ts'
@@ -29,6 +34,7 @@ import {
 import { PanelHost } from './PanelHost.tsx'
 import { PromptDialog } from './PromptDialog.tsx'
 import { UnavailablePanel } from './UnavailablePanel.tsx'
+import { useKeybindings, useWindowDocuments } from './use-keybindings.ts'
 
 export type WorkbenchProps = {
   registry: PanelRegistry
@@ -106,16 +112,20 @@ export function Workbench(props: WorkbenchProps): ReactElement {
   // working with the latest translator and notice handler.
   const latest = useRef({ t, onNotice: props.onNotice })
   latest.current = { t, onNotice: props.onNotice }
-  const [controller, setController] = useState<WorkbenchController | null>(null)
+  const [ready, setReady] = useState<{ api: DockviewApi; controller: WorkbenchController } | null>(
+    null,
+  )
+  const controller = ready?.controller ?? null
   const [userPresets, setUserPresets] = useState<readonly UserPreset[]>([])
   const [dialog, setDialog] = useState<'savePreset' | null>(null)
-  const documents = useMemo(() => [document], [])
+  const documents = useWindowDocuments(ready?.api ?? null)
 
   const components = useMemo(() => panelComponents(registry), [registry])
   const onReady = useCallback(
     ({ api }: { api: DockviewApi }) =>
-      setController(
-        createWorkbenchController(api, {
+      setReady({
+        api,
+        controller: createWorkbenchController(api, {
           registry,
           presets: props.presets,
           defaultPresetId: props.defaultPresetId,
@@ -125,7 +135,7 @@ export function Workbench(props: WorkbenchProps): ReactElement {
           onNotice: (notice) => latest.current.onNotice?.(notice),
           ui: { openPalette() {}, openSavePresetDialog: () => setDialog('savePreset') },
         }),
-      ),
+      }),
     // The first render's props are the ones dockview's single ready event uses.
     [],
   )
@@ -166,6 +176,23 @@ export function Workbench(props: WorkbenchProps): ReactElement {
     () => resolveKeybindings(defaultKeybindings, settings.keybindings, platform),
     [defaultKeybindings, settings.keybindings, platform],
   )
+  const commandRegistry = useMemo(() => createCommandRegistry(commands), [commands])
+  const { services } = props
+  const runCommand = useCallback(
+    (id: string): boolean => {
+      const command = commandRegistry.get(id)
+      if (!command || !controller) return false
+      const ctx = { workbench: controller, t: latest.current.t, services }
+      if (command.when?.(ctx) === false) return false
+      commandRegistry.run(id, ctx).catch((error: unknown) => {
+        console.error(`Command ${id} failed`, error)
+      })
+      return true
+    },
+    [commandRegistry, controller, services],
+  )
+  useKeybindings(documents, keybindings.bindings, runCommand)
+
   const value = useMemo<WorkbenchContextValue>(
     () => ({
       api: controller ?? INERT_API,
