@@ -1,8 +1,10 @@
 // Stubs for what Radix and cmdk call and jsdom does not implement. Test setup files also run
 // for tests without a DOM, where this module does nothing.
 
+// jsdom of Vitest lists some properties it does not implement, with the value undefined, so a
+// property that is only present by name still counts as missing.
 function stub(target: object, name: string, value: unknown): void {
-  if (!(name in target))
+  if (!(name in target) || (target as Record<string, unknown>)[name] === undefined)
     Object.defineProperty(target, name, { configurable: true, writable: true, value })
 }
 
