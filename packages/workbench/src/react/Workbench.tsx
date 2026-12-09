@@ -88,6 +88,9 @@ const INERT_API: WorkbenchApi = {
   popoutActiveGroup() {},
 }
 
+/** Dockview applies this class to its root; the styles for it are in dockview-theme.css. */
+const DOCKVIEW_THEME = { name: 'braskit', className: 'dockview-theme-braskit' }
+
 /** One dockview component per registered panel type, plus the placeholder for the rest. */
 function panelComponents(
   registry: PanelRegistry,
@@ -271,7 +274,7 @@ export function Workbench(props: WorkbenchProps): ReactElement {
   return (
     <WorkbenchContext value={value}>
       <div className="size-full" data-testid="workbench">
-        <DockviewReact components={components} onReady={onReady} />
+        <DockviewReact components={components} theme={DOCKVIEW_THEME} onReady={onReady} />
       </div>
       {dialog === 'palette' && (
         <Palette
