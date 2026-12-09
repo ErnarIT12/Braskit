@@ -1,6 +1,6 @@
 import { CollectionName, type Entity } from '@braskit/contracts'
 import type { CoreStorage, OutboxRow, CommandReceipt } from './storage.ts'
-import type { StoredEvent } from './types.ts'
+import { parseListQuery, type StoredEvent } from './types.ts'
 function copy<T>(value: T): T {
   return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T)
 }
@@ -68,6 +68,26 @@ export function createMemoryStorage(): CoreStorage {
     findOne(name, field, value) {
       if (!/^[A-Za-z][A-Za-z0-9]*$/.test(field)) throw Error('Invalid field')
       return copy([...(collection(name)?.values() ?? [])].find((x) => x[field] === value) ?? null)
+    },
+    listWhere(name, where, page) {
+      const query = parseListQuery(where, page)
+      const found = [...(collection(name)?.values() ?? [])].filter((x) =>
+        query.filters.every(([field, value]) => x[field] === value),
+      )
+      if (!query.page) return copy(found)
+      const { orderBy, direction, limit, after } = query.page
+      const numbered = found.flatMap((x, index) => {
+        const key = x[orderBy]
+        return typeof key === 'number' ? [{ x, key, index }] : []
+      })
+      const sign = direction === 'asc' ? 1 : -1
+      return copy(
+        numbered
+          .filter(({ key }) => after === undefined || (key - after) * sign > 0)
+          .sort((a, b) => sign * (a.key - b.key || a.index - b.index))
+          .slice(0, limit)
+          .map(({ x }) => x),
+      )
     },
     applyOps(ops) {
       for (const op of ops) {
