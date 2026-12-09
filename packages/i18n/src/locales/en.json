@@ -126,6 +126,13 @@
         "resetDone": "The shortcut of “{{command}}” was reset.",
         "resetAllDone": "All shortcuts were reset.",
         "conflict": "Also used by: {{commands}}"
+      },
+      "layouts": {
+        "title": "Saved layouts",
+        "empty": "No saved layouts yet. Arrange the panels and run “Save layout as preset…” from the command palette.",
+        "nameLabel": "Layout name",
+        "removeTitle": "Remove “{{name}}”?",
+        "removeHint": "The saved layout is deleted. The panels that are open now stay as they are."
       }
     }
   },
