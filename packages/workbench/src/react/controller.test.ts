@@ -962,3 +962,26 @@ test('a built-in layout applied before the windows open cancels them', async () 
   expect(savedPopouts(storage)).toBeUndefined()
   controller.dispose()
 })
+
+test('a wait for windows that was replaced cannot end the wait of the layout that replaced it', async () => {
+  const next = userPreset(savedWithWindow())
+  const { fake, storage, controller } = setup({
+    ...withWindow(),
+    presets: { kind: 'value', value: [next] },
+  })
+  windowOpensAfter(500)(fake)
+  await controller.start()
+
+  // Loading the next layout settles the old wait; it must not release the new one.
+  controller.applyPreset(next.id)
+  await vi.advanceTimersByTimeAsync(400)
+  await controller.flush()
+  expect(storage.keysWritten()).toEqual([])
+  expect(fake.popouts).toHaveLength(0)
+
+  await vi.advanceTimersByTimeAsync(100 + 300)
+  expect(fake.popouts).toHaveLength(1)
+  expect(savedPopouts(storage)).toHaveLength(1)
+  expect(storage.writes.filter(([key]) => key === 'layout.main')).toHaveLength(1)
+  controller.dispose()
+})
