@@ -1,3 +1,4 @@
+import type { WorkbenchApi } from '@braskit/workbench'
 import { createStore } from 'zustand/vanilla'
 
 /**
@@ -8,4 +9,10 @@ export const addRequests = createStore<{ pending: boolean }>(() => ({ pending: f
 
 export function requestAddProject(): void {
   addRequests.setState({ pending: true })
+}
+
+/** Shows the projects panel and starts adding a project in it. */
+export function openAddProject(workbench: Pick<WorkbenchApi, 'openPanel'>): void {
+  workbench.openPanel('projects')
+  requestAddProject()
 }

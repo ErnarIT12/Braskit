@@ -67,7 +67,9 @@
       "connection": "Подключение",
       "shortcuts": "Главные сочетания",
       "noShortcut": "Без сочетания",
-      "openPalette": "Открыть палитру команд"
+      "openPalette": "Открыть палитру команд",
+      "addProject": "Добавить проект…",
+      "openSettings": "Настройки"
     },
     "server": {
       "title": "Сервер",

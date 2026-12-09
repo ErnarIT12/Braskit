@@ -1,7 +1,7 @@
 import { defineCommand, definePanel } from '@braskit/workbench'
 import { FolderIcon } from 'lucide-react'
 import { z } from 'zod'
-import { requestAddProject } from './add-request.ts'
+import { openAddProject } from './add-request.ts'
 import { ProjectsPanel } from './ProjectsPanel.tsx'
 
 export const projectsPanel = definePanel({
@@ -20,10 +20,7 @@ export const projectsPanel = definePanel({
     defineCommand({
       id: 'projects.add',
       title: (t) => t('command.projects.add'),
-      run: ({ workbench }) => {
-        workbench.openPanel('projects')
-        requestAddProject()
-      },
+      run: ({ workbench }) => openAddProject(workbench),
     }),
   ],
 })

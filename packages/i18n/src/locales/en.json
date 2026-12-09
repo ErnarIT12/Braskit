@@ -65,7 +65,9 @@
       "connection": "Connection",
       "shortcuts": "Main shortcuts",
       "noShortcut": "No shortcut",
-      "openPalette": "Open command palette"
+      "openPalette": "Open command palette",
+      "addProject": "Add project…",
+      "openSettings": "Settings"
     },
     "server": {
       "title": "Server",

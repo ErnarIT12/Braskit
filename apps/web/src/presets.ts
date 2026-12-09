@@ -10,6 +10,10 @@ export const appPresets: readonly BuiltinPreset[] = [
     build(builder) {
       const welcome = builder.addPanel({ type: 'welcome' })
       builder.addPanel({
+        type: 'projects',
+        position: { referencePanel: welcome, direction: 'left' },
+      })
+      builder.addPanel({
         type: 'server',
         position: { referencePanel: welcome, direction: 'below' },
       })

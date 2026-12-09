@@ -7,6 +7,7 @@ import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { AppProviders } from '../providers.tsx'
+import { addRequests } from './projects/add-request.ts'
 import { welcomePanel } from './welcome.tsx'
 
 // The context that the workbench gives its panels; the panel only reads it.
@@ -16,12 +17,16 @@ vi.mock('@braskit/workbench/react', async (importActual) => ({
   useWorkbench: () => workbench.current,
 }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  addRequests.setState({ pending: false })
+})
 
 function setup(overrides: KeybindingOverride[] = [], state?: ConnectionState) {
   const openPalette = vi.fn()
+  const openPanel = vi.fn()
   workbench.current = {
-    api: { openPalette },
+    api: { openPalette, openPanel },
     platform: 'windows',
     commands: builtinCommands,
     keybindings: resolveKeybindings(builtinKeybindings, overrides, 'windows'),
@@ -35,7 +40,7 @@ function setup(overrides: KeybindingOverride[] = [], state?: ConnectionState) {
       <Panel params={{}} panelId="welcome" api={{ setTitle() {}, close() {}, updateParams() {} }} />
     </AppProviders>,
   )
-  return { openPalette }
+  return { openPalette, openPanel }
 }
 
 const row = (command: string) =>
@@ -79,4 +84,18 @@ test('the button opens the command palette', async () => {
   const { openPalette } = setup()
   await userEvent.click(screen.getByRole('button', { name: 'Open command palette' }))
   expect(openPalette).toHaveBeenCalledTimes(1)
+})
+
+test('the add button opens the projects panel and asks it to start adding', async () => {
+  const { openPanel } = setup()
+  await userEvent.click(screen.getByRole('button', { name: 'Add project…' }))
+  expect(openPanel).toHaveBeenCalledExactlyOnceWith('projects')
+  expect(addRequests.getState().pending).toBe(true)
+})
+
+test('the settings button opens the settings panel', async () => {
+  const { openPanel } = setup()
+  await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  expect(openPanel).toHaveBeenCalledExactlyOnceWith('settings')
+  expect(addRequests.getState().pending).toBe(false)
 })

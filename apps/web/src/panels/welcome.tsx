@@ -1,10 +1,11 @@
 import { BraskitMark, Button, Kbd } from '@braskit/ui'
 import { definePanel, formatChord } from '@braskit/workbench'
 import { useWorkbench } from '@braskit/workbench/react'
-import { HouseIcon } from 'lucide-react'
+import { FolderPlusIcon, HouseIcon, SettingsIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useConnection } from '../providers.tsx'
+import { openAddProject } from './projects/add-request.ts'
 
 /** The commands the panel advertises, in this order. */
 const SHORTCUT_COMMANDS = [
@@ -62,7 +63,15 @@ function Welcome() {
           })}
         </ul>
       </section>
-      <div>
+      <div className="flex flex-wrap gap-(--bk-space-2)">
+        <Button onClick={() => openAddProject(api)}>
+          <FolderPlusIcon aria-hidden="true" />
+          {t('panel.welcome.addProject')}
+        </Button>
+        <Button variant="secondary" onClick={() => api.openPanel('settings')}>
+          <SettingsIcon aria-hidden="true" />
+          {t('panel.welcome.openSettings')}
+        </Button>
         <Button variant="secondary" onClick={() => api.openPalette()}>
           {t('panel.welcome.openPalette')}
         </Button>
