@@ -319,3 +319,54 @@ test('Ctrl+K while a dialog is open does not open a second one', async () => {
   expect(screen.getAllByRole('dialog')).toHaveLength(1)
   expect(screen.getByRole('dialog', { name: 'Save layout as preset' })).toBeTruthy()
 })
+
+function stubDarkPreference(initial: boolean) {
+  const handlers = new Set<() => void>()
+  const state = { dark: initial }
+  const original = window.matchMedia
+  window.matchMedia = ((media: string) => ({
+    get matches() {
+      return state.dark
+    },
+    media,
+    addEventListener: (_type: string, handler: () => void) => handlers.add(handler),
+    removeEventListener: (_type: string, handler: () => void) => handlers.delete(handler),
+  })) as unknown as typeof window.matchMedia
+  return {
+    subscriptions: () => handlers.size,
+    set(dark: boolean) {
+      state.dark = dark
+      for (const handler of handlers) handler()
+    },
+    restore: () => void (window.matchMedia = original),
+  }
+}
+
+test('the theme, density and language reach the main window and every popout, and follow changes', async () => {
+  const media = stubDarkPreference(true)
+  const { settings, unmount } = mountWorkbench()
+  await settle()
+  const root = document.documentElement
+  expect(root.dataset.theme).toBe('dark')
+  expect(root.dataset.density).toBe('comfortable')
+  expect(root.lang).toBe('en')
+
+  const dockview = mounted[0]
+  const popoutDocument = document.implementation.createHTMLDocument('popout')
+  await act(async () => void dockview?.openPopout(popoutDocument))
+  expect(popoutDocument.documentElement.dataset.theme).toBe('dark')
+
+  await act(async () => media.set(false))
+  expect(root.dataset.theme).toBe('light')
+  expect(popoutDocument.documentElement.dataset.theme).toBe('light')
+
+  await act(async () => settings.update({ theme: 'dark', density: 'compact' }))
+  expect(root.dataset.theme).toBe('dark')
+  expect(popoutDocument.documentElement.dataset.density).toBe('compact')
+
+  unmount()
+  expect(media.subscriptions()).toBe(0)
+  media.restore()
+  delete root.dataset.theme
+  delete root.dataset.density
+})

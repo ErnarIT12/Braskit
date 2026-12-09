@@ -26,6 +26,7 @@ import { buildPaletteItems, rememberRecent } from '../palette.ts'
 import { presetOrder, type BuiltinPreset, type UserPreset } from '../presets.ts'
 import type { ClientStorage } from '../storage.ts'
 import type { createSettingsStore } from '../settings.ts'
+import { applyAppearance, interfaceLanguage, usePrefersDark } from './appearance.ts'
 import { builtinCommands, builtinKeybindings } from './builtin-commands.ts'
 import {
   createWorkbenchController,
@@ -108,7 +109,7 @@ function panelComponents(
 
 export function Workbench(props: WorkbenchProps): ReactElement {
   const { registry, platform } = props
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const settings = useStore(props.settings)
   // Dockview reports ready once, so the controller reads these through refs and keeps
   // working with the latest translator and notice handler.
@@ -121,6 +122,13 @@ export function Workbench(props: WorkbenchProps): ReactElement {
   const [userPresets, setUserPresets] = useState<readonly UserPreset[]>([])
   const [dialog, setDialog] = useState<'palette' | 'savePreset' | null>(null)
   const documents = useWindowDocuments(ready?.api ?? null)
+  const prefersDark = usePrefersDark()
+  const language = interfaceLanguage(i18n.language)
+  const { theme, density } = settings
+  // Every window, popouts included, gets the same theme, density and language.
+  useEffect(() => {
+    for (const doc of documents) applyAppearance(doc, { theme, density }, language, prefersDark)
+  }, [documents, theme, density, language, prefersDark])
 
   const components = useMemo(() => panelComponents(registry), [registry])
   const onReady = useCallback(
