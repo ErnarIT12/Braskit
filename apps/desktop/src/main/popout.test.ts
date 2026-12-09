@@ -28,6 +28,46 @@ test('ignores features that are missing or not usable', () => {
   expect(parseWindowFeatures('width=Infinity,height=300')).toEqual({ height: 300 })
 })
 
+test('reads feature names in any case', () => {
+  expect(parseWindowFeatures('LEFT=1,Top=2, WIDTH=300 ,hEiGhT=200')).toEqual({
+    x: 1,
+    y: 2,
+    width: 300,
+    height: 200,
+  })
+})
+
+test('lets the last usable value of a repeated feature win', () => {
+  expect(parseWindowFeatures('width=300,width=500')).toEqual({ width: 500 })
+  expect(parseWindowFeatures('width=300,width=abc,width=0,width=99999')).toEqual({ width: 300 })
+  expect(parseWindowFeatures('left=5,LEFT=-7')).toEqual({ x: -7 })
+})
+
+test('accepts a pair only with exactly one equals sign', () => {
+  expect(parseWindowFeatures('left=10=20,top=5')).toEqual({ y: 5 })
+  expect(parseWindowFeatures('left==10,width')).toEqual({})
+})
+
+test('accepts plain decimal numbers only', () => {
+  expect(parseWindowFeatures('left=1e9,top=0x10,width=1e3,height=0b11')).toEqual({})
+  expect(parseWindowFeatures('left= ,top=+,width=.5,height=5.')).toEqual({})
+  expect(parseWindowFeatures('left=+12,top=-3.5')).toEqual({ x: 12, y: -3 })
+  const huge = '9'.repeat(400)
+  expect(parseWindowFeatures(`left=${huge},top=1`)).toEqual({ y: 1 })
+})
+
+test('turns a negative zero into zero', () => {
+  const rect = parseWindowFeatures('left=-0,top=-0.4')
+  expect(Object.is(rect.x, 0)).toBe(true)
+  expect(Object.is(rect.y, 0)).toBe(true)
+})
+
+test('ignores a size beyond any display but not a distant position', () => {
+  expect(parseWindowFeatures('width=16384,height=16385')).toEqual({ width: 16384 })
+  expect(parseWindowFeatures('width=1000000,height=2e4')).toEqual({})
+  expect(parseWindowFeatures('left=1000000,top=-1000000')).toEqual({ x: 1000000, y: -1000000 })
+})
+
 test('centres a window from a display that is gone', () => {
   const rect = { x: 30000, y: 30000, ...size }
   expect(clampToDisplays(rect, [primary], primary)).toEqual({ x: 760, y: 370, ...size })
@@ -52,6 +92,14 @@ test('moves a window that is mostly off screen', () => {
 test('keeps a window on a display left of the primary one', () => {
   const rect = { x: -1500, y: 200, ...size }
   expect(clampToDisplays(rect, [primary, left], primary)).toEqual(rect)
+})
+
+test('keeps a window on a display above the primary one', () => {
+  const above = { workArea: { x: 0, y: -1040, width: 1920, height: 1040 } }
+  const rect = { x: 200, y: -800, ...size }
+  expect(clampToDisplays(rect, [primary, above], primary)).toEqual(rect)
+  // Without that display the same position is off screen.
+  expect(clampToDisplays(rect, [primary], primary)).toEqual({ x: 760, y: 370, ...size })
 })
 
 test('shrinks a moved window that is larger than the fallback display', () => {
