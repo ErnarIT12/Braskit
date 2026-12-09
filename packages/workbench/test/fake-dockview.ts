@@ -2,6 +2,7 @@
 // needs layout boxes that jsdom does not compute, so the controller is tested against this and
 // the real library is covered by the end-to-end tests.
 import type { StorageRead } from '@braskit/contracts'
+import { vi } from 'vitest'
 import type { DockviewApi, IDockviewPanelProps, SerializedDockview } from 'dockview-react'
 import {
   createElement,
@@ -65,6 +66,8 @@ export class FakeDockview {
   activeGroup: FakeGroup | undefined
   /** When set, fromJSON clears the layout and throws it. */
   failFromJSON: Error | undefined
+  /** Like failFromJSON for the next call only. */
+  failNextFromJSON: Error | undefined
   readonly fromJSONCalls: SerializedDockview[] = []
   readonly popoutCalls: Array<{ group: FakeGroup; options: unknown }> = []
   readonly focused: string[] = []
@@ -240,7 +243,9 @@ export class FakeDockview {
   fromJSON(data: SerializedDockview): void {
     this.fromJSONCalls.push(data)
     this.clear()
-    if (this.failFromJSON) throw this.failFromJSON
+    const failure = this.failNextFromJSON ?? this.failFromJSON
+    this.failNextFromJSON = undefined
+    if (failure) throw failure
     const leaves = (
       data.grid.root as unknown as {
         data: Array<{ data: { id: string; views: string[]; activeView?: string } }>
@@ -395,4 +400,17 @@ export function createMemoryStorage(initial: Record<string, StorageRead> = {}) {
     keysWritten: () => storage.writes.map(([key]) => key),
   }
   return storage
+}
+
+/**
+ * Fake timers that Testing Library recognises: it only advances them for its own waits when a
+ * global named `jest` says so.
+ */
+export function useFakeTimersForUi(): () => void {
+  vi.useFakeTimers()
+  vi.stubGlobal('jest', { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) })
+  return () => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
 }
