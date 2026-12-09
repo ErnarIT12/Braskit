@@ -59,6 +59,25 @@
       "title": "Panel unavailable",
       "unknownPanel": "This version has no panel of type “{{type}}”.",
       "invalidParams": "The saved parameters of the “{{type}}” panel cannot be read."
+    },
+    "welcome": {
+      "title": "Welcome",
+      "connection": "Connection",
+      "shortcuts": "Main shortcuts",
+      "noShortcut": "No shortcut",
+      "openPalette": "Open command palette"
+    },
+    "server": {
+      "title": "Server",
+      "name": "Name",
+      "version": "Version",
+      "protocol": "Protocol",
+      "session": "Session",
+      "scopes": "Scopes",
+      "attempts": "Reconnect attempts",
+      "lastReason": "Last reason",
+      "none": "None",
+      "reconnect": "Reconnect"
     }
   },
   "command": {
@@ -71,5 +90,41 @@
       "focusPreviousGroup": "Focus previous group",
       "popoutGroup": "Move group to a new window"
     }
+  },
+  "shell": {
+    "statusBar": {
+      "label": "Connection status",
+      "openServer": "Show server details",
+      "serverVersion": "Server {{version}}"
+    },
+    "notice": {
+      "dismiss": "Dismiss",
+      "layout_restore_failed": "The saved layout could not be restored, so the default layout is shown. A copy of the saved one was kept.",
+      "panels_unavailable": "Some panels of the saved layout are not available in this version.",
+      "presets_restore_failed": "Some saved layouts could not be restored. A copy of them was kept.",
+      "settings_restore_failed": "The settings could not be restored, so the defaults are used. A copy of the saved ones was kept.",
+      "reason": {
+        "corrupt": "The saved data is damaged.",
+        "not_an_object": "The saved data has an unexpected form.",
+        "newer_version": "It was saved by a newer version of Braskit.",
+        "invalid": "The saved data is not valid.",
+        "migration_failed": "It could not be upgraded to this version.",
+        "unreadable": "The storage could not be read."
+      }
+    },
+    "unauthorized": {
+      "title": "Access denied",
+      "hint": "The server refused the access token. Open Braskit from the desktop app or from the link that the server printed, then try again."
+    },
+    "incompatible": {
+      "title": "Incompatible server",
+      "hint": "This version of Braskit and the server speak different protocol versions. The server supports: {{versions}}. Update Braskit or the server, then try again.",
+      "unknownVersions": "unknown"
+    },
+    "preset": {
+      "standard": "Standard",
+      "focus": "Focus"
+    },
+    "startupFailed": "Braskit could not start."
   }
 }
