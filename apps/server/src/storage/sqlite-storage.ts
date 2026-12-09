@@ -1,9 +1,47 @@
 import { CollectionName, type Entity } from '@braskit/contracts'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { databaseTime } from './database.ts'
-import type { CoreStorage, OutboxRow } from '@braskit/core'
+import { parseListQuery, type CoreStorage, type ListPage, type OutboxRow } from '@braskit/core'
 function encode(value: unknown) {
   return JSON.stringify(value) ?? 'null'
+}
+const numeric = "IN ('integer','real')"
+// Builds the text and parameters for a field query. The collection and every field name are
+// checked first and then written into the text, so the planner can match them against partial
+// and expression indexes; values only ever travel as parameters.
+export function buildListQuery(
+  collection: string,
+  where: Readonly<Record<string, string | number>>,
+  page?: ListPage,
+): { sql: string; params: Array<string | number> } {
+  const name = CollectionName.parse(collection)
+  const query = parseListQuery(where, page)
+  const params: Array<string | number> = []
+  const conditions = query.filters.flatMap(([field, value]) => {
+    params.push(value)
+    return [
+      `json_extract(data, '$.${field}') = ?`,
+      typeof value === 'string'
+        ? `json_type(data, '$.${field}') = 'text'`
+        : `json_type(data, '$.${field}') ${numeric}`,
+    ]
+  })
+  let tail = 'ORDER BY row_id'
+  if (query.page) {
+    const { orderBy, direction, limit, after } = query.page
+    const key = `json_extract(data, '$.${orderBy}')`
+    const asc = direction === 'asc'
+    conditions.push(`json_type(data, '$.${orderBy}') ${numeric}`)
+    if (after !== undefined) {
+      conditions.push(`${key} ${asc ? '>' : '<'} ?`)
+      params.push(after)
+    }
+    const way = asc ? 'ASC' : 'DESC'
+    tail = `ORDER BY ${key} ${way}, row_id ${way} LIMIT ?`
+    params.push(limit)
+  }
+  const sql = `SELECT data FROM projection_rows WHERE collection = '${name}' AND ${conditions.join(' AND ')} ${tail}`
+  return { sql, params }
 }
 export function createSqliteStorage(db: DatabaseSync): CoreStorage {
   const position = db.prepare('SELECT coalesce(max(position),0) AS position FROM events')
@@ -133,6 +171,15 @@ export function createSqliteStorage(db: DatabaseSync): CoreStorage {
       }
       const row = query.get(value)
       return row ? entity(row) : null
+    },
+    listWhere(collection, where, page) {
+      const { sql, params } = buildListQuery(collection, where, page)
+      let query = lookups.get(sql)
+      if (!query) {
+        query = db.prepare(sql)
+        lookups.set(sql, query)
+      }
+      return query.all(...params).map(entity)
     },
     position: () => Number(position.get()?.position),
     appendEvents(events, meta) {
