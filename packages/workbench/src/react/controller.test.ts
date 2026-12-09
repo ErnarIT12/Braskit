@@ -1,0 +1,221 @@
+import { createI18n } from '@braskit/i18n'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { z } from 'zod'
+import { createPanelRegistry, definePanel } from '../panels.ts'
+import type { BuiltinPreset } from '../presets.ts'
+import { asDockviewApi, createMemoryStorage, FakeDockview } from '../../test/fake-dockview.ts'
+import { createWorkbenchController, type WorkbenchNotice } from './controller.ts'
+
+const panel = (type: string, extra: { multiInstance?: boolean; defaultPlacement?: 'left' } = {}) =>
+  definePanel({
+    type,
+    title: () => type,
+    icon: () => null,
+    params: z.object({}),
+    component: () => null,
+    ...extra,
+  })
+const registry = createPanelRegistry([panel('welcome'), panel('server')])
+const presets: BuiltinPreset[] = [
+  {
+    id: 'standard',
+    title: () => 'Standard',
+    build(builder) {
+      const welcome = builder.addPanel({ type: 'welcome' })
+      builder.addPanel({
+        type: 'server',
+        position: { referencePanel: welcome, direction: 'below' },
+      })
+    },
+  },
+  {
+    id: 'focus',
+    title: () => 'Focus',
+    build: (builder) => void builder.addPanel({ type: 'welcome' }),
+  },
+]
+
+const timers = {
+  setTimeout: (callback: () => void, ms: number) => setTimeout(callback, ms),
+  clearTimeout: (handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+}
+const i18n = createI18n('en')
+
+function setup(initial: Parameters<typeof createMemoryStorage>[0] = {}) {
+  const fake = new FakeDockview({ knownComponents: ['welcome', 'server', 'workbench.unavailable'] })
+  const storage = createMemoryStorage(initial)
+  const notices: WorkbenchNotice[] = []
+  const ui = { openPalette: vi.fn(), openSavePresetDialog: vi.fn() }
+  const controller = createWorkbenchController(asDockviewApi(fake), {
+    registry,
+    presets,
+    defaultPresetId: 'standard',
+    storage,
+    timers,
+    getT: () => i18n.t,
+    onNotice: (notice) => notices.push(notice),
+    ui,
+  })
+  return { fake, storage, notices, ui, controller }
+}
+
+const types = (fake: FakeDockview) => fake.panels.map((candidate) => candidate.api.component)
+
+/** A saved layout with one panel per given component. */
+function savedLayout(...components: string[]) {
+  const source = new FakeDockview()
+  for (const component of components) source.addPanel({ id: component, component })
+  return { version: 1, preset: 'focus', workspaceId: 'main', dockview: source.toJSON() }
+}
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+test('without a saved layout it builds the default preset and says nothing', async () => {
+  const { fake, notices, controller } = setup()
+  await controller.start()
+  expect(types(fake)).toEqual(['welcome', 'server'])
+  expect(notices).toEqual([])
+  controller.dispose()
+})
+
+test('a corrupt layout file falls back to the default and tells the user', async () => {
+  const { fake, notices, storage, controller } = setup({ 'layout.main': { kind: 'corrupt' } })
+  await controller.start()
+  expect(types(fake)).toEqual(['welcome', 'server'])
+  expect(notices).toEqual([{ kind: 'layout_restore_failed', detail: 'corrupt' }])
+  // The storage already set the broken file aside, so there is nothing to copy.
+  expect(storage.keysWritten()).not.toContain('layout.main.unrestored')
+  controller.dispose()
+})
+
+test('a layout that is not an object is kept aside and replaced by the default', async () => {
+  const { storage, notices, controller } = setup({
+    'layout.main': { kind: 'value', value: 'text' },
+  })
+  await controller.start()
+  expect(storage.read('layout.main.unrestored')).toBe('text')
+  expect(notices).toEqual([{ kind: 'layout_restore_failed', detail: 'not_an_object' }])
+  controller.dispose()
+})
+
+test('a layout from a newer version is copied before anything overwrites it', async () => {
+  const raw = { ...savedLayout('welcome'), version: 2 }
+  const { fake, storage, notices, controller } = setup({
+    'layout.main': { kind: 'value', value: raw },
+  })
+  await controller.start()
+  expect(types(fake)).toEqual(['welcome', 'server'])
+  expect(storage.read('layout.main.unrestored')).toEqual(raw)
+  expect(notices).toEqual([{ kind: 'layout_restore_failed', detail: 'newer_version' }])
+  await controller.flush()
+  await vi.advanceTimersByTimeAsync(300)
+  // The copy comes first, then the regular save of the default layout.
+  expect(storage.keysWritten()).toEqual(['layout.main.unrestored', 'layout.main'])
+  controller.dispose()
+})
+
+test('a layout that dockview refuses is cleared, copied aside and replaced by the default', async () => {
+  const raw = savedLayout('welcome')
+  const { fake, storage, notices, controller } = setup({
+    'layout.main': { kind: 'value', value: raw },
+  })
+  fake.failFromJSON = new Error('bad layout')
+  await controller.start()
+  fake.failFromJSON = undefined
+  expect(storage.read('layout.main.unrestored')).toEqual(raw)
+  expect(notices).toEqual([{ kind: 'layout_restore_failed', detail: 'invalid' }])
+  controller.dispose()
+})
+
+test('a valid layout is loaded and a panel of an unknown type is reported', async () => {
+  const raw = savedLayout('welcome', 'terminal')
+  const { fake, notices, storage, controller } = setup({
+    'layout.main': { kind: 'value', value: raw },
+  })
+  await controller.start()
+  expect(types(fake)).toEqual(['welcome', 'workbench.unavailable'])
+  expect(notices).toEqual([{ kind: 'panels_unavailable', detail: 'terminal' }])
+  expect(storage.keysWritten()).not.toContain('layout.main.unrestored')
+  controller.dispose()
+})
+
+test('presets with one broken entry keep the valid one and the original array aside', async () => {
+  const good = {
+    id: crypto.randomUUID(),
+    name: 'Mine',
+    layout: savedLayout('welcome'),
+    createdAt: '2026-12-01T10:00:00.000Z',
+  }
+  const raw = [good, { id: 'broken' }]
+  const { storage, notices, controller } = setup({ presets: { kind: 'value', value: raw } })
+  await controller.start()
+  expect(controller.userPresets.getState().map((preset) => preset.id)).toEqual([good.id])
+  expect(storage.read('presets.unrestored')).toEqual(raw)
+  expect(notices).toEqual([{ kind: 'presets_restore_failed', detail: 'invalid' }])
+  controller.dispose()
+})
+
+test('layout changes are saved once they have settled and flush writes at once', async () => {
+  const { fake, storage, controller } = setup()
+  await controller.start()
+  await vi.advanceTimersByTimeAsync(300)
+  storage.writes.length = 0
+
+  fake.addPanel({ id: 'extra', component: 'welcome' })
+  fake.addPanel({ id: 'extra2', component: 'welcome' })
+  await vi.advanceTimersByTimeAsync(299)
+  expect(storage.writes).toEqual([])
+  await vi.advanceTimersByTimeAsync(1)
+  expect(storage.writes).toHaveLength(1)
+  expect(storage.writes[0]?.[0]).toBe('layout.main')
+  expect(storage.writes[0]?.[1]).toMatchObject({
+    version: 1,
+    preset: 'standard',
+    workspaceId: 'main',
+    dockview: fake.toJSON(),
+  })
+
+  storage.writes.length = 0
+  fake.addPanel({ id: 'extra3', component: 'server' })
+  await controller.flush()
+  expect(storage.keysWritten()).toEqual(['layout.main'])
+  expect(vi.getTimerCount()).toBe(0)
+  controller.dispose()
+})
+
+test('nothing is saved over a layout that could not be read or copied', async () => {
+  const unreadable = setup()
+  unreadable.storage.unreadable.add('layout.main')
+  await unreadable.controller.start()
+  unreadable.fake.addPanel({ id: 'extra', component: 'welcome' })
+  await unreadable.controller.flush()
+  expect(unreadable.storage.keysWritten()).not.toContain('layout.main')
+  expect(unreadable.notices).toEqual([{ kind: 'layout_restore_failed', detail: 'unreadable' }])
+  unreadable.controller.dispose()
+
+  const raw = { ...savedLayout('welcome'), version: 2 }
+  const uncopied = setup({ 'layout.main': { kind: 'value', value: raw } })
+  uncopied.storage.failing.add('layout.main.unrestored')
+  await uncopied.controller.start()
+  uncopied.fake.addPanel({ id: 'extra', component: 'welcome' })
+  await uncopied.controller.flush()
+  expect(uncopied.storage.keysWritten()).not.toContain('layout.main')
+  uncopied.controller.dispose()
+})
+
+test('dispose stops saving, writes what is pending and leaves no timers or subscriptions', async () => {
+  const { fake, storage, controller } = setup()
+  await controller.start()
+  await vi.advanceTimersByTimeAsync(300)
+  storage.writes.length = 0
+  fake.addPanel({ id: 'extra', component: 'welcome' })
+
+  controller.dispose()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(storage.keysWritten()).toEqual(['layout.main'])
+  expect(fake.subscriptions()).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
+})
