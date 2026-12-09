@@ -378,3 +378,16 @@ test('dockview gets the theme that the stylesheet defines', async () => {
     'dockview-theme-braskit',
   )
 })
+
+test('a layout that cannot be written when the page is hidden is logged, not left unhandled', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { storage } = mountWorkbench()
+  await settle()
+  storage.failing.add('layout.main')
+
+  // The default layout is still waiting for its delay, so hiding the page writes it at once.
+  await act(async () => void window.dispatchEvent(new Event('pagehide')))
+  await settle()
+  expect(log).toHaveBeenCalledWith('Cannot save the layout', expect.any(Error))
+  log.mockRestore()
+})
