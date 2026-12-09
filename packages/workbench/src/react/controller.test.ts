@@ -921,3 +921,44 @@ test('leaving the page after a layout without windows replaced the held one save
   controller.dispose()
   vi.unstubAllGlobals()
 })
+
+/** A saved layout with one panel in the grid and two in windows of their own. */
+function savedWithTwoWindows() {
+  const source = new FakeDockview()
+  source.addPanel({ id: 'welcome', component: 'welcome' })
+  const server = source.addPanel({
+    id: 'server',
+    component: 'server',
+    position: { referencePanel: 'welcome', direction: 'right' },
+  })
+  const note = source.addPanel({
+    id: 'note',
+    component: 'note',
+    position: { referencePanel: 'server', direction: 'right' },
+  })
+  source.openPopout({} as Document, server.group)
+  source.openPopout({} as Document, note.group)
+  return { version: 1, preset: 'standard', workspaceId: 'main', dockview: source.toJSON() }
+}
+
+test('a built-in layout applied before the windows open cancels them', async () => {
+  const { fake, storage, controller } = setup({
+    'layout.main': { kind: 'value', value: savedWithTwoWindows() },
+  })
+  windowOpensAfter(200)(fake)
+  await controller.start()
+
+  controller.applyPreset('focus')
+  // Dockview's own clear() would leave the windows pending, and they would open over the new
+  // layout; the fake fails on that when their time comes.
+  await vi.advanceTimersByTimeAsync(2_000)
+  await controller.flush()
+
+  expect(fake.violations).toEqual([])
+  expect(fake.popouts).toEqual([])
+  expect(fake.toJSON()).not.toHaveProperty('popoutGroups')
+  expect(fake.panels.map((candidate) => candidate.id)).toEqual(['welcome'])
+  expect(savedPreset(storage)).toBe('focus')
+  expect(savedPopouts(storage)).toBeUndefined()
+  controller.dispose()
+})
