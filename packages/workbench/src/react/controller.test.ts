@@ -773,3 +773,67 @@ test('presets are never written when their copy could not be made', async () => 
   log.mockRestore()
   context.controller.dispose()
 })
+
+const newerLayout = () => ({ ...savedLayout('welcome'), version: 99 })
+
+test('starting twice starts once: one notice, one copy, and nothing left subscribed afterwards', async () => {
+  const win = stubWindow()
+  const reads: string[] = []
+  const { fake, storage, notices, controller } = setup(
+    { 'layout.main': { kind: 'value', value: newerLayout() } },
+    { get: (key, memory) => (reads.push(key), memory.get(key)) },
+  )
+
+  await Promise.all([controller.start(), controller.start()])
+  expect(notices).toEqual([{ kind: 'layout_restore_failed', detail: 'newer_version' }])
+  expect(storage.keysWritten()).toEqual(['layout.main.unrestored'])
+  expect(reads.sort()).toEqual(['layout.main', 'presets'])
+  expect(win.count('beforeunload')).toBe(1)
+
+  controller.dispose()
+  expect(fake.subscriptions()).toBe(0)
+  expect(win.count('beforeunload')).toBe(0)
+  vi.unstubAllGlobals()
+})
+
+test('disposing while the layout is being copied stops everything after the copy', async () => {
+  let release!: () => void
+  const copyAllowed = new Promise<void>((resolve) => (release = resolve))
+  const { storage, notices, controller } = setup(
+    { 'layout.main': { kind: 'value', value: newerLayout() }, ...brokenPresets },
+    {
+      set: (key, value, memory) =>
+        key === 'layout.main.unrestored'
+          ? copyAllowed.then(() => memory.set(key, value))
+          : memory.set(key, value),
+    },
+  )
+  const started = controller.start()
+  await vi.advanceTimersByTimeAsync(0)
+  controller.dispose()
+
+  release()
+  await started
+  await vi.advanceTimersByTimeAsync(1_000)
+  // The notice about the layout came before the copy; the one about the presets must not follow.
+  expect(notices).toEqual([{ kind: 'layout_restore_failed', detail: 'newer_version' }])
+  expect(storage.keysWritten()).toEqual(['layout.main.unrestored'])
+})
+
+test('a controller that was disposed does not start: no reads, no subscriptions, no panels', async () => {
+  const win = stubWindow()
+  const reads: string[] = []
+  const { fake, notices, controller } = setup(
+    {},
+    { get: (key, memory) => (reads.push(key), memory.get(key)) },
+  )
+  controller.dispose()
+
+  await controller.start()
+  expect(reads).toEqual([])
+  expect(fake.subscriptions()).toBe(0)
+  expect(fake.panels).toEqual([])
+  expect(win.count('beforeunload')).toBe(0)
+  expect(notices).toEqual([])
+  vi.unstubAllGlobals()
+})
