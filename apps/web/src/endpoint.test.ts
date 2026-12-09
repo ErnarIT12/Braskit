@@ -222,3 +222,34 @@ test('reports a desktop app that cannot provide a server without its internal de
   await expect(resolve(first)).rejects.toThrow('The desktop app could not provide a Braskit server')
   await expect(resolve(first)).rejects.not.toThrow('internal detail')
 })
+
+function brokenStorage() {
+  const fail = () => {
+    throw new DOMException('The quota has been exceeded', 'QuotaExceededError')
+  }
+  return { getItem: vi.fn(fail), setItem: vi.fn(fail) }
+}
+
+test('a session storage that throws does not cost the token', async () => {
+  const location = { search: '', hash: '#token=' + token }
+  const sessionStorage = brokenStorage()
+  const resolve = createEndpointResolver({
+    location,
+    sessionStorage,
+    replaceHash: () => {
+      location.hash = ''
+    },
+  })
+  await expect(resolve(first)).resolves.toEqual({ wsUrl: url, token })
+  // The fragment is gone and the storage cannot be read: the copy in memory serves.
+  await expect(resolve({ attempt: 2, refresh: true })).resolves.toEqual({ wsUrl: url, token })
+  expect(sessionStorage.setItem).toHaveBeenCalledTimes(1)
+})
+
+test('a session storage that cannot be read is no better than an empty one', async () => {
+  const resolve = createEndpointResolver({
+    location: { search: '', hash: '' },
+    sessionStorage: brokenStorage(),
+  })
+  await expect(resolve(first)).rejects.toThrow(MISSING)
+})
