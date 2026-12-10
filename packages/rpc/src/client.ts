@@ -148,10 +148,10 @@ export function createRpcClient(options: {
             if (msg.type === 'delta') {
               const data = validate(def.delta, msg.data, 'internal')
               deliver = () => listener.delta(data, msg.seq)
-            } else {
+            } else if (msg.type === 'snapshot') {
               const data = validate(def.snapshot, msg.data, 'internal')
               deliver = () => listener.snapshot(data, msg.seq)
-            }
+            } else return
           } catch {
             unsubscribe()
             listener.end?.({ code: 'internal', message: 'Internal error' })

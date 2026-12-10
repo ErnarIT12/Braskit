@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '@braskit/contracts'
 import type { ClientSession, ConnectionState } from '@braskit/client-core'
 import { createI18n } from '@braskit/i18n'
 import { act, cleanup, render, screen } from '@testing-library/react'
@@ -12,7 +13,7 @@ afterEach(cleanup)
 const OPEN: ConnectionState = {
   status: 'open',
   server: { name: 'braskit-server', version: '1.2.3' },
-  protocol: 1,
+  protocol: PROTOCOL_VERSION,
   session: { id: 's', scopes: ['read'] },
 }
 
@@ -36,7 +37,7 @@ test('data-status follows the connection store', () => {
     OPEN,
     { status: 'reconnecting', attempt: 1, retryAt: 5, reason: 'Connection lost' },
     { status: 'unauthorized', message: 'Authorization failed' },
-    { status: 'incompatible', message: 'Unsupported protocol', supported: [2] },
+    { status: 'incompatible', message: 'Unsupported protocol', supported: [PROTOCOL_VERSION + 1] },
     { status: 'disposed' },
   ]
   for (const state of states) {

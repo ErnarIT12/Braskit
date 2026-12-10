@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '@braskit/contracts'
 import type { ClientSession, ConnectionState } from '@braskit/client-core'
 import { createI18n } from '@braskit/i18n'
 import { createSettingsStore, parseSettings } from '@braskit/workbench'
@@ -52,7 +53,7 @@ test('shows the workbench with the status bar while connecting and when open', (
       {
         status: 'open',
         server: { name: 'braskit-server', version: '1.0.0' },
-        protocol: 1,
+        protocol: PROTOCOL_VERSION,
         session: { id: 's', scopes: [] },
       },
       true,
@@ -85,11 +86,11 @@ test('an unauthorized client sees the hint instead of the workbench and can retr
 })
 
 test('an incompatible server is reported with the protocol versions it supports', () => {
-  setup({ status: 'incompatible', message: 'Unsupported protocol', supported: [2, 3] })
+  setup({ status: 'incompatible', message: 'Unsupported protocol', supported: [3, 4] })
   expect(screen.queryByTestId('workbench')).toBeNull()
   const blocked = screen.getByTestId('connection-blocked')
   expect(blocked.dataset.reason).toBe('incompatible')
-  expect(blocked.textContent).toContain('2, 3')
+  expect(blocked.textContent).toContain('3, 4')
 })
 
 test('notices from the start and from the workbench are shown until dismissed', async () => {

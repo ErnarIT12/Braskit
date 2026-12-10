@@ -1,7 +1,12 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SERVER_INFO_FILE, type Endpoint, type ServerInfo } from '@braskit/contracts'
+import {
+  PROTOCOL_VERSION,
+  SERVER_INFO_FILE,
+  type Endpoint,
+  type ServerInfo,
+} from '@braskit/contracts'
 import { HOME_MARKER_FILE } from '@braskit/server/home'
 import { startServer } from '@braskit/server/server'
 import type { App } from 'electron'
@@ -29,7 +34,7 @@ function info(port: number, name = 'foreign'): ServerInfo {
     port,
     httpUrl: `http://127.0.0.1:${port}`,
     wsUrl: `ws://127.0.0.1:${port}/ws`,
-    protocol: 1,
+    protocol: PROTOCOL_VERSION,
     token: token(name),
     serverVersion: '0.0.0',
     startedAt: '2026-01-01T00:00:00.000Z',

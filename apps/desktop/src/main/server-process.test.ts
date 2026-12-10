@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '@braskit/contracts'
 import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -44,8 +45,7 @@ async function script(source: string) {
   await writeFile(path, source)
   return path
 }
-const readyLine =
-  'BRASKIT_SERVER_READY {"wsUrl":"ws://127.0.0.1:41234/ws","httpUrl":"http://127.0.0.1:41234","port":41234,"protocol":1,"token":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","pid":1}'
+const readyLine = `BRASKIT_SERVER_READY {"wsUrl":"ws://127.0.0.1:41234/ws","httpUrl":"http://127.0.0.1:41234","port":41234,"protocol":${PROTOCOL_VERSION},"token":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","pid":1}`
 
 test('resolves with the ready info', async () => {
   const proc = await start({ nodePath: node, entry: fixture('lifeline-server.mjs') })
@@ -55,7 +55,7 @@ test('resolves with the ready info', async () => {
     token: 'x'.repeat(43),
     pid: proc.pid,
     port: 41234,
-    protocol: 1,
+    protocol: PROTOCOL_VERSION,
   })
   await proc.stop()
 })

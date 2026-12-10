@@ -32,6 +32,7 @@ test.each([
   { type: 'snapshot', sub: 1, seq: 0, data: [] },
   { type: 'resumed', sub: 1, from: 0 },
   { type: 'delta', sub: 1, seq: 1, data: {} },
+  { type: 'live', sub: 1, data: { append: 'text' } },
   { type: 'sub_end', sub: 1, error },
 ])('round trips $type', (message) =>
   expect(decodeRpcServerMessage(JSON.stringify(message))).toEqual(message),
@@ -51,6 +52,8 @@ test.each([
 )
 test.each([
   { type: 'result', id: 1, ok: false, error: { ...error, message: '' } },
+  { type: 'live', data: {} },
+  { type: 'live', sub: 0, data: {} },
   { type: 'delta', sub: 1, seq: 0, data: {} },
   { type: 'result', id: 1, ok: false, error: { ...error, message: 'x'.repeat(501) } },
 ])('rejects invalid server envelopes', (message) =>

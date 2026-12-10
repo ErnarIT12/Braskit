@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from './protocol.ts'
 import { expect, test } from 'vitest'
 import { parseServerInfo } from './server-info.ts'
 test('reads complete server metadata', () => {
@@ -8,7 +9,7 @@ test('reads complete server metadata', () => {
     port: 123,
     httpUrl: 'http://localhost:123',
     wsUrl: 'ws://localhost:123/ws',
-    protocol: 1,
+    protocol: PROTOCOL_VERSION,
     token: 'x'.repeat(43),
     serverVersion: '0',
     startedAt: '2026-12-08T00:00:00Z',

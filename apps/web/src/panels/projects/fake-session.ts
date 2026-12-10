@@ -1,5 +1,5 @@
 import type { CollectionState, ClientSession, ConnectionState } from '@braskit/client-core'
-import type { DomainCommandDef, Project } from '@braskit/contracts'
+import { PROTOCOL_VERSION, type DomainCommandDef, type Project } from '@braskit/contracts'
 import { vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 
@@ -53,7 +53,7 @@ export function fakeProjectsSession(
   const connection = createStore<ConnectionState>(() => ({
     status: 'open',
     server: { name: 'braskit-server', version: '1.0.0' },
-    protocol: 1,
+    protocol: PROTOCOL_VERSION,
     session: { id: 's', scopes: ['read', 'write'] },
   }))
   const calls: Array<{ name: string; input: unknown }> = []

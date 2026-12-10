@@ -36,7 +36,7 @@ test('desktop window connects through its bridge and cleans up on exit', async (
     console.log(`Cold start to a connected workbench: ${elapsed(launchedAt)} ms`)
     // The server panel is part of the default layout and shows what the server answered.
     await expect(page.getByTestId('server-version')).toHaveText(/^\d+\.\d+\.\d+/)
-    await expect(page.getByTestId('server-protocol')).toHaveText('1')
+    await expect(page.getByTestId('server-protocol')).toHaveText('2') // Mirrors PROTOCOL_VERSION.
     // Neither the server address nor the token is part of the page URL.
     expect(page.url()).toBe('braskit://app/index.html')
     await page.reload()
@@ -133,7 +133,7 @@ test('desktop app uses a running server and leaves it running on exit', async ()
     // A measurement, not a check: the budget for a ready interface with a server running is 2 s.
     console.log(`Start with a running server to a connected workbench: ${elapsed(launchedAt)} ms`)
     await expect(page.getByTestId('server-version')).toHaveText(/^\d+\.\d+\.\d+/)
-    await expect(page.getByTestId('server-protocol')).toHaveText('1')
+    await expect(page.getByTestId('server-protocol')).toHaveText('2') // Mirrors PROTOCOL_VERSION.
     // Not awaited: an app that fails to quit would hang here instead of failing the test.
     void app.close().catch(() => {})
     await expect.poll(() => launched.exitCode, { timeout: 10_000 }).toBe(0)

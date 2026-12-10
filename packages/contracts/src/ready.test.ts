@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from './protocol.ts'
 import { expect, test } from 'vitest'
 import { formatReadyLine, parseReadyLine } from './ready.ts'
 
@@ -7,7 +8,7 @@ const ready = {
   port: 47821,
   token: 't'.repeat(43),
   pid: 1,
-  protocol: 1,
+  protocol: PROTOCOL_VERSION,
 }
 
 test('round-trips a ready line', () => {

@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '@braskit/contracts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { get, request } from 'node:http'
 import { once } from 'node:events'
@@ -44,7 +45,7 @@ test('serves health on loopback', async () => {
     ok: true,
     name: 'braskit-server',
     version: '0.0.0',
-    protocol: 1,
+    protocol: PROTOCOL_VERSION,
   })
 })
 test('refuses non-loopback hosts', async () => {
@@ -82,7 +83,7 @@ function nextMessage(socket: WebSocket): Promise<string> {
 function closed(socket: WebSocket): Promise<{ code: number }> {
   return new Promise((resolve) => socket.once('close', (code) => resolve({ code })))
 }
-const hello = (token?: string, protocol = 1) =>
+const hello = (token?: string, protocol = PROTOCOL_VERSION) =>
   JSON.stringify({ type: 'hello', token, protocol, client: { name: 'test', version: '0' } })
 test('answers hello with welcome', async () => {
   const server = await start()
@@ -91,19 +92,20 @@ test('answers hello with welcome', async () => {
   expect(JSON.parse(await nextMessage(socket))).toEqual({
     type: 'welcome',
     session: { id: expect.any(String), scopes: ['read', 'write', 'terminal', 'admin'] },
-    protocol: 1,
+    protocol: PROTOCOL_VERSION,
     server: { name: 'braskit-server', version: '0.0.0' },
   })
 })
-test('rejects another protocol version with 4426', async () => {
+test('rejects a v1 hello with 4426 and advertises v2', async () => {
   const server = await start()
   const socket = await connect(server.wsUrl)
   const closing = closed(socket)
-  socket.send(hello(server.token, 2))
+  socket.send(hello(server.token, 1))
   expect(JSON.parse(await nextMessage(socket))).toMatchObject({
     type: 'error',
     code: 'protocol_mismatch',
-    supported: [1],
+    message: 'Unsupported protocol 1; server supports 2',
+    supported: [2],
   })
   expect(await closing).toEqual({ code: 4426 })
 })

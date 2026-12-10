@@ -1,15 +1,31 @@
 import { describe, expect, test } from 'vitest'
-import { checkHello, decodeClientMessage, decodeServerMessage } from './protocol.ts'
+import {
+  PROTOCOL_VERSION,
+  WS_CLOSE_SLOW_CONSUMER,
+  checkHello,
+  decodeClientMessage,
+  decodeServerMessage,
+} from './protocol.ts'
+
+test('pins the wire values', () => {
+  expect(PROTOCOL_VERSION).toBe(2)
+  expect(WS_CLOSE_SLOW_CONSUMER).toBe(4413)
+})
 
 const hello = {
   type: 'hello',
   token: 'a'.repeat(43),
-  protocol: 1,
+  protocol: PROTOCOL_VERSION,
   client: { name: 'braskit-web', version: '0.0.0' },
 } as const
 const malformed = {
   ok: false,
-  error: { type: 'error', code: 'bad_message', message: 'Malformed message', supported: [1] },
+  error: {
+    type: 'error',
+    code: 'bad_message',
+    message: 'Malformed message',
+    supported: [PROTOCOL_VERSION],
+  },
 }
 
 describe('decodeClientMessage', () => {
@@ -21,7 +37,7 @@ describe('decodeClientMessage', () => {
     ).toEqual({ ok: true, message: hello })
   })
   test('passes a newer protocol to handshake negotiation', () => {
-    const newer = { ...hello, protocol: 2 }
+    const newer = { ...hello, protocol: PROTOCOL_VERSION + 1 }
     expect(decodeClientMessage(JSON.stringify(newer))).toEqual({ ok: true, message: newer })
   })
   test.each([0, -1, 1.5, '1'])('rejects invalid protocol %j', (protocol) => {
@@ -44,7 +60,9 @@ describe('decodeClientMessage', () => {
     expect(decodeClientMessage('{"type":"shutdown"}')).toEqual(malformed)
   })
   test('requires client information', () => {
-    expect(decodeClientMessage('{"type":"hello","protocol":1}')).toEqual(malformed)
+    expect(
+      decodeClientMessage(JSON.stringify({ type: 'hello', protocol: PROTOCOL_VERSION })),
+    ).toEqual(malformed)
   })
   test('limits client name length', () => {
     expect(
@@ -60,11 +78,11 @@ describe('checkHello', () => {
     expect(checkHello(hello)).toBeNull()
   })
   test('reports the supported version on mismatch', () => {
-    expect(checkHello({ ...hello, protocol: 2 })).toEqual({
+    expect(checkHello({ ...hello, protocol: PROTOCOL_VERSION + 1 })).toEqual({
       type: 'error',
       code: 'protocol_mismatch',
-      message: 'Unsupported protocol 2; server supports 1',
-      supported: [1],
+      message: `Unsupported protocol ${PROTOCOL_VERSION + 1}; server supports ${PROTOCOL_VERSION}`,
+      supported: [PROTOCOL_VERSION],
     })
   })
 })
@@ -73,7 +91,7 @@ describe('decodeServerMessage', () => {
   const welcome = {
     type: 'welcome',
     session: { id: 'owner', scopes: ['read'] },
-    protocol: 1,
+    protocol: PROTOCOL_VERSION,
     server: { name: 'braskit-server', version: '1' },
   }
   test('decodes welcome and error messages', () => {
@@ -88,12 +106,12 @@ describe('decodeServerMessage', () => {
     const mismatch = {
       ...malformed.error,
       code: 'protocol_mismatch',
-      message: 'Unsupported protocol 2; server supports 1',
+      message: `Unsupported protocol ${PROTOCOL_VERSION + 1}; server supports ${PROTOCOL_VERSION}`,
     }
     expect(decodeServerMessage(JSON.stringify({ ...mismatch, extra: true }))).toEqual(mismatch)
   })
   test.each([
-    ['unknown protocol', { ...welcome, protocol: 2 }],
+    ['unknown protocol', { ...welcome, protocol: PROTOCOL_VERSION + 1 }],
     ['unknown server', { ...welcome, server: { ...welcome.server, name: 'other' } }],
     ['empty server version', { ...welcome, server: { ...welcome.server, version: '' } }],
   ] as const)('rejects a welcome with %s', (_, message) => {

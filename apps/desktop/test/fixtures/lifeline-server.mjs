@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs'
 const ready = {
   port: 41234,
-  protocol: 1,
+  protocol: 2, // Mirrors PROTOCOL_VERSION in @braskit/contracts.
   pid: process.pid,
   token: 'x'.repeat(43),
   httpUrl: 'http://127.0.0.1:41234',

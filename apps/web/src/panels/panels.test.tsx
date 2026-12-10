@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '@braskit/contracts'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { createI18n } from '@braskit/i18n'
 import type { ClientSession, ConnectionState } from '@braskit/client-core'
@@ -12,7 +13,7 @@ afterEach(cleanup)
 const OPEN: ConnectionState = {
   status: 'open',
   server: { name: 'braskit-server', version: '1.2.3' },
-  protocol: 1,
+  protocol: PROTOCOL_VERSION,
   session: { id: 'session-1', scopes: ['read', 'write'] },
 }
 
@@ -33,7 +34,7 @@ test('the server panel shows what the server told in its welcome', () => {
   setup()
   expect(screen.getByTestId('server-name').textContent).toBe('braskit-server')
   expect(screen.getByTestId('server-version').textContent).toBe('1.2.3')
-  expect(screen.getByTestId('server-protocol').textContent).toBe('1')
+  expect(screen.getByTestId('server-protocol').textContent).toBe(String(PROTOCOL_VERSION))
   expect(screen.getByTestId('server-session').textContent).toBe('session-1')
   expect(screen.getByTestId('server-scopes').textContent).toBe('read, write')
   expect(screen.getByTestId('server-attempts').textContent).toBe('0')

@@ -1,4 +1,4 @@
-import { addProject, projectsTopic } from '@braskit/contracts'
+import { PROTOCOL_VERSION, addProject, projectsTopic } from '@braskit/contracts'
 import { expect, it } from 'vitest'
 import { createClientSession, reconnectDelay } from './index.ts'
 import { fixture, welcome } from './test/fake-websocket.ts'
@@ -10,14 +10,14 @@ it('authenticates and exposes the welcome session', async () => {
   socket.open()
   expect(JSON.parse(socket.sent[0]!)).toEqual({
     type: 'hello',
-    protocol: 1,
+    protocol: PROTOCOL_VERSION,
     client: f.options.client,
     token: f.token,
   })
   socket.message(welcome)
   expect(s.connection.getState()).toEqual({
     status: 'open',
-    protocol: 1,
+    protocol: PROTOCOL_VERSION,
     server: welcome.server,
     session: welcome.session,
   })
@@ -79,14 +79,14 @@ it.each(['unauthorized', 'protocol_mismatch'])(
     for (let i = 0; i < (code === 'unauthorized' ? 2 : 1); i++) {
       await Promise.resolve()
       const socket = f.sockets[i]!
-      socket.message({ type: 'error', code, message: f.token, supported: [2] })
+      socket.message({ type: 'error', code, message: f.token, supported: [PROTOCOL_VERSION + 1] })
       socket.close(code === 'unauthorized' ? 4401 : 4426)
     }
     expect(s.connection.getState().status).toBe(code === 'unauthorized' ? code : 'incompatible')
     await Promise.resolve()
     expect(f.sockets).toHaveLength(code === 'unauthorized' ? 2 : 1)
     if (code === 'protocol_mismatch')
-      expect(s.connection.getState()).toMatchObject({ supported: [2] })
+      expect(s.connection.getState()).toMatchObject({ supported: [PROTOCOL_VERSION + 1] })
     expect(JSON.stringify(s.connection.getState())).not.toContain(f.token)
     expect(f.jobs.size).toBe(0)
     expect(f.sockets.every((x) => x.closed)).toBe(true)
@@ -170,7 +170,12 @@ it.each(['open', 'welcome', 'close', 'error'])(
 it('resets the authentication streak on transport failure and welcome', async () => {
   const f = fixture(),
     s = createClientSession(f.options)
-  const deny = { type: 'error', code: 'unauthorized', message: 'Denied', supported: [1] }
+  const deny = {
+    type: 'error',
+    code: 'unauthorized',
+    message: 'Denied',
+    supported: [PROTOCOL_VERSION],
+  }
   await Promise.resolve()
   f.sockets[0]!.message(deny)
   await Promise.resolve()

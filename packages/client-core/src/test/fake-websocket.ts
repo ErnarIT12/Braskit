@@ -1,5 +1,5 @@
 import type { SocketHandlers, WebSocketFactory } from '../connection.ts'
-import { type Timers, decodeClientMessage } from '@braskit/contracts'
+import { PROTOCOL_VERSION, type Timers, decodeClientMessage } from '@braskit/contracts'
 import type { RpcServer } from '@braskit/rpc'
 export class FakeSocket {
   sent: string[] = []
@@ -71,7 +71,7 @@ export function fixture() {
 export const welcome = {
   type: 'welcome',
   server: { name: 'braskit-server', version: '1' },
-  protocol: 1,
+  protocol: PROTOCOL_VERSION,
   session: { id: 'local', scopes: ['read', 'write'] },
 }
 export function serve(socket: FakeSocket, server: RpcServer, token: string) {

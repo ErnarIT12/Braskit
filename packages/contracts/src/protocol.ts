@@ -4,11 +4,12 @@ import { Scope } from './rpc.ts'
 export const APP_ORIGIN = 'braskit://app'
 export const WS_CLOSE_UNAUTHORIZED = 4401
 export type Endpoint = { wsUrl: string; token: string }
-export const PROTOCOL_VERSION = 1
+export const PROTOCOL_VERSION = 2
 export const SERVER_NAME = 'braskit-server'
 export const WS_PATH = '/ws'
 export const WS_CLOSE_BAD_MESSAGE = 4400
 export const WS_CLOSE_HELLO_TIMEOUT = 4408
+export const WS_CLOSE_SLOW_CONSUMER = 4413
 export const WS_CLOSE_PROTOCOL_MISMATCH = 4426
 
 const version = z.string().min(1).max(32)

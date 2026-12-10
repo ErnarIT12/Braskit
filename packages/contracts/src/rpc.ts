@@ -55,6 +55,7 @@ export const DeltaMessage = z.object({
   seq: z.int().positive(),
   data: z.unknown(),
 })
+export const LiveMessage = z.object({ type: z.literal('live'), sub: id, data: z.unknown() })
 export const SubEndMessage = z.object({
   type: z.literal('sub_end'),
   sub: id,
@@ -70,6 +71,7 @@ const serverMessage = z.discriminatedUnion('type', [
   SnapshotMessage,
   ResumedMessage,
   DeltaMessage,
+  LiveMessage,
   SubEndMessage,
 ])
 export type RpcClientMessage = z.infer<typeof clientMessage>

@@ -77,6 +77,22 @@ const topic = defineTopic({
   delta: z.number(),
 })
 const listener = () => ({ snapshot: vi.fn(), delta: vi.fn(), end: vi.fn(), resumed: vi.fn() })
+test('ignores live messages on an ordinary subscription and preserves its resume position', () => {
+  const h = setup()
+  h.attach()
+  const l = listener()
+  h.client.subscribe(topic, 1, l)
+  const request = h.messages[0]!
+  h.receive({ type: 'snapshot', sub: request.id, seq: 5, data: 10 })
+  h.receive({ type: 'live', sub: request.id, data: 99 })
+  h.receive({ type: 'live', sub: request.id, data: { append: 'text' } })
+  expect(l.snapshot.mock.calls).toEqual([[10, 5]])
+  expect(l.delta).not.toHaveBeenCalled()
+  expect(l.end).not.toHaveBeenCalled()
+  h.client.detach()
+  h.attach()
+  expect(h.messages).toEqual([request, { ...request, resumeFrom: 5 }])
+})
 test('reattaches subscriptions before retrying the same call', async () => {
   const h = setup()
   h.attach()
