@@ -14,7 +14,9 @@
         "packages/i18n/**",
         "packages/rpc/**",
         "packages/core/**",
-        "packages/client-core/**"
+        "packages/client-core/**",
+        "packages/provider-core/**",
+        "packages/provider-replay/**"
       ],
       "rules": {
         "import/no-nodejs-modules": "error"

@@ -23,16 +23,23 @@ test('requires registration', () =>
   expect(checkBoundaries([pkg('unknown')], RULES)[0]?.message).toBe(
     'unknown is not registered in boundary rules',
   ))
-test.each([contracts, '@braskit/i18n', '@braskit/rpc', '@braskit/core', '@braskit/client-core'])(
-  'keeps %s free of node types',
-  (name) => {
-    expect(checkBoundaries([pkg(name, [], true)], RULES).map((v) => v.message)).toEqual([
-      name + ' is pure and must not depend on @types/node',
-    ])
-  },
-)
+test.each([
+  contracts,
+  '@braskit/i18n',
+  '@braskit/rpc',
+  '@braskit/core',
+  '@braskit/client-core',
+  '@braskit/provider-core',
+  '@braskit/provider-replay',
+])('keeps %s free of node types', (name) => {
+  expect(checkBoundaries([pkg(name, [], true)], RULES).map((v) => v.message)).toEqual([
+    name + ' is pure and must not depend on @types/node',
+  ])
+})
 test('allows node types in ui', () =>
   expect(checkBoundaries([pkg('@braskit/ui', [], true)], RULES)).toEqual([]))
+test('allows node types in the Claude adapter', () =>
+  expect(checkBoundaries([pkg('@braskit/provider-claude', [], true)], RULES)).toEqual([]))
 test('isolates tooling', () =>
   expect(checkBoundaries([pkg('@braskit/e2e', [server])], RULES)[0]?.message).toBe(
     '@braskit/e2e is a tooling package and must not depend on @braskit/server',
@@ -62,3 +69,18 @@ test('allows workbench dependencies on ui and i18n', () =>
   expect(
     checkBoundaries([pkg('@braskit/workbench', ['@braskit/ui', '@braskit/i18n'])], RULES),
   ).toEqual([]))
+test.each(['@braskit/provider-replay', '@braskit/provider-claude'])(
+  'allows %s to depend on provider-core',
+  (name) => {
+    expect(
+      checkBoundaries(
+        [pkg(name, ['@braskit/provider-core']), pkg('@braskit/provider-core', [contracts])],
+        RULES,
+      ),
+    ).toEqual([])
+  },
+)
+test('keeps the core below the providers', () =>
+  expect(
+    checkBoundaries([pkg('@braskit/core', ['@braskit/provider-core'])], RULES)[0]?.message,
+  ).toBe('@braskit/core (layer 2) must not depend on @braskit/provider-core (layer 2)'))

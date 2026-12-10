@@ -7,8 +7,11 @@ export const RULES: BoundaryRules = {
     '@braskit/rpc': 1,
     '@braskit/core': 2,
     '@braskit/client-core': 2,
+    '@braskit/provider-core': 2,
     '@braskit/ui': 2,
     '@braskit/workbench': 3,
+    '@braskit/provider-replay': 3,
+    '@braskit/provider-claude': 3,
     '@braskit/server': 4,
     '@braskit/web': 4,
     '@braskit/desktop': 5,
@@ -21,6 +24,8 @@ export const RULES: BoundaryRules = {
     '@braskit/rpc',
     '@braskit/core',
     '@braskit/client-core',
+    '@braskit/provider-core',
+    '@braskit/provider-replay',
   ],
 }
 export function checkBoundaries(pkgs: WorkspacePackage[], rules: BoundaryRules): Violation[] {
