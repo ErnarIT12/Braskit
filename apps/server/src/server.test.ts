@@ -7,13 +7,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import WebSocket from 'ws'
+import { HOME_MARKER_FILE } from './home.ts'
 import { startServer, type RunningServer, type StartServerOptions } from './server.ts'
+import { preparedHome } from './test-home.ts'
+// Preparing a fresh home runs whoami and icacls, which can take much longer under load.
+const PROCESS_TEST_TIMEOUT_MS = 30_000
 const servers: RunningServer[] = []
 const homes: string[] = []
 async function temporaryHome() {
-  const home = await mkdtemp(join(tmpdir(), 'braskit-'))
+  const home = await preparedHome()
   homes.push(home)
   return home
+}
+async function temporaryFolder() {
+  const folder = await mkdtemp(join(tmpdir(), 'braskit-'))
+  homes.push(folder)
+  return folder
 }
 async function start(options: Partial<StartServerOptions> = {}) {
   const home = options.home ?? (await temporaryHome())
@@ -43,6 +52,18 @@ test('refuses non-loopback hosts', async () => {
     'Refusing to listen on non-loopback host: 0.0.0.0',
   )
 })
+test(
+  'creates and protects a home that does not exist yet',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async () => {
+    // Inside the folder that the cleanup removes, but not created before the start.
+    const home = join(await temporaryFolder(), 'home')
+    await start({ home })
+    if (process.platform === 'win32')
+      expect((await stat(join(home, HOME_MARKER_FILE))).isFile()).toBe(true)
+    else expect((await stat(home)).mode & 0o077).toBe(0)
+  },
+)
 test('reports a busy port', async () => {
   const server = await start()
   await expect(start({ port: server.port })).rejects.toMatchObject({ code: 'EADDRINUSE' })
@@ -168,7 +189,7 @@ test.each([
 test('ignores what follows a binary frame', async () => {
   const server = await start()
   const client = await session(server)
-  const added = await client.ask(call(1, 'project.add', { path: await temporaryHome() }))
+  const added = await client.ask(call(1, 'project.add', { path: await temporaryFolder() }))
   expect(added).toMatchObject({ ok: true })
   const { projectId } = (added as { value: { projectId: string } }).value
   const closing = closed(client.socket)
@@ -390,7 +411,7 @@ test('does not run a call that arrives before the handshake', async () => {
   const socket = await connect(server.wsUrl)
   const received = collect(socket)
   const closing = closed(socket)
-  socket.send(JSON.stringify(call(1, 'project.add', { path: await temporaryHome() })))
+  socket.send(JSON.stringify(call(1, 'project.add', { path: await temporaryFolder() })))
   expect(await closing).toEqual({ code: 4400 })
   expect(received).toMatchObject([{ type: 'error', code: 'bad_message' }])
   // The call was handled, if at all, before this snapshot is taken.
@@ -402,7 +423,7 @@ test('does not run a call that follows a hello with the wrong token', async () =
   const received = collect(socket)
   const closing = closed(socket)
   socket.send(hello(randomBytes(32).toString('base64url')))
-  socket.send(JSON.stringify(call(1, 'project.add', { path: await temporaryHome() })))
+  socket.send(JSON.stringify(call(1, 'project.add', { path: await temporaryFolder() })))
   expect(await closing).toEqual({ code: 4401 })
   expect(received).toMatchObject([{ type: 'error', code: 'unauthorized' }])
   expect(await (await session(server)).projects()).toMatchObject({ data: { items: [] } })

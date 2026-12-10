@@ -16,6 +16,8 @@ export function resolveHome(input: {
 }): string {
   return resolve(input.cwd, input.flag || input.env.BRASKIT_HOME || join(input.homedir, '.braskit'))
 }
+// The marker means the directory is already private, so the tools are not run again.
+export const HOME_MARKER_FILE = '.braskit-home'
 export async function ensurePrivateDir(
   dir: string,
   options: { platform?: NodeJS.Platform; run?(file: string, args: string[]): Promise<string> } = {},
@@ -25,7 +27,7 @@ export async function ensurePrivateDir(
     if ((await stat(dir)).mode & 0o077) await chmod(dir, 0o700)
     return
   }
-  const marker = join(dir, '.braskit-home')
+  const marker = join(dir, HOME_MARKER_FILE)
   try {
     await stat(marker)
     return

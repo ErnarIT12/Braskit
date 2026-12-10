@@ -1,12 +1,12 @@
-import { mkdtemp, rm, stat, readdir, readFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { rm, stat, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, expect } from 'vitest'
 import { SERVER_INFO_FILE, parseServerInfo } from '@braskit/contracts'
 import { startServer } from './server.ts'
 import { removeServerInfo } from './server-info.ts'
+import { preparedHome } from './test-home.ts'
 test('publishes only the current instance until shutdown', async ({ onTestFinished }) => {
-  const home = await mkdtemp(join(tmpdir(), 'braskit-'))
+  const home = await preparedHome()
   onTestFinished(() => rm(home, { recursive: true, force: true }))
   const server = await startServer({ home, version: '0' })
   try {

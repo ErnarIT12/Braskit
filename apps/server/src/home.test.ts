@@ -1,10 +1,10 @@
-import { mkdtemp, rm, readFile, stat } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, win32 } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { test, expect, vi } from 'vitest'
-import { resolveHome, ensurePrivateDir } from './home.ts'
+import { resolveHome, ensurePrivateDir, HOME_MARKER_FILE } from './home.ts'
 // Running the Windows tools can take much longer than the default when the machine is busy.
 const PROCESS_TEST_TIMEOUT_MS = 30_000
 // PATH may offer another program first, such as the GNU whoami in Git Bash.
@@ -37,7 +37,7 @@ test('does not mark the directory when the owner is unknown', async ({ onTestFin
     'Unable to identify home directory owner',
   )
   expect(run).toHaveBeenCalledOnce()
-  await expect(stat(join(dir, '.braskit-home'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(stat(join(dir, HOME_MARKER_FILE))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 test('does not mark the directory when icacls fails', async ({ onTestFinished }) => {
   const dir = await mkdtemp(join(tmpdir(), 'braskit-'))
@@ -49,7 +49,16 @@ test('does not mark the directory when icacls fails', async ({ onTestFinished })
   await expect(ensurePrivateDir(dir, { platform: 'win32', run })).rejects.toThrow(
     'Access is denied',
   )
-  await expect(stat(join(dir, '.braskit-home'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(stat(join(dir, HOME_MARKER_FILE))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+test('skips the Windows tools when the directory is already marked', async ({ onTestFinished }) => {
+  const dir = await mkdtemp(join(tmpdir(), 'braskit-'))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
+  await writeFile(join(dir, HOME_MARKER_FILE), '')
+  const run = vi.fn(async () => '')
+  // The marker means the work is done: a start must not launch whoami or icacls again.
+  await ensurePrivateDir(dir, { platform: 'win32', run })
+  expect(run).not.toHaveBeenCalled()
 })
 test('resolves home against the caller working directory', () => {
   const cwd = resolve('work'),

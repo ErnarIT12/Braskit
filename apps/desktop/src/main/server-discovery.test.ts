@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SERVER_INFO_FILE, type Endpoint, type ServerInfo } from '@braskit/contracts'
+import { HOME_MARKER_FILE } from '@braskit/server/home'
 import { startServer } from '@braskit/server/server'
 import type { App } from 'electron'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -241,6 +242,8 @@ test('reads server.json, treating a missing or broken file as no server', async 
 
 test('finds a real server through server.json and rejects a wrong token', async () => {
   const home = await temporaryDir()
+  // A home that is already prepared: the start must not run the Windows tools here.
+  await writeFile(join(home, HOME_MARKER_FILE), '')
   const server = await startServer({ home, version: '0.0.0' })
   try {
     const probe = createProbe('0.0.0')

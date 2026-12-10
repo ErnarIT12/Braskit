@@ -21,6 +21,7 @@ import { inspectProjectHandler } from './projects/inspect.ts'
 import { startServer, type RunningServer } from './server.ts'
 import { StateLockedError, openStateDatabase } from './storage/database.ts'
 import { createSqliteStorage } from './storage/sqlite-storage.ts'
+import { preparedHome } from './test-home.ts'
 
 let root: string
 let home: string
@@ -30,7 +31,7 @@ const sockets: WebSocket[] = []
 
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'braskit-')))
-  home = join(root, 'home')
+  home = await preparedHome(root)
   server = await startServer({ home, version: '0' })
 })
 afterEach(async () => {

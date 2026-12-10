@@ -7,6 +7,7 @@ import { PROTOCOL_VERSION } from '@braskit/contracts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import WebSocket, { WebSocketServer } from 'ws'
 import { startServer, type RunningServer } from './server.ts'
+import { preparedHome } from './test-home.ts'
 
 // What the tests make fail inside the RPC server, which the server composes but does not own.
 const failures = vi.hoisted(() => ({ publish: 0, create: false }))
@@ -32,10 +33,12 @@ vi.mock('@braskit/rpc', async (importOriginal) => {
 })
 
 let root: string
+let home: string
 let server: RunningServer | undefined
 const sockets: WebSocket[] = []
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'braskit-'))
+  home = await preparedHome(root)
 })
 afterEach(async () => {
   failures.publish = 0
@@ -66,7 +69,7 @@ async function session(running: RunningServer) {
 }
 
 test('runs the queued effect when publishing the commit fails', async () => {
-  server = await startServer({ home: join(root, 'home'), version: '0' })
+  server = await startServer({ home, version: '0' })
   const client = await session(server)
   client.socket.send(JSON.stringify({ type: 'subscribe', id: 1, topic: 'projects', params: {} }))
   expect(await client.next()).toMatchObject({ type: 'snapshot', data: { items: [] } })
@@ -89,7 +92,6 @@ test('runs the queued effect when publishing the commit fails', async () => {
 })
 
 test('releases the state database when a step after opening it fails', async () => {
-  const home = join(root, 'home')
   failures.create = true
   await expect(startServer({ home, version: '0' })).rejects.toThrow('Injected setup failure')
   failures.create = false
@@ -98,7 +100,6 @@ test('releases the state database when a step after opening it fails', async () 
 })
 
 test('removes server.json and the lock when the shutdown fails', async () => {
-  const home = join(root, 'home')
   server = await startServer({ home, version: '0' })
   const close = vi.spyOn(WebSocketServer.prototype, 'close').mockImplementationOnce((callback) => {
     callback?.(new Error('Injected close failure'))
