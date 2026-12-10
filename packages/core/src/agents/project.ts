@@ -3,10 +3,12 @@ import {
   AGENT_REQUESTS_COLLECTION,
   AGENT_SESSIONS_COLLECTION,
   AgentEvents,
+  AgentItem,
   AgentSession,
   type CollectionOp,
 } from '@braskit/contracts'
 import type { ReadModel, StoredEvent } from '../types.ts'
+import { findMessage } from './queue.ts'
 
 function upsertSession(session: AgentSession): CollectionOp {
   return {
@@ -14,6 +16,19 @@ function upsertSession(session: AgentSession): CollectionOp {
     collection: AGENT_SESSIONS_COLLECTION,
     entity: AgentSession.parse(session),
   }
+}
+function upsertItem(item: AgentItem): CollectionOp {
+  return { op: 'upsert', collection: AGENT_ITEMS_COLLECTION, entity: AgentItem.parse(item) }
+}
+// The first 120 characters of a message on one line.
+function previewOf(text: string): string | null {
+  const start = text.replace(/\s+/g, ' ').trim().slice(0, 120)
+  // A cut between the halves of a surrogate pair would leave half a character.
+  return start.replace(/[\ud800-\udbff]$/, '').trimEnd() || null
+}
+// A message that gets a turn the session does not have yet starts that turn.
+function starting(turnId: string) {
+  return { status: 'starting', activeTurnId: turnId, stalled: null } as const
 }
 function removeAll(read: ReadModel, collection: string, sessionId: string): CollectionOp[] {
   return read
@@ -72,6 +87,45 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
     case 'agent.session_configured': {
       const { sessionId, requested } = AgentEvents[row.type].data.parse(row.data)
       return [change(sessionId, () => ({ requested }))]
+    }
+    case 'agent.message_submitted': {
+      const { sessionId, item } = AgentEvents[row.type].data.parse(row.data)
+      return [
+        upsertItem({ ...item, createdAt: time }),
+        change(sessionId, ({ queue, nextSeq, preview, title, activeTurnId }) => ({
+          nextSeq: Math.max(nextSeq, item.seq + 1),
+          queue: item.delivery === 'queued' ? { ...queue, count: queue.count + 1 } : queue,
+          preview: preview ?? (title === null ? previewOf(item.text) : null),
+          ...(item.turnId && item.turnId !== activeTurnId ? starting(item.turnId) : {}),
+        })),
+      ]
+    }
+    case 'agent.message_delivery': {
+      const data = AgentEvents[row.type].data.parse(row.data)
+      const { sessionId, messageId, delivery, reason, turnId } = data
+      const message = findMessage(read, messageId)!
+      // A message never goes back to the queue, so leaving `queued` shortens it.
+      const left = message.delivery === 'queued' ? 1 : 0
+      return [
+        upsertItem({
+          ...message,
+          delivery,
+          deliveryReason: reason,
+          turnId: turnId ?? message.turnId,
+        }),
+        change(sessionId, ({ queue }) => ({
+          queue: { ...queue, count: queue.count - left },
+          ...(turnId ? starting(turnId) : {}),
+        })),
+      ]
+    }
+    case 'agent.queue_resumed': {
+      const { sessionId } = AgentEvents[row.type].data.parse(row.data)
+      return [change(sessionId, ({ queue }) => ({ queue: { ...queue, paused: false } }))]
+    }
+    case 'agent.interrupt_requested': {
+      const { sessionId } = AgentEvents[row.type].data.parse(row.data)
+      return [change(sessionId, () => ({ status: 'interrupting' }))]
     }
     case 'agent.session_deleted': {
       const { sessionId } = AgentEvents[row.type].data.parse(row.data)
