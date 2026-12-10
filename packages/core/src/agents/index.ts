@@ -6,6 +6,7 @@ export {
   type CreateSessionPayload,
   type StopPayload,
 } from './sessions.ts'
+export { Observation, type ObservePayload } from './observe.ts'
 export {
   nextQueued,
   type DeliverPayload,

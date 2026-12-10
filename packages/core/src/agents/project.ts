@@ -5,10 +5,20 @@ import {
   AgentEvents,
   AgentItem,
   AgentSession,
+  AppliedConfig,
   type CollectionOp,
 } from '@braskit/contracts'
 import type { ReadModel, StoredEvent } from '../types.ts'
 import { findMessage } from './queue.ts'
+
+// What is known about a provider that has reported nothing yet.
+const nothingApplied: AppliedConfig = {
+  model: null,
+  effort: null,
+  permissionMode: null,
+  authSource: 'unknown',
+  agentVersion: null,
+}
 
 function upsertSession(session: AgentSession): CollectionOp {
   return {
@@ -28,7 +38,13 @@ function previewOf(text: string): string | null {
 }
 // A message that gets a turn the session does not have yet starts that turn.
 function starting(turnId: string) {
-  return { status: 'starting', activeTurnId: turnId, stalled: null } as const
+  return {
+    status: 'starting',
+    activeTurnId: turnId,
+    activeTurnStartedAt: null,
+    stalled: null,
+    lastError: null,
+  } as const
 }
 function removeAll(read: ReadModel, collection: string, sessionId: string): CollectionOp[] {
   return read
@@ -41,12 +57,10 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
   const time = new Date(row.occurredAt).toISOString()
   function change(sessionId: string, apply: (session: AgentSession) => Partial<AgentSession>) {
     const session = AgentSession.parse(read.get(AGENT_SESSIONS_COLLECTION, sessionId))
-    return upsertSession({
-      ...session,
-      ...apply(session),
-      updatedAt: time,
-      lastActivityAt: time,
-    })
+    const changed = { ...session, ...apply(session), updatedAt: time, lastActivityAt: time }
+    // A pause holds messages back, so it ends with the last of them.
+    if (!changed.queue.count) changed.queue = { count: 0, paused: false }
+    return upsertSession(changed)
   }
   switch (row.type) {
     case 'agent.session_created': {
@@ -61,6 +75,7 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
           providerSessionId: null,
           status: 'idle',
           activeTurnId: null,
+          activeTurnStartedAt: null,
           stalled: null,
           queue: { count: 0, paused: false },
           pendingRequests: 0,
@@ -118,6 +133,92 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
           ...(turnId ? starting(turnId) : {}),
         })),
       ]
+    }
+    case 'agent.session_ready': {
+      const { sessionId, providerSessionId, applied } = AgentEvents[row.type].data.parse(row.data)
+      return [change(sessionId, () => ({ providerSessionId, applied }))]
+    }
+    case 'agent.config_applied': {
+      const data = AgentEvents[row.type].data.parse(row.data)
+      return [
+        change(data.sessionId, ({ applied }) => ({
+          applied: AppliedConfig.parse({
+            ...(applied ?? nothingApplied),
+            ...data.applied,
+          }),
+        })),
+      ]
+    }
+    case 'agent.session_failed': {
+      const { sessionId, ...lastError } = AgentEvents[row.type].data.parse(row.data)
+      return [change(sessionId, () => ({ status: 'error', lastError }))]
+    }
+    case 'agent.turn_started': {
+      const { sessionId, turnId } = AgentEvents[row.type].data.parse(row.data)
+      return [
+        change(sessionId, ({ status, activeTurnId }) => {
+          if (turnId !== activeTurnId) return {}
+          // Only a starting turn becomes a running one: an interruption stays in progress.
+          const running = status === 'starting' ? 'running' : status
+          return { status: running, activeTurnStartedAt: time }
+        }),
+      ]
+    }
+    case 'agent.turn_completed': {
+      const data = AgentEvents[row.type].data.parse(row.data)
+      const { sessionId, turnId, seq, usage, totalCostUsd } = data
+      return [
+        upsertItem({
+          id: data.itemId,
+          sessionId,
+          turnId,
+          seq,
+          createdAt: time,
+          parentToolCallItemId: null,
+          kind: 'turn_end',
+          outcome: data.outcome,
+          durationMs: data.durationMs,
+          usage,
+          costUsd: totalCostUsd,
+          error: data.error,
+        }),
+        change(sessionId, ({ nextSeq, usage: sum }) => ({
+          status: 'idle',
+          activeTurnId: null,
+          activeTurnStartedAt: null,
+          stalled: null,
+          nextSeq: Math.max(nextSeq, seq + 1),
+          usage: {
+            inputTokens: sum.inputTokens + (usage?.inputTokens ?? 0),
+            outputTokens: sum.outputTokens + (usage?.outputTokens ?? 0),
+            cacheReadTokens: sum.cacheReadTokens + (usage?.cacheReadTokens ?? 0),
+            cacheWriteTokens: sum.cacheWriteTokens + (usage?.cacheWriteTokens ?? 0),
+            // The provider reports the cost of the whole session, not of the turn.
+            costUsd: totalCostUsd ?? sum.costUsd,
+            turns: sum.turns + 1,
+          },
+        })),
+      ]
+    }
+    case 'agent.item_added': {
+      const { sessionId, item } = AgentEvents[row.type].data.parse(row.data)
+      return [
+        upsertItem({ ...item, createdAt: time }),
+        change(sessionId, ({ nextSeq }) => ({ nextSeq: Math.max(nextSeq, item.seq + 1) })),
+      ]
+    }
+    case 'agent.tool_completed': {
+      const data = AgentEvents[row.type].data.parse(row.data)
+      const { sessionId, status, output, truncated } = data
+      const item = AgentItem.parse(read.get(AGENT_ITEMS_COLLECTION, data.itemId))
+      return [
+        upsertItem({ ...item, status, output, truncated, completedAt: time } as AgentItem),
+        change(sessionId, () => ({})),
+      ]
+    }
+    case 'agent.queue_paused': {
+      const { sessionId } = AgentEvents[row.type].data.parse(row.data)
+      return [change(sessionId, ({ queue }) => ({ queue: { ...queue, paused: true } }))]
     }
     case 'agent.queue_resumed': {
       const { sessionId } = AgentEvents[row.type].data.parse(row.data)

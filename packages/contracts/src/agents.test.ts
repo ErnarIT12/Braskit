@@ -89,6 +89,7 @@ const session = {
   providerSessionId: 'provider-session',
   status: 'running',
   activeTurnId: turnId,
+  activeTurnStartedAt: timestamp,
   stalled: { phase: 'stream', since: timestamp },
   queue: { count: 1, paused: false },
   pendingRequests: 0,
@@ -265,6 +266,7 @@ test('validates a session', () => {
     applied: null,
     providerSessionId: null,
     activeTurnId: null,
+    activeTurnStartedAt: null,
     stalled: null,
     usage: { ...session.usage, costUsd: null },
     lastError: null,
@@ -313,6 +315,8 @@ test('rejects a session with a malformed identity, date or number', () => {
   rejects({ id: 'x' })
   rejects({ projectId: 'x' })
   rejects({ activeTurnId: 'x' })
+  rejects({ activeTurnStartedAt: 'recently' })
+  rejects({ activeTurnStartedAt: undefined })
   rejects({ provider: 'Claude' })
   rejects({ status: 'paused' })
   rejects({ requested: { ...session.requested, permissionMode: null } })

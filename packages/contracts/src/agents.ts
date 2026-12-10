@@ -84,6 +84,8 @@ export const AgentSession = z.object({
   providerSessionId: z.string().max(200).nullable(),
   status: AgentSessionStatus,
   activeTurnId: TurnId.nullable(),
+  // When the provider began the active turn; null until it does, whatever the status says.
+  activeTurnStartedAt: timestamp.nullable(),
   stalled: z.object({ phase: z.string().max(32), since: timestamp }).nullable(),
   queue: z.object({ count: nonneg, paused: z.boolean() }),
   pendingRequests: nonneg,

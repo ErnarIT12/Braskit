@@ -121,6 +121,7 @@ test('creates an idle session in the directory of its project', () => {
     providerSessionId: null,
     status: 'idle',
     activeTurnId: null,
+    activeTurnStartedAt: null,
     stalled: null,
     queue: { count: 0, paused: false },
     pendingRequests: 0,

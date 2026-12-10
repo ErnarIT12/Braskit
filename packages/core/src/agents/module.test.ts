@@ -79,11 +79,11 @@ function setup() {
   return { storage, core, run, payload, agentEffects }
 }
 
-test('registers the commands people give to agent sessions', () => {
-  const { remove, create, rename, stop, configure, send, cancel, interrupt, resumeQueue } =
+test('registers the commands of agent sessions', () => {
+  const { remove, create, rename, stop, configure, send, cancel, interrupt, resumeQueue, observe } =
     AGENT_COMMANDS
   expect(Object.keys(agentsModule.commands).sort()).toEqual(
-    [create, rename, remove, stop, configure, send, cancel, interrupt, resumeQueue].sort(),
+    [create, rename, remove, stop, configure, send, cancel, interrupt, resumeQueue, observe].sort(),
   )
 })
 
