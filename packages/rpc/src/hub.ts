@@ -1,6 +1,10 @@
 import { collectDelta } from './collection-delta.ts'
-import type { Entity, CollectionTopicDef, CollectionDelta } from '@braskit/contracts'
 import type {
+  CollectionDelta,
+  CollectionPage,
+  CollectionQueryTopicDef,
+  CollectionTopicDef,
+  Entity,
   TopicDef,
   Scope,
   Logger,
@@ -120,5 +124,19 @@ export function collectionTopic<E extends Entity>(
   return topic<Record<string, never>, { items: E[] }, CollectionDelta<Entity>>(def, {
     snapshot: () => ({ items: impl.list() }),
     delta: (_, batch) => collectDelta(batch.ops, def.collection),
+  })
+}
+export function collectionQueryTopic<P, E extends Entity>(
+  def: CollectionQueryTopicDef<P, E>,
+  impl: { page(params: P, ctx: CallContext): CollectionPage<E> },
+): TopicHandler {
+  return topic<P, CollectionPage<E>, CollectionDelta<Entity>>(def, {
+    snapshot: (params, ctx) => impl.page(params, ctx),
+    // match sees the parsed entity, as the snapshot does. The delta keeps the raw one:
+    // topic() validates it, and parsing twice would apply transforms twice.
+    delta: (params, batch) =>
+      collectDelta(batch.ops, def.collection, (entity) =>
+        def.match(params, validate(def.entity, entity, 'internal')),
+      ),
   })
 }

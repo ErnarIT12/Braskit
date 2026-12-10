@@ -11,7 +11,7 @@ import {
   type Scope,
 } from '@braskit/contracts'
 import { validate, toRpcError, RpcFailure } from './errors.ts'
-export { collectionTopic, topic, type TopicHandler } from './hub.ts'
+export { collectionQueryTopic, collectionTopic, topic, type TopicHandler } from './hub.ts'
 export type CallContext = { session: SessionInfo }
 export type PublishBatch = { position: number; ops: readonly CollectionOp[] }
 export type RpcConnection = {

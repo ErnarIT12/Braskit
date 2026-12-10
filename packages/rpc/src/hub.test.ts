@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import {
   decodeRpcServerMessage,
+  defineCollectionQueryTopic,
   defineCollectionTopic,
   defineTopic,
   type CollectionOp,
@@ -8,7 +9,13 @@ import {
   type Scope,
 } from '@braskit/contracts'
 import { z } from 'zod'
-import { collectionTopic, createRpcServer, topic, type TopicHandler } from './server.ts'
+import {
+  collectionQueryTopic,
+  collectionTopic,
+  createRpcServer,
+  topic,
+  type TopicHandler,
+} from './server.ts'
 import { RpcFailure } from './errors.ts'
 const def = defineTopic({
   name: 'numbers',
@@ -182,6 +189,182 @@ test('delivers deltas only for the collection of the topic', () => {
   ])
   expect(h.messages.slice(1)).toEqual([
     { type: 'delta', sub: 1, seq: 12, data: { upsert: [{ id: 'y' }], remove: ['z'] } },
+  ])
+})
+const itemsByGroup = defineCollectionQueryTopic({
+  name: 'items.byGroup',
+  scope: 'read',
+  collection: 'items',
+  params: z.object({ group: z.string() }),
+  entity: z.object({ id: z.string(), group: z.string() }),
+  match: ({ group }, item) => item.group === group,
+})
+function setupQuery() {
+  const h = setup(
+    ['read'],
+    [
+      collectionQueryTopic(itemsByGroup, {
+        page: ({ group }, { session }) => ({
+          items: [{ id: session.id, group }],
+          hasMore: group === 'a',
+        }),
+      }),
+    ],
+  )
+  return {
+    ...h,
+    subscribe: (id: number, group: string, resumeFrom?: number) =>
+      h.send({ type: 'subscribe', id, topic: itemsByGroup.name, params: { group }, resumeFrom }),
+  }
+}
+function groupQuery<E extends { id: string; group: string }>(entity: z.ZodType<E>, row: E) {
+  const topicDef = defineCollectionQueryTopic({
+    name: 'items.byGroup',
+    scope: 'read',
+    collection: 'items',
+    params: z.object({ group: z.string() }),
+    entity,
+    match: ({ group }, item) => item.group === group,
+  })
+  return collectionQueryTopic(topicDef, {
+    page: () => ({ items: [row], hasMore: false }),
+  })
+}
+const upsert = (entity: { id: string } & Record<string, unknown>): CollectionOp => ({
+  op: 'upsert',
+  collection: 'items',
+  entity,
+})
+test('matches deltas against the same normalized entity as the snapshot', () => {
+  const entity = z.object({ id: z.string(), group: z.string().toLowerCase() })
+  const row = { id: 'x', group: 'A' }
+  const h = setup(['read'], [groupQuery(entity, row)])
+  h.send({ type: 'subscribe', id: 1, topic: 'items.byGroup', params: { group: 'a' } })
+  h.publish([upsert(row)])
+  expect(h.messages).toEqual([
+    {
+      type: 'snapshot',
+      sub: 1,
+      seq: 10,
+      data: { items: [{ id: 'x', group: 'a' }], hasMore: false },
+    },
+    {
+      type: 'delta',
+      sub: 1,
+      seq: 11,
+      data: { upsert: [{ id: 'x', group: 'a' }], remove: [] },
+    },
+  ])
+})
+test('applies entity transforms to an outgoing delta exactly once', () => {
+  const entity = z.object({
+    id: z.string(),
+    group: z.string(),
+    mark: z.string().transform((s) => s + '!'),
+  })
+  const row = { id: 'x', group: 'a', mark: 'm' }
+  const h = setup(['read'], [groupQuery(entity, row)])
+  h.send({ type: 'subscribe', id: 1, topic: 'items.byGroup', params: { group: 'a' } })
+  h.publish([upsert(row)])
+  expect(h.messages[1]).toMatchObject({ data: { upsert: [{ mark: 'm!' }] } })
+})
+test('ends only the query subscription whose upsert fails the entity schema', () => {
+  const entity = z.object({ id: z.string(), group: z.string() })
+  const h = setup(['read'], [groupQuery(entity, { id: 'x', group: 'a' }), numbers])
+  h.send({ type: 'subscribe', id: 1, topic: 'items.byGroup', params: { group: 'a' } })
+  h.sub(2)
+  h.publish([upsert({ id: 'bad', group: 5 })])
+  h.publish([upsert({ id: 'good', group: 'a' })])
+  expect(h.messages.slice(2)).toEqual([
+    { ...internalEnd, sub: 1 },
+    { type: 'delta', sub: 2, seq: 11, data: 11 },
+    { type: 'delta', sub: 2, seq: 12, data: 12 },
+  ])
+  expect(h.logger.error).toHaveBeenCalledWith('Subscription failed', {
+    cause: expect.any(RpcFailure),
+  })
+})
+test('keeps each query subscription on its own params after another unsubscribes', () => {
+  const h = setupQuery()
+  h.subscribe(1, 'a')
+  h.subscribe(2, 'b')
+  const first = { id: 'one', group: 'a' }
+  const second = { id: 'two', group: 'b' }
+  h.publish([upsert(first)])
+  h.publish([upsert(second)])
+  h.send({ type: 'unsubscribe', id: 1 })
+  h.publish([upsert(first), upsert(second)])
+  expect(h.messages.slice(2)).toEqual([
+    { type: 'delta', sub: 1, seq: 11, data: { upsert: [first], remove: [] } },
+    { type: 'delta', sub: 2, seq: 12, data: { upsert: [second], remove: [] } },
+    { type: 'delta', sub: 2, seq: 13, data: { upsert: [second], remove: [] } },
+  ])
+})
+test('passes the parsed params to page and match', () => {
+  const page = vi.fn(() => ({ items: [], hasMore: false }))
+  const lowered = defineCollectionQueryTopic({
+    name: 'items.lowered',
+    scope: 'read',
+    collection: 'items',
+    params: z.object({ group: z.string().toLowerCase() }),
+    entity: z.object({ id: z.string(), group: z.string() }),
+    match: ({ group }, item) => item.group === group,
+  })
+  const h = setup(['read'], [collectionQueryTopic(lowered, { page })])
+  h.send({ type: 'subscribe', id: 1, topic: 'items.lowered', params: { group: 'A' } })
+  expect(page).toHaveBeenCalledWith({ group: 'a' }, expect.anything())
+  h.publish([upsert({ id: 'one', group: 'a' }), upsert({ id: 'two', group: 'A' })])
+  expect(h.messages.slice(1)).toEqual([
+    { type: 'delta', sub: 1, seq: 11, data: { upsert: [{ id: 'one', group: 'a' }], remove: [] } },
+  ])
+})
+test('snapshots each query page with its hasMore flag', () => {
+  const h = setupQuery()
+  h.subscribe(1, 'a')
+  h.subscribe(2, 'b')
+  expect(h.messages).toEqual([
+    {
+      type: 'snapshot',
+      sub: 1,
+      seq: 10,
+      data: { items: [{ id: 's', group: 'a' }], hasMore: true },
+    },
+    {
+      type: 'snapshot',
+      sub: 2,
+      seq: 10,
+      data: { items: [{ id: 's', group: 'b' }], hasMore: false },
+    },
+  ])
+})
+test('sends matching upserts and all collection removals to each query', () => {
+  const h = setupQuery()
+  h.subscribe(1, 'a')
+  h.subscribe(2, 'b')
+  const a = { id: 'one', group: 'a' }
+  const b = { id: 'two', group: 'b' }
+  h.publish([
+    { op: 'upsert', collection: 'items', entity: a },
+    { op: 'upsert', collection: 'items', entity: b },
+    { op: 'remove', collection: 'items', id: 'gone' },
+    { op: 'remove', collection: 'other', id: 'unrelated' },
+    { op: 'upsert', collection: 'other', entity: { id: 'foreign', group: 'a' } },
+  ])
+  expect(h.messages.slice(2)).toEqual([
+    { type: 'delta', sub: 1, seq: 11, data: { upsert: [a], remove: ['gone'] } },
+    { type: 'delta', sub: 2, seq: 11, data: { upsert: [b], remove: ['gone'] } },
+  ])
+})
+test('resumes a query with only matching changes after the cursor', () => {
+  const h = setupQuery()
+  const item = { id: 'one', group: 'a' }
+  h.publish([{ op: 'remove', collection: 'items', id: 'before' }])
+  h.publish([{ op: 'upsert', collection: 'items', entity: { id: 'two', group: 'b' } }])
+  h.publish([{ op: 'upsert', collection: 'items', entity: item }])
+  h.subscribe(1, 'a', 11)
+  expect(h.messages).toEqual([
+    { type: 'resumed', sub: 1, from: 11 },
+    { type: 'delta', sub: 1, seq: 13, data: { upsert: [item], remove: [] } },
   ])
 })
 test('rejects invalid subscription parameters', () => {

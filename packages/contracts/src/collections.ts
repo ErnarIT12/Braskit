@@ -43,6 +43,7 @@ export function defineCollectionTopic<E extends Entity>({
 export type CollectionPage<E> = { items: E[]; hasMore: boolean }
 export type CollectionQueryTopicDef<P, E> = TopicDef<P, CollectionPage<E>, CollectionDelta<E>> & {
   collection: string
+  entity: z.ZodType<E>
   match(params: P, entity: E): boolean
 }
 export function defineCollectionQueryTopic<P, E extends Entity>({
@@ -69,6 +70,7 @@ export function defineCollectionQueryTopic<P, E extends Entity>({
       delta: z.object({ upsert: z.array(entity), remove: z.array(z.string()) }),
     }),
     collection: CollectionName.parse(collection),
+    entity,
     match,
   }
 }

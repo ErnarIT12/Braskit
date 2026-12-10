@@ -12,3 +12,10 @@ test('last operation wins for each id', () => {
   expect(collectDelta([remove, up(2)], 'projects')).toEqual({ upsert: [up(2).entity], remove: [] })
   expect(collectDelta([remove], 'tasks')).toBeNull()
 })
+test('matches only the final upsert for an id and skips empty deltas', () => {
+  expect(collectDelta([up(1), up(2)], 'projects', (entity) => entity.n === 1)).toBeNull()
+  expect(collectDelta([up(1), remove], 'projects', () => false)).toEqual({
+    upsert: [],
+    remove: ['x'],
+  })
+})

@@ -93,6 +93,22 @@ test('ignores live messages on an ordinary subscription and preserves its resume
   h.attach()
   expect(h.messages).toEqual([request, { ...request, resumeFrom: 5 }])
 })
+test('resumes each subscription from its own position', () => {
+  const h = setup()
+  h.attach()
+  h.client.subscribe(topic, 1, listener())
+  h.client.subscribe(topic, 2, listener())
+  const [first, second] = h.messages
+  h.receive({ type: 'snapshot', sub: first?.id, seq: 3, data: 10 })
+  h.receive({ type: 'snapshot', sub: second?.id, seq: 8, data: 20 })
+  h.receive({ type: 'delta', sub: first?.id, seq: 5, data: 11 })
+  h.client.detach()
+  h.attach()
+  expect(h.messages.slice(2)).toEqual([
+    { ...first, resumeFrom: 5 },
+    { ...second, resumeFrom: 8 },
+  ])
+})
 test('reattaches subscriptions before retrying the same call', async () => {
   const h = setup()
   h.attach()
