@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useStore } from 'zustand'
-import { useBridge, useConnection, useSession } from '../providers.tsx'
+import { useBridge, useConnection, useSession, useWorkbenchProject } from '../providers.tsx'
 
 type WorktreeError = 'unavailable' | 'invalid' | 'already' | 'diffUnavailable'
 
@@ -37,7 +37,9 @@ function Worktrees() {
   const projects = useStore(client.collection(projectsTopic))
   const worktrees = useStore(client.collection(worktreesTopic))
   const [support, setSupport] = useState<boolean | null>(null)
-  const [projectId, setProjectId] = useState('')
+  const workbenchProject = useWorkbenchProject()
+  const [selectedProjectId, setProjectId] = useState('')
+  const projectId = workbenchProject ?? selectedProjectId
   const [worktreeId, setWorktreeId] = useState('')
   const [diff, setDiff] = useState<{ id: string; text: string } | null>(null)
   const [error, setError] = useState<WorktreeError | null>(null)
@@ -124,7 +126,7 @@ function Worktrees() {
             <select
               className="rounded-(--bk-radius) border border-border bg-surface p-2"
               value={projectId}
-              disabled={pending || !ready}
+              disabled={workbenchProject !== null || pending || !ready}
               onChange={(event) => {
                 setProjectId(event.target.value)
                 setWorktreeId('')
@@ -135,7 +137,9 @@ function Worktrees() {
               <option value="">{t('panel.worktrees.choose')}</option>
               {projects.ids.flatMap((id) => {
                 const row = projects.byId[id]
-                return row?.inspection.status === 'ok' && row.inspection.isGitRepo
+                return (workbenchProject === null || id === workbenchProject) &&
+                  row?.inspection.status === 'ok' &&
+                  row.inspection.isGitRepo
                   ? [
                       <option key={id} value={id}>
                         {row.name}
