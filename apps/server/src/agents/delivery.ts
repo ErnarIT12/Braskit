@@ -156,7 +156,7 @@ export function agentDelivery(
           end(turn),
         ]
       } catch {
-        const reason = cancel.cancelled ? interrupted : 'Agent failed. Check the CLI and sign-in.'
+        const reason = cancel.cancelled ? interrupted : 'Agent turn failed.'
         return [end(turn, reason)]
       }
     },

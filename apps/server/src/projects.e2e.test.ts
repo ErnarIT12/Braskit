@@ -414,7 +414,10 @@ test('an agent failure closes the turn without a retry or raw error', async () =
   )
   await client.call(sendAgentMessage, prompt(sessionId))
   const result = await ended.promise
-  expect(result).toMatchObject({ outcome: 'failed', error: { code: 'agent_failed' } })
+  expect(result).toMatchObject({
+    outcome: 'failed',
+    error: { code: 'agent_failed', message: 'Agent turn failed.' },
+  })
   expect(JSON.stringify(result)).not.toContain('private details')
   expect(run).toHaveBeenCalledTimes(1)
   await client.call(removeProject, command({ projectId }))

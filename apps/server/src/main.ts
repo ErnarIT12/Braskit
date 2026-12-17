@@ -5,7 +5,6 @@ import { formatReadyLine, PROTOCOL_VERSION } from '@braskit/contracts'
 import metadata from '../package.json' with { type: 'json' }
 import { parseServeArgs } from './cli.ts'
 import { createLaunchToken } from './auth/token.ts'
-import { createCodexProvider } from './agents/codex-provider.ts'
 import { createLogger, redactToken } from './logger.ts'
 import { startServer, type RunningServer } from './server.ts'
 import { StateLockedError } from './storage/database.ts'
@@ -33,8 +32,9 @@ async function main(): Promise<void> {
   const log = redactToken(logger, token)
   let server: RunningServer
   try {
+    // Do not register a CLI provider until it can exclude inherited extensions
+    // that may run outside the shell sandbox.
     server = await startServer({
-      agentProvider: createCodexProvider(),
       host: options.host,
       port: options.port,
       home,

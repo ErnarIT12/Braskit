@@ -1,10 +1,17 @@
+import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { parseReadyLine, parseServerInfo } from '@braskit/contracts'
+import {
+  createAgentSession,
+  parseReadyLine,
+  parseServerInfo,
+  PROTOCOL_VERSION,
+} from '@braskit/contracts'
+import WebSocket from 'ws'
 import { test, expect } from 'vitest'
 
 // Starting a node process can take much longer than the default when the machine is busy.
@@ -93,5 +100,51 @@ test(
     expect(await readdir(join(home, 'logs'))).toEqual(['server.log'])
     first.child.stdin.end()
     expect((await first.exited)[0]).toBe(0)
+  },
+)
+
+test(
+  'the production entry point does not enable the Codex provider',
+  { timeout: PROCESS_TEST_TIMEOUT_MS },
+  async ({ onTestFinished }) => {
+    const home = await mkdtemp(join(tmpdir(), 'braskit-'))
+    const server = serve(home)
+    let socket: WebSocket | undefined
+    onTestFinished(async () => {
+      socket?.terminate()
+      await server.stop()
+      await rm(home, { recursive: true, force: true })
+    }, PROCESS_TEST_TIMEOUT_MS)
+    const ready = await server.ready()
+    if (!ready) throw new Error('Expected a ready server')
+    socket = new WebSocket(ready.wsUrl)
+    await once(socket, 'open')
+    const welcome = once(socket, 'message')
+    socket.send(
+      JSON.stringify({
+        type: 'hello',
+        protocol: PROTOCOL_VERSION,
+        token: ready.token,
+        client: { name: 'test', version: '0' },
+      }),
+    )
+    expect(JSON.parse(String((await welcome)[0]))).toMatchObject({ type: 'welcome' })
+    const reply = once(socket, 'message')
+    // Provider selection happens before project lookup. An unknown project therefore
+    // distinguishes a disabled provider from a provider that was registered at startup.
+    socket.send(
+      JSON.stringify({
+        type: 'call',
+        id: 1,
+        method: createAgentSession.name,
+        params: { commandId: randomUUID(), input: { projectId: randomUUID(), provider: 'codex' } },
+      }),
+    )
+    expect(JSON.parse(String((await reply)[0]))).toMatchObject({
+      type: 'result',
+      id: 1,
+      ok: false,
+      error: { code: 'rejected', data: { reason: 'provider_unknown' } },
+    })
   },
 )
