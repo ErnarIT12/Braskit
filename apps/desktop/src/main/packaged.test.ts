@@ -23,10 +23,14 @@ test('packaged server ignores startup overrides and does not inherit the executa
       BRASKIT_HOME: 'dev override',
       BRASKIT_WEB_URL: 'http://127.0.0.1:1',
       BRASKIT_REVIEW_MODEL: 'explicit review model',
+      ws_no_buffer_util: '0',
+      WS_NO_UTF_8_VALIDATE: '0',
     }),
   ).toEqual({
     SystemRoot: 'windows',
     USERPROFILE: 'user',
     BRASKIT_REVIEW_MODEL: 'explicit review model',
+    WS_NO_BUFFER_UTIL: '1',
+    WS_NO_UTF_8_VALIDATE: '1',
   })
 })
