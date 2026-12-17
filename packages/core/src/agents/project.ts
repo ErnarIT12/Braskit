@@ -161,13 +161,11 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
     }
     case 'agent.session_failed': {
       const { sessionId, ...lastError } = AgentEvents[row.type].data.parse(row.data)
-      return [change(sessionId, () => ({ status: 'error', lastError }))]
+      return [change(sessionId, () => ({ status: 'error', lastError, stopPending: undefined }))]
     }
     case 'agent.stop_requested': {
       const { sessionId } = AgentEvents[row.type].data.parse(row.data)
-      const session = AgentSession.parse(read.get(AGENT_SESSIONS_COLLECTION, sessionId))
-      if (!session.activeTurnId) return []
-      return [change(sessionId, () => ({ status: 'interrupting' }))]
+      return [change(sessionId, () => ({ status: 'interrupting', stopPending: true }))]
     }
     case 'agent.session_stopped': {
       const { sessionId } = AgentEvents[row.type].data.parse(row.data)
@@ -179,6 +177,7 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
           activeTurnId: null,
           activeTurnStartedAt: null,
           lastError: null,
+          stopPending: undefined,
         })),
       ]
     }
@@ -206,9 +205,9 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
       const session = AgentSession.parse(read.get(AGENT_SESSIONS_COLLECTION, sessionId))
       const summary =
         body.type === 'approval'
-          ? body.title ?? body.toolName
+          ? (body.title ?? body.toolName)
           : body.type === 'question'
-            ? body.questions[0]?.header ?? 'Question'
+            ? (body.questions[0]?.header ?? 'Question')
             : 'Plan'
       return [
         upsertItem({
@@ -300,8 +299,8 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
           costUsd: totalCostUsd,
           error: data.error,
         }),
-        change(sessionId, ({ nextSeq, usage: sum }) => ({
-          status: 'idle',
+        change(sessionId, ({ nextSeq, usage: sum, stopPending }) => ({
+          status: stopPending ? 'interrupting' : 'idle',
           activeTurnId: null,
           activeTurnStartedAt: null,
           stalled: null,

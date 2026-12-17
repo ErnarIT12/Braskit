@@ -184,6 +184,12 @@ function completeTurn(
   completion: Completion,
   newId: () => string,
 ): Decision {
+  // A provider can finish its turn before acknowledging the stop. Never start another
+  // turn in that gap, even if the next queued message was explicitly prioritized earlier.
+  if (session.stopPending) {
+    const interrupted: Completion = { ...completion, outcome: 'interrupted', error: null }
+    return accept([...closeTurn(read, session, turnId, interrupted, newId), ...pause(session)])
+  }
   const events = closeTurn(read, session, turnId, completion, newId)
   // After an error nothing is sent until a person resumes the queue: it would spend quota.
   if (completion.outcome === 'failed') return accept([...events, ...pause(session)])
@@ -351,7 +357,9 @@ function decide(
       const { code, message, retryable } = observation
       const turnId = session.activeTurnId
       const completion = ended('failed', { code, message })
-      const close = turnId ? closeTurn(read, session, turnId, completion, newId, undefined, true) : []
+      const close = turnId
+        ? closeTurn(read, session, turnId, completion, newId, undefined, true)
+        : []
       const event = agentEvent('agent.session_failed', { sessionId, code, message, retryable })
       return accept([...close, event, ...pause(session)])
     }
