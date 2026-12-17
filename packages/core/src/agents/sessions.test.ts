@@ -279,11 +279,10 @@ test.each([
   })
 })
 
-test('asks the runtime to stop and leaves the session to its observations', () => {
+test('asks the runtime to stop and waits for confirmation before releasing the turn', () => {
   const { create, session, force, run, events, effects } = setup()
   const sessionId = create()
   force(sessionId, { status: 'running', activeTurnId: uuid(50) })
-  const before = session(sessionId)
   expect(run('agent.session.stop', { sessionId })).toMatchObject({ status: 'accepted' })
   expect(events.map((e) => e.type)).toEqual(['agent.stop_requested'])
   expect(effects.at(-1)).toEqual({
@@ -291,7 +290,7 @@ test('asks the runtime to stop and leaves the session to its observations', () =
     lane: 'agent:' + sessionId,
     payload: { sessionId },
   })
-  expect(session(sessionId)).toEqual(before)
+  expect(session(sessionId)).toMatchObject({ status: 'interrupting', activeTurnId: uuid(50) })
 })
 
 test('deletes a session with its items and requests, and stops its process', () => {

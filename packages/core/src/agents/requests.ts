@@ -21,9 +21,8 @@ export function expireRequests(read: ReadModel, sessionId: string, turnId: strin
     const item = AgentItem.parse(row)
     if (item.kind !== 'request' || (item.status !== 'pending' && item.status !== 'answered'))
       return []
-    return [
-      agentEvent('agent.request_closed', { sessionId, requestId: item.requestId, status: 'expired' }),
-    ]
+    const { requestId } = item
+    return [agentEvent('agent.request_closed', { sessionId, requestId, status: 'expired' })]
   })
 }
 
