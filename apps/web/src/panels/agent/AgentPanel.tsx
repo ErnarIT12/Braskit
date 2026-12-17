@@ -15,7 +15,8 @@ import { useStore } from 'zustand'
 import { useConnection, useSession } from '../../providers.tsx'
 import { Transcript } from './Transcript.tsx'
 
-type Failure = `panel.agent.${'uncertain' | 'unavailable' | 'busy' | 'failed' | 'folder' | 'missing'}`
+type FailureReason = 'uncertain' | 'unavailable' | 'busy' | 'failed' | 'folder' | 'missing'
+type Failure = `panel.agent.${FailureReason}`
 
 function failureKey(error: unknown): Failure {
   if (error instanceof RpcCallError) {

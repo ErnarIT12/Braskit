@@ -106,9 +106,9 @@ export function agentMethods(
       const actor = { kind: 'user' as const, id: session.id }
       return ack<Sent>(core.execute({ id: commandId, type, payload: input, actor }))
     }),
-    method(listAgentHistory, ({ sessionId, limit, beforeSeq }) =>
-      history(storage, sessionId, limit, beforeSeq),
-    ),
+    method(listAgentHistory, ({ sessionId, limit, beforeSeq }) => {
+      return history(storage, sessionId, limit, beforeSeq)
+    }),
   ]
 }
 
