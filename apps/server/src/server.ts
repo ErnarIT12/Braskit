@@ -19,7 +19,9 @@ import {
   type Timers,
 } from '@braskit/contracts'
 import {
+  AGENT_EFFECTS,
   PROJECT_INSPECT_EFFECT,
+  agentsModule,
   createEffectWorker,
   createEventCore,
   projectsModule,
@@ -31,6 +33,9 @@ import { ensurePrivateDir } from './home.ts'
 import { redactToken } from './logger.ts'
 import { openStateDatabase, type StateDatabase } from './storage/database.ts'
 import { createSqliteStorage } from './storage/sqlite-storage.ts'
+import { agentDelivery, recoverPendingDeliveries } from './agents/delivery.ts'
+import type { AgentProvider } from './agents/provider.ts'
+import { agentMethods, agentTopics } from './agents/rpc.ts'
 import { inspectProjectHandler } from './projects/inspect.ts'
 import { projectMethods, projectTopics } from './projects/rpc.ts'
 
@@ -59,6 +64,7 @@ function toConnection(socket: WebSocket): RpcConnection {
 }
 
 export type StartServerOptions = {
+  agentProvider?: AgentProvider
   allowedOrigins?: string[]
   home: string
   token?: string
@@ -115,22 +121,26 @@ async function serve(
   const storage = createSqliteStorage(state.db)
   const core = createEventCore({
     storage,
-    modules: [projectsModule],
+    modules: [projectsModule, agentsModule],
     clock,
     newId: randomUUID,
     ...logging,
   })
+  recoverPendingDeliveries(core, storage)
   const worker = createEffectWorker({
     core,
     storage,
-    handlers: { [PROJECT_INSPECT_EFFECT]: inspectProjectHandler },
+    handlers: {
+      [PROJECT_INSPECT_EFFECT]: inspectProjectHandler,
+      [AGENT_EFFECTS.deliver]: agentDelivery(core, storage, options.agentProvider, clock),
+    },
     clock,
     timers: systemTimers,
     ...logging,
   })
   const rpc = createRpcServer({
-    methods: projectMethods(core),
-    topics: projectTopics(storage),
+    methods: [...projectMethods(core), ...agentMethods(core, storage, options.agentProvider)],
+    topics: [...projectTopics(storage), ...agentTopics(storage)],
     position: () => core.position(),
     ...logging,
   })
