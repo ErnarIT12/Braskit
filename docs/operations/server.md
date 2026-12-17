@@ -90,17 +90,12 @@ Open that link. The page moves the token from the address bar into the tab's ses
 
 `pnpm dev` and `pnpm dev:web` keep their data in `.braskit-dev` at the repository root, which Git ignores.
 
-## Read-only Codex turns
+## Agent provider availability
 
-Install the native Codex CLI on the server machine, sign in with `codex login` and restart
-Braskit with `codex` (Windows: `codex.exe`) on the server's PATH. Windows also supports the
-native binary inside a standard global npm installation; a standalone `.cmd` shim will not run.
-Use a trusted Git checkout. The server does not install a CLI or forward API keys from the
-IDE environment. A turn uses the local CLI account and may consume its quota.
+The desktop and standalone server do not launch Codex in this build. Trusting a project
+can enable project configuration and external tool servers outside the command sandbox;
+the CLI's user-config flag and read-only command mode are not sufficient to isolate those
+extensions. Installing or signing in to the CLI does not enable the provider.
 
-Each submission starts a fresh ephemeral `codex exec` in the selected project. It is not a
-resumed conversation. The CLI runs in the read-only sandbox without interactive approvals,
-user configuration, hooks, plugins, apps or web search. The CLI must support these flags.
-The server stores the final reply, not a token stream. It stops the turn after two minutes
-or 200,000 bytes of stdout. If a turn fails, verify the CLI version and login separately;
-private CLI diagnostics are not forwarded to Braskit.
+The in-process test suite injects a deterministic provider to exercise sessions and
+transcripts without launching a local CLI or using an account.

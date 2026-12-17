@@ -119,7 +119,8 @@ test('keeps the task and reports a missing provider without sending a message', 
   await userEvent.selectOptions(selection(), first)
   await userEvent.type(task(), 'Read this file')
   await userEvent.click(send())
-  expect((await screen.findByRole('alert')).textContent).toContain('Codex is unavailable')
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Codex is not connected in this build.')
   expect(dispatch).toHaveBeenCalledTimes(1)
   expect(task().value).toBe('Read this file')
   await userEvent.selectOptions(selection(), second)
@@ -159,9 +160,9 @@ test('reports a failed turn even when the session is idle again', async () => {
     durationMs: null,
     usage: null,
     costUsd: null,
-    error: { code: 'agent_failed', message: 'Agent failed. Check the CLI and sign-in.' },
+    error: { code: 'agent_failed', message: 'Agent turn failed.' },
   }
   act(() => events().delta({ upsert: [failure], remove: [] }))
-  expect(screen.getByRole('alert').textContent).toContain('Codex CLI')
+  expect(screen.getByRole('alert').textContent).toContain('Turn failed: Try again.')
   expect(screen.queryByText('Turn completed')).toBeNull()
 })

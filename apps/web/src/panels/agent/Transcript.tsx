@@ -22,16 +22,14 @@ function Entry({ item }: { item: AgentItem }) {
       return <p className="wrap-anywhere font-mono text-xs">{item.title ?? item.name}</p>
     case 'turn_end':
       if (item.outcome === 'failed') {
-        // Translate known, sanitized errors. Never render raw CLI failures.
+        // Translate known, sanitized errors. Never render raw provider failures.
         const reason = item.error?.message
         return (
           <p role="alert" className="text-error">
             {t('panel.agent.outcome.failed')}:{' '}
             {reason === 'Project folder is unavailable.'
               ? t('panel.agent.folder')
-              : reason === 'Agent failed. Check the CLI and sign-in.'
-                ? t('panel.agent.cli')
-                : t('panel.agent.retry')}
+              : t('panel.agent.retry')}
           </p>
         )
       }
