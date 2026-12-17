@@ -42,10 +42,20 @@ const server = await startServer({
     },
   },
 })
-process.once('disconnect', () => {
-  void server.close().catch(() => {
-    process.exitCode = 1
-  })
+let closing: Promise<void> | undefined
+function close() {
+  return (closing ??= server
+    .close()
+    .catch(() => {
+      process.exitCode = 1
+    })
+    .finally(() => {
+      if (process.connected) process.disconnect()
+    }))
+}
+process.on('message', (message: unknown) => {
+  if (message === 'shutdown') void close()
 })
-if (!process.connected) await server.close()
+process.once('disconnect', () => void close())
+if (!process.connected) await close()
 else process.send('ready')

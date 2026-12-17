@@ -177,7 +177,9 @@ test('an inspected Git project can send and retain agent tasks without a provide
   try {
     await run.init()
     execFileSync('git', ['init', '--quiet', folder], { stdio: 'ignore' })
+    console.info('Agent E2E: starting loopback fixture')
     fixture = await launchAgentFixture(run.home)
+    console.info('Agent E2E: opening desktop')
     const first = await run.launch()
     app = first.app
     const text = await texts(first.page)
@@ -189,6 +191,7 @@ test('an inspected Git project can send and retain agent tasks without a provide
       .click()
     await expect(projects.locator(ROW_OK)).toHaveCount(1)
 
+    console.info('Agent E2E: opening inspected project in Agent panel')
     const { agent, transcript, status } = await panel(first.page)
     const input = agent.getByRole('textbox', { name: text('panel.agent.task') })
     const send = agent.getByRole('button', { name: text('panel.agent.send') })
@@ -197,6 +200,7 @@ test('an inspected Git project can send and retain agent tasks without a provide
     await expect(status.getByText(text('panel.agent.state.running'), { exact: true })).toBeVisible()
     await expect(transcript.getByText(firstPrompt, { exact: true })).toBeVisible()
     await expect(send).toBeDisabled()
+    console.info('Agent E2E: delivering synthetic failure')
     fixture.release('fail')
     const failure = transcript.getByRole('alert')
     await expect(failure).toHaveText(
@@ -208,20 +212,25 @@ test('an inspected Git project can send and retain agent tasks without a provide
     await input.fill(secondPrompt)
     await send.click()
     await expect(status.getByText(text('panel.agent.state.running'), { exact: true })).toBeVisible()
+    console.info('Agent E2E: delivering synthetic success')
     fixture.release('complete')
     await expect(transcript.getByText(answer, { exact: true })).toBeVisible()
     await expect(transcript.getByText(text('panel.agent.outcome.success'))).toBeVisible()
     await expect(transcript.getByRole('alert')).toHaveCount(1)
 
+    console.info('Agent E2E: closing the desktop')
     await app.close()
     app = undefined
+    console.info('Agent E2E: stopping loopback fixture')
     await fixture.close()
     fixture = undefined
 
     // Restart both processes; reconnecting only the UI would not prove transcript persistence.
     fixture = await launchAgentFixture(run.home)
+    console.info('Agent E2E: reopening desktop')
     const second = await run.launch()
     app = second.app
+    console.info('Agent E2E: reopening retained Agent session')
     const restored = await panel(second.page)
     await restored.session.selectOption({ label: firstPrompt })
     for (const content of [firstPrompt, secondPrompt, answer])
