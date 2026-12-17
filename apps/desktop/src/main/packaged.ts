@@ -22,5 +22,10 @@ export function packagedServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     'BRASKIT_REVIEW_API_KEY',
     'BRASKIT_REVIEW_MODEL',
   ])
-  return Object.fromEntries(Object.entries(env).filter(([key]) => allowed.has(key.toUpperCase())))
+  return {
+    ...Object.fromEntries(Object.entries(env).filter(([key]) => allowed.has(key.toUpperCase()))),
+    // Use ws's own implementations, not optional addons resolved from parent directories.
+    WS_NO_BUFFER_UTIL: '1',
+    WS_NO_UTF_8_VALIDATE: '1',
+  }
 }

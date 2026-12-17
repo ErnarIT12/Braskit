@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -54,7 +54,14 @@ async function stage(output: string) {
   // Refuse an existing directory so an old package cannot supply missing assets.
   await mkdir(output)
   try {
-    await cp(dirname(electron), output, { recursive: true, force: false, errorOnExist: true })
+    const electronDist = dirname(electron)
+    for (const name of await readdir(electronDist)) {
+      await cp(join(electronDist, name), join(output, name), {
+        recursive: true,
+        force: false,
+        errorOnExist: true,
+      })
+    }
     await rename(join(output, 'electron.exe'), join(output, 'Braskit.exe'))
     const resources = join(output, 'resources')
     await rm(join(resources, 'default_app.asar'), { force: true })
