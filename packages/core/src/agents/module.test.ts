@@ -80,11 +80,11 @@ function setup() {
 }
 
 test('registers the commands of agent sessions', () => {
-  const { remove, create, rename, stop, configure, send, cancel, interrupt, resumeQueue, observe } =
-    AGENT_COMMANDS
+  const { recover, ...externalAndObservationCommands } = AGENT_COMMANDS
   expect(Object.keys(agentsModule.commands).sort()).toEqual(
-    [create, rename, remove, stop, configure, send, cancel, interrupt, resumeQueue, observe].sort(),
+    Object.values(externalAndObservationCommands).sort(),
   )
+  expect(agentsModule.commands[recover]).toBeUndefined()
 })
 
 test('does a repeated command once', () => {

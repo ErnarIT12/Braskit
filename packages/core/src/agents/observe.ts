@@ -156,10 +156,10 @@ function closeTurn(
   failed?: string,
   failAccepted = false,
 ): NewEvent[] {
-  const lost = messagesOfTurn(read, session.id, turnId).filter(
-    (message) => (isOnTheWay(message) || (failAccepted && message.delivery === 'accepted')) &&
-      message.messageId !== failed,
-  )
+  const lost = messagesOfTurn(read, session.id, turnId).filter((message) => {
+    const incomplete = isOnTheWay(message) || (failAccepted && message.delivery === 'accepted')
+    return incomplete && message.messageId !== failed
+  })
   return [
     ...expireRequests(read, session.id, turnId),
     ...lost.map((message) => deliveryChange(message, 'failed', 'turn_ended')),
@@ -272,7 +272,8 @@ function decide(
       const { turnId } = observation
       // Recorded once, in any status: an interruption can be asked for before the turn starts.
       if (turnId !== session.activeTurnId || session.activeTurnStartedAt) return accept()
-      return accept([agentEvent('agent.turn_started', { sessionId, turnId })])
+      const event = agentEvent('agent.turn_started', { sessionId, turnId })
+      return accept([...unstall(session, turnId), event])
     }
     case 'item': {
       const { item } = observation
@@ -349,21 +350,10 @@ function decide(
     case 'failed': {
       const { code, message, retryable } = observation
       const turnId = session.activeTurnId
-      return accept([
-        ...(turnId
-          ? closeTurn(
-              read,
-              session,
-              turnId,
-              ended('failed', { code, message }),
-              newId,
-              undefined,
-              true,
-            )
-          : []),
-        agentEvent('agent.session_failed', { sessionId, code, message, retryable }),
-        ...pause(session),
-      ])
+      const completion = ended('failed', { code, message })
+      const close = turnId ? closeTurn(read, session, turnId, completion, newId, undefined, true) : []
+      const event = agentEvent('agent.session_failed', { sessionId, code, message, retryable })
+      return accept([...close, event, ...pause(session)])
     }
     case 'stopped': {
       const turnId = session.activeTurnId

@@ -165,9 +165,9 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
     }
     case 'agent.stop_requested': {
       const { sessionId } = AgentEvents[row.type].data.parse(row.data)
-      return [
-        change(sessionId, (session) => (session.activeTurnId ? { status: 'interrupting' } : {})),
-      ]
+      const session = AgentSession.parse(read.get(AGENT_SESSIONS_COLLECTION, sessionId))
+      if (!session.activeTurnId) return []
+      return [change(sessionId, () => ({ status: 'interrupting' }))]
     }
     case 'agent.session_stopped': {
       const { sessionId } = AgentEvents[row.type].data.parse(row.data)
@@ -201,9 +201,8 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
       ]
     }
     case 'agent.request_opened': {
-      const { sessionId, requestId, itemId, seq, turnId, body } = AgentEvents[row.type].data.parse(
-        row.data,
-      )
+      const data = AgentEvents[row.type].data.parse(row.data)
+      const { sessionId, requestId, itemId, seq, turnId, body } = data
       const session = AgentSession.parse(read.get(AGENT_SESSIONS_COLLECTION, sessionId))
       const summary =
         body.type === 'approval'

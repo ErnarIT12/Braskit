@@ -65,7 +65,6 @@ describe('who may report what the provider does', () => {
       expect(observe({ type: 'item', item })).toMatchObject({ code: 'invalid_payload' })
     expect(events).toEqual([])
   })
-
 })
 
 describe('the delivery of a message', () => {
