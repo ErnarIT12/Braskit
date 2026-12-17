@@ -39,16 +39,13 @@ function ack<T>(outcome: CommandOutcome) {
 }
 
 function history(storage: CoreStorage, sessionId: string, limit: number, before?: number) {
-  const rows = storage.listWhere(
-    AGENT_ITEMS_COLLECTION,
-    { sessionId },
-    {
-      orderBy: 'seq',
-      direction: 'desc',
-      limit: limit + 1,
-      ...(before === undefined ? {} : { after: before }),
-    },
-  )
+  const page = {
+    orderBy: 'seq',
+    direction: 'desc' as const,
+    limit: limit + 1,
+    ...(before === undefined ? {} : { after: before }),
+  }
+  const rows = storage.listWhere(AGENT_ITEMS_COLLECTION, { sessionId }, page)
   const items = rows.slice(0, limit).reverse().map((row) => AgentItem.parse(row))
   return { items, hasMore: rows.length > limit }
 }
