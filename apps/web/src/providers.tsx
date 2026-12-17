@@ -29,6 +29,10 @@ function diagnosticsOf(state: ConnectionState): ConnectionDiagnostics {
 }
 
 const SessionContext = createContext<Context | null>(null)
+export const WorkbenchProjectContext = createContext<string | null>(null)
+export function useWorkbenchProject(): string | null {
+  return useContext(WorkbenchProjectContext)
+}
 
 export function AppProviders(props: {
   i18n: i18n

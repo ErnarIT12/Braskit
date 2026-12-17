@@ -13,7 +13,7 @@ import { useId, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useStore } from 'zustand'
-import { useConnection, useSession } from '../../providers.tsx'
+import { useConnection, useSession, useWorkbenchProject } from '../../providers.tsx'
 import { Transcript } from './Transcript.tsx'
 
 type FailureReason =
@@ -48,7 +48,9 @@ function AgentPanel() {
   const connection = useConnection()
   const projects = useStore(client.collection(projectsTopic))
   const sessions = useStore(client.collection(agentSessionsTopic))
-  const [projectId, setProjectId] = useState('')
+  const workbenchProject = useWorkbenchProject()
+  const [selectedProjectId, setProjectId] = useState('')
+  const projectId = workbenchProject ?? selectedProjectId
   const [sessionId, setSessionId] = useState('')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [failure, setFailure] = useState<Failure | null>(null)
@@ -155,7 +157,7 @@ function AgentPanel() {
           aria-label={t('panel.agent.project')}
           className="min-w-0 flex-1 rounded-(--bk-radius) border border-border bg-surface p-1"
           value={project ? projectId : ''}
-          disabled={pending || projects.status !== 'ready'}
+          disabled={workbenchProject !== null || pending || projects.status !== 'ready'}
           onChange={(event) => {
             setProjectId(event.target.value)
             setSessionId('')
@@ -165,7 +167,7 @@ function AgentPanel() {
           <option value="">{t('panel.agent.project')}</option>
           {projects.ids.map((id) => {
             const row = projects.byId[id]
-            return row ? (
+            return row && (workbenchProject === null || id === workbenchProject) ? (
               <option key={id} value={id} disabled={row.inspection.status !== 'ok'}>
                 {row.name} · {row.path}
               </option>

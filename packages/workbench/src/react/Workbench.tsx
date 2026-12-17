@@ -53,6 +53,7 @@ export type WorkbenchProps = {
   platform: Platform
   timers: Timers
   onNotice?(notice: WorkbenchNotice): void
+  onLayoutDispose?(settled: Promise<void>): void
   /**
    * Shown below the panels, inside the workbench, so that it can use `useWorkbench()`: a status
    * bar, for one.
@@ -128,6 +129,7 @@ export function Workbench(props: WorkbenchProps): ReactElement {
     null,
   )
   const controller = ready?.controller ?? null
+  const onLayoutDispose = useRef(props.onLayoutDispose)
   const [userPresets, setUserPresets] = useState<readonly UserPreset[]>([])
   const [dialog, setDialog] = useState<'palette' | 'savePreset' | null>(null)
   const documents = useWindowDocuments(ready?.api ?? null)
@@ -174,7 +176,8 @@ export function Workbench(props: WorkbenchProps): ReactElement {
     return () => {
       window.removeEventListener('pagehide', flush)
       unsubscribe()
-      controller.dispose()
+      const settled = controller.dispose()
+      onLayoutDispose.current?.(settled)
     }
   }, [controller])
 
