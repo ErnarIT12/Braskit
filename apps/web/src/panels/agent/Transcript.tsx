@@ -10,8 +10,9 @@ import { Button } from '@braskit/ui'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useConnection, useSession } from '../../providers.tsx'
+import { ReviewComparison } from './ReviewComparison.tsx'
 
-function Entry({ item }: { item: AgentItem }) {
+function Entry({ item, compare = false }: { item: AgentItem; compare?: boolean }) {
   const { t } = useTranslation()
   switch (item.kind) {
     case 'user_message':
@@ -30,6 +31,7 @@ function Entry({ item }: { item: AgentItem }) {
                 : t('panel.agent.you')}
           </span>
           <p className="wrap-anywhere whitespace-pre-wrap">{item.text}</p>
+          {compare && item.kind === 'assistant_text' && <ReviewComparison reply={item.text} />}
         </div>
       )
     case 'notice':
@@ -87,6 +89,11 @@ export function Transcript({
   const pinned = useRef(true)
   const latest = entries.findLast((item) => item.kind === 'turn_end')
   const retryTurn = isRetryableReviewFailure(latest) ? latest?.turnId : null
+  const completed = new Set(
+    entries.flatMap((item) =>
+      item.kind === 'turn_end' && item.outcome === 'success' ? [item.turnId] : [],
+    ),
+  )
 
   useEffect(() => {
     // Subscriptions belong to this panel. The session's global collection cache is
@@ -187,7 +194,18 @@ export function Transcript({
       {partial && <p className="text-xs text-muted">{t('panel.agent.recent')}</p>}
       {entries.map((item) => {
         if (item.id !== latest?.id || !retryTurn || status !== 'ready')
-          return <Entry item={item} key={item.id} />
+          return (
+            <Entry
+              item={item}
+              key={item.id}
+              compare={
+                item.kind === 'assistant_text' &&
+                item.parentToolCallItemId === null &&
+                item.turnId !== null &&
+                completed.has(item.turnId)
+              }
+            />
+          )
         return (
           <div key={item.id}>
             <Entry item={item} />

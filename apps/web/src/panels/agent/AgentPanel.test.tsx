@@ -7,13 +7,14 @@ import {
   type AgentSession,
 } from '@braskit/contracts'
 import { createI18n } from '@braskit/i18n'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { AppProviders } from '../../providers.tsx'
 import { fakeProjectsSession, project } from '../projects/fake-session.ts'
 import { agentPanel } from './AgentPanel.tsx'
+import { REVIEW_COMPARE_TEXT_LIMIT } from './compare-review.ts'
 
 afterEach(cleanup)
 
@@ -319,4 +320,129 @@ test('retries only an explicit failed review without sending or consuming the se
   expect(screen.queryByRole('button', { name: 'Retry failed task' })).toBeNull()
   expect(screen.getByRole('alert').textContent).toContain('Turn failed')
   expect(task().value).toBe('Separate unsent text')
+})
+
+test('compares only a successful durable reply and clears the local original', async () => {
+  const { connection, events, liveEvents, sessions, dispatch, subscribe } = setup()
+  const user = userEvent.setup()
+  await user.selectOptions(selection(), first)
+  await user.type(task(), 'Give me a review')
+  await user.click(send())
+  const failedTurn = '00000000-0000-4000-8000-000000000004'
+  const successfulTurn = '00000000-0000-4000-8000-000000000005'
+  const failedItem = '00000000-0000-4000-8000-000000000006'
+  const successfulItem = '00000000-0000-4000-8000-000000000007'
+  const compareButton = () => screen.queryByRole('button', { name: 'Compare with original' })
+  const base = {
+    sessionId: id,
+    createdAt: '2026-12-09T10:00:00.000Z',
+    parentToolCallItemId: null,
+  }
+  act(() =>
+    sessions.setState({
+      byId: { [id]: { ...sessions.getState().byId[id]!, activeTurnId: failedTurn } },
+    }),
+  )
+  act(() =>
+    liveEvents().live({
+      turnId: failedTurn,
+      reset: true,
+      append: [
+        {
+          itemId: failedItem,
+          kind: 'assistant_text',
+          text: 'Provisional reply',
+          parentToolCallItemId: null,
+        },
+      ],
+      end: [],
+    }),
+  )
+  expect(screen.getByTestId('agent-live-preview').textContent).toContain('Provisional reply')
+  expect(compareButton()).toBeNull()
+
+  const failed: AgentItem = {
+    ...base,
+    id: first,
+    kind: 'turn_end',
+    seq: 2,
+    turnId: failedTurn,
+    outcome: 'failed',
+    durationMs: null,
+    usage: null,
+    costUsd: null,
+    error: { code: 'agent_failed', message: 'Agent turn failed.' },
+  }
+  act(() =>
+    events().delta({
+      upsert: [
+        {
+          ...base,
+          id: failedItem,
+          kind: 'assistant_text',
+          seq: 1,
+          turnId: failedTurn,
+          text: 'Reply on a failed turn',
+        },
+        failed,
+      ],
+      remove: [],
+    }),
+  )
+  expect(compareButton()).toBeNull()
+  const reply = '<b>Reviewed text</b>'
+  act(() =>
+    events().delta({
+      upsert: [
+        {
+          ...base,
+          id: successfulItem,
+          kind: 'assistant_text',
+          seq: 3,
+          turnId: successfulTurn,
+          text: reply,
+        },
+        {
+          ...failed,
+          id: second,
+          seq: 4,
+          turnId: successfulTurn,
+          outcome: 'success',
+          error: null,
+        },
+      ],
+      remove: [],
+    }),
+  )
+  const original = () => screen.getByRole('textbox', { name: 'Original text' })
+  const action = () => screen.getByRole('button', { name: 'Compare', exact: true })
+  const dispatchCount = dispatch.mock.calls.length
+  const subscriptionCount = subscribe.mock.calls.length
+  await user.click(compareButton()!)
+  await user.type(original(), '<strong>Private original</strong>')
+  await user.click(action())
+  const diff = screen.getByTestId('review-comparison-diff')
+  expect(diff.textContent).toBe('− <strong>Private original</strong>\n+ ' + reply + '\n')
+  expect(diff.querySelector('b, strong')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect((original() as HTMLTextAreaElement).value).toBe('')
+  expect(screen.queryByTestId('review-comparison-diff')).toBeNull()
+  fireEvent.change(original(), { target: { value: 'x'.repeat(REVIEW_COMPARE_TEXT_LIMIT + 1) } })
+  expect(screen.getByText(/Compare up to/)).not.toBeNull()
+  expect((original() as HTMLTextAreaElement).value).toBe('')
+  expect((action() as HTMLButtonElement).disabled).toBe(true)
+  await user.type(original(), reply)
+  await user.click(action())
+  expect(screen.getByText('No line changes.')).not.toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Close', exact: true }))
+  await user.click(compareButton()!)
+  expect((original() as HTMLTextAreaElement).value).toBe('')
+  expect(screen.queryByText('No line changes.')).toBeNull()
+  // Losing the source session unmounts the dialog and its original; compare never dispatches.
+  await user.type(original(), 'Private input before session changes')
+  act(() => sessions.setState({ ids: [], byId: {} }))
+  expect(screen.queryByRole('dialog', { name: 'Compare with original' })).toBeNull()
+  expect(dispatch.mock.calls).toHaveLength(dispatchCount)
+  expect(subscribe.mock.calls).toHaveLength(subscriptionCount)
+  expect(connection.getState().status).toBe('open')
 })

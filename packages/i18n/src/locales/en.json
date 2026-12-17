@@ -101,6 +101,16 @@
       "retryAttempt": "Retry attempt",
       "retryDisclosure": "Retry resends the original text to OpenAI and may incur API charges.",
       "notRetryable": "Only the latest failed review can be retried.",
+      "compare": {
+        "title": "Compare with original",
+        "description": "Paste the original to compare it with this reply. Minus marks lines from the original and plus marks lines in the reply. The original stays in this dialog. Nothing is sent or applied.",
+        "original": "Original text",
+        "action": "Compare",
+        "reset": "Reset",
+        "close": "Close",
+        "limit": "Compare up to {{text}} characters and {{lines}} lines per text.",
+        "noChanges": "No line changes."
+      },
       "state": {
         "idle": "Ready",
         "starting": "Starting",
