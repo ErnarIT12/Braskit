@@ -119,3 +119,16 @@ OpenAI API limits and billing. A timeout or local cancellation may not prevent A
 
 The in-process test suite injects a deterministic provider to exercise sessions and
 transcripts without launching a local CLI or using an account.
+
+## Staged worktree review
+
+The desktop can attach an existing linked worktree to a previously registered main Git checkout.
+It does not create, edit, detach, or clean worktrees, and it does not give an agent access to them.
+Choose **Refresh staged diff** to compare the selected worktree's index with its own HEAD. Unstaged
+files and staged submodule changes are excluded. A diff is shown as text, not written to the journal.
+
+This preview currently requires a root-owned, non-user-writable `/usr/bin/git` on Linux, launched
+as an unprivileged user; other platforms fail closed. The preview rejects unsupported local Git
+layouts and config includes, and bounds metadata inspection, process time and output. For example,
+a repo using alternate object stores or partial clone is not supported. Large diffs are rejected
+rather than silently shortened. Windows needs a verified Git runtime before the workflow is enabled there.

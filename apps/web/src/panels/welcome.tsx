@@ -1,7 +1,7 @@
 import { BraskitMark, Button, Kbd } from '@braskit/ui'
 import { definePanel, formatChord } from '@braskit/workbench'
 import { useWorkbench } from '@braskit/workbench/react'
-import { FolderPlusIcon, HouseIcon, SettingsIcon, TerminalIcon } from 'lucide-react'
+import { FolderPlusIcon, GitBranchIcon, HouseIcon, SettingsIcon, TerminalIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useConnection } from '../providers.tsx'
@@ -71,6 +71,10 @@ function Welcome() {
         <Button variant="secondary" onClick={() => api.openPanel('agent')}>
           <TerminalIcon aria-hidden="true" />
           {t('panel.agent.open')}
+        </Button>
+        <Button variant="secondary" onClick={() => api.openPanel('worktrees')}>
+          <GitBranchIcon aria-hidden="true" />
+          {t('panel.worktrees.open')}
         </Button>
         <Button variant="secondary" onClick={() => api.openPanel('settings')}>
           <SettingsIcon aria-hidden="true" />
