@@ -1,0 +1,26 @@
+import { join } from 'node:path'
+
+export function packagedLayout(resources: string) {
+  return {
+    nodePath: join(resources, 'runtime', 'node.exe'),
+    entry: join(resources, 'server', 'main.mjs'),
+    web: join(resources, 'web'),
+  }
+}
+
+// Keep system/profile settings and the already explicit provider opt-in. In particular, never
+// pass through PATH, NODE_OPTIONS, NODE_PATH, or dev executable/renderer settings.
+export function packagedServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const allowed = new Set([
+    'SYSTEMROOT',
+    'WINDIR',
+    'TEMP',
+    'TMP',
+    'USERPROFILE',
+    'LOCALAPPDATA',
+    'APPDATA',
+    'BRASKIT_REVIEW_API_KEY',
+    'BRASKIT_REVIEW_MODEL',
+  ])
+  return Object.fromEntries(Object.entries(env).filter(([key]) => allowed.has(key.toUpperCase())))
+}

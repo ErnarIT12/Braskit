@@ -52,7 +52,7 @@ jobs:
 
   windows-agent-smoke:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,6 +83,16 @@ jobs:
 
       - name: Verify worktree review fails closed
         run: pnpm --filter @braskit/e2e exec playwright test worktrees.spec.ts --grep 'fails closed'
+
+      - name: Stage the private Windows x64 layout
+        env:
+          BRASKIT_STAGED_WINDOWS: ${{ runner.temp }}\Braskit Desktop
+        run: pnpm --filter @braskit/desktop stage:windows "$env:BRASKIT_STAGED_WINDOWS"
+
+      - name: Launch packaged Braskit without workspace tools
+        env:
+          BRASKIT_STAGED_WINDOWS: ${{ runner.temp }}\Braskit Desktop
+        run: pnpm --filter @braskit/e2e exec playwright test packaged-windows.spec.ts
 
   linux-worktree-smoke:
     runs-on: ubuntu-24.04

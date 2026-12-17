@@ -12,6 +12,7 @@ import { createFileStorage, type FileStorage } from './client-storage.ts'
 import { windowIcon } from './icon.ts'
 import { createFolderPicker, registerIpc } from './ipc.ts'
 import { buildMenuTemplate } from './menu.ts'
+import { packagedLayout, packagedServerEnv } from './packaged.ts'
 import { popoutWindowOptions } from './popout.ts'
 import {
   createProbe,
@@ -45,7 +46,18 @@ let mainWindow: BrowserWindow | undefined
 let services: { servers: ServerManager; storage: FileStorage } | undefined
 let quitting = false
 
-async function launchServer(args: string[]): Promise<ServerProcess> {
+async function launchServer(args: string[], home: string): Promise<ServerProcess> {
+  if (app.isPackaged) {
+    const { nodePath, entry } = packagedLayout(process.resourcesPath)
+    return startServerProcess({
+      nodePath,
+      entry,
+      args,
+      home,
+      cwd: dirname(nodePath),
+      env: packagedServerEnv(process.env),
+    })
+  }
   return startServerProcess({
     nodePath: process.env.BRASKIT_NODE || 'node',
     entry: fileURLToPath(import.meta.resolve('@braskit/server/main')),
@@ -54,6 +66,7 @@ async function launchServer(args: string[]): Promise<ServerProcess> {
 }
 
 function webDistDir(): string {
+  if (app.isPackaged) return packagedLayout(process.resourcesPath).web
   const manifest = fileURLToPath(import.meta.resolve('@braskit/web/package.json'))
   return join(dirname(manifest), 'dist')
 }
@@ -119,18 +132,20 @@ async function start(): Promise<void> {
   if (quitting) return
   const distDir = webDistDir()
   handleAppProtocol({ protocol, net }, distDir)
-  const target = resolveWebTarget(process.env, distDir)
+  const target = resolveWebTarget(app.isPackaged ? {} : process.env, distDir)
   const menu = buildMenuTemplate(process.platform, { dev: !app.isPackaged })
   Menu.setApplicationMenu(menu && Menu.buildFromTemplate(menu))
   app.on('web-contents-created', (_event, contents) => hardenWebContents(contents, target))
   attachPermissionHandlers(session.defaultSession, target, (line) =>
     process.stderr.write(`${line}\n`),
   )
+  const home = resolveHome({ env: process.env, cwd: process.cwd(), homedir: homedir() })
   const servers = createServerManager({
-    home: resolveHome({ env: process.env, cwd: process.cwd(), homedir: homedir() }),
-    spawn: () => launchServer(serverArgs(target)),
+    home,
+    spawn: () => launchServer(serverArgs(target), home),
     probe: createProbe(app.getVersion()),
-    readInfo: readServerInfo,
+    // A packaged app always owns its bundled server, never a source/dev process.
+    readInfo: app.isPackaged ? async () => null : readServerInfo,
   })
   const storage = createFileStorage(join(app.getPath('userData'), 'client-state'))
   services = { servers, storage }
