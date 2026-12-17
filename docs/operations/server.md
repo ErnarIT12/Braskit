@@ -129,6 +129,9 @@ files and staged submodule changes are excluded. A diff is shown as text, not wr
 
 This preview currently requires a root-owned, non-user-writable `/usr/bin/git` on Linux, launched
 as an unprivileged user; other platforms fail closed. The preview rejects unsupported local Git
-layouts and config includes, and bounds metadata inspection, process time and output. For example,
+layouts and config includes, and bounds metadata inspection, process time and output. The
+checkouts and Git metadata must belong to the effective local user and cannot be writable by other
+users. Do not use the preview on a workspace that can be changed by a separate, untrusted process
+running as the same user; these checks are not an OS sandbox. For example,
 a repo using alternate object stores or partial clone is not supported. Large diffs are rejected
 rather than silently shortened. Windows needs a verified Git runtime before the workflow is enabled there.
