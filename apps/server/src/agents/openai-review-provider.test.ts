@@ -32,20 +32,22 @@ const start = [
   { type: 'response.content_part.added', ...itemRef, part: { ...part, text: '' } },
 ]
 const delta = (value: string) => ({ type: 'response.output_text.delta', ...itemRef, delta: value })
-const done = [
-  { type: 'response.output_text.done', ...itemRef, text: part.text },
-  { type: 'response.content_part.done', ...itemRef, part },
-  { type: 'response.output_item.done', output_index: 0, item },
+const finished = (text: string) => [
+  { type: 'response.output_text.done', ...itemRef, text },
+  { type: 'response.content_part.done', ...itemRef, part: { ...part, text } },
+  {
+    type: 'response.output_item.done',
+    output_index: 0,
+    item: { ...item, content: [{ ...part, text }] },
+  },
 ]
+const done = finished(part.text)
 const completed = (overrides = {}) => ({
   type: 'response.completed',
   response: {
     id: responseId,
     status: 'completed',
-    output: [
-      { type: 'reasoning', summary: [] },
-      { ...item, content: [part] },
-    ],
+    output: [{ ...item, content: [part] }],
     ...overrides,
   },
 })
@@ -67,7 +69,7 @@ function events(
     )
     .join('')
 }
-function sse(body: BodyInit) {
+function sse(body: ConstructorParameters<typeof Response>[0]) {
   return new Response(body, { headers: eventStream })
 }
 
@@ -120,7 +122,7 @@ test('delivers provisional text before completion over split SSE frames and UTF-
   })
   const seen = Promise.withResolvers<void>()
   const preview: string[] = []
-  let finished = false
+  let settled = false
   const provider = createOpenAIReviewProvider(env, async () => sse(body))!
   const running = provider
     .run({
@@ -131,38 +133,43 @@ test('delivers provisional text before completion over split SSE frames and UTF-
       },
     })
     .finally(() => {
-      finished = true
+      settled = true
     })
   const first = encode.encode(': heartbeat\r\n\r\n' + events([...start, delta('Ré')]))
   // Each byte is separate, including the UTF-8 code point and CRLF boundaries.
   for (const byte of first) stream.enqueue(Uint8Array.of(byte))
   await seen.promise
   assert.deepEqual(preview, ['Ré'])
-  assert.equal(finished, false)
+  assert.equal(settled, false)
   const final = completed({ output: [{ ...item, content: [{ ...part, text: 'Réview' }] }] })
-  stream.enqueue(encode.encode(events([delta('view'), ...done, final], start.length + 1, '\n')))
+  stream.enqueue(
+    encode.encode(events([delta('view'), ...finished('Réview'), final], start.length + 1, '\n')),
+  )
   stream.close()
   assert.equal(await running, 'Réview')
   assert.deepEqual(preview, ['Ré', 'view'])
 })
 
-test('reasoning can accompany a review but never reaches its preview', async () => {
+test('reasoning can precede a review but never reaches its preview', async () => {
   const reasoning = { type: 'reasoning', id: 'reasoning_test', summary: [] }
+  const assistantEvents = [...start.slice(2), delta('Review'), ...done].map((event) => ({
+    ...event,
+    output_index: 1,
+  }))
   const provider = createOpenAIReviewProvider(env, async () =>
     sse(
       events([
-        ...start,
-        { type: 'response.output_item.added', item: reasoning, output_index: 1 },
+        ...start.slice(0, 2),
+        { type: 'response.output_item.added', item: reasoning, output_index: 0 },
         {
           type: 'response.reasoning_summary_text.delta',
           item_id: reasoning.id,
-          output_index: 1,
+          output_index: 0,
           delta: 'must remain hidden',
         },
-        { type: 'response.output_item.done', item: reasoning, output_index: 1 },
-        delta('Review'),
-        ...done,
-        completed({ output: [{ ...item, content: [part] }, reasoning] }),
+        { type: 'response.output_item.done', item: reasoning, output_index: 0 },
+        ...assistantEvents,
+        completed({ output: [reasoning, { ...item, content: [part] }] }),
       ]),
     ),
   )!
@@ -172,6 +179,39 @@ test('reasoning can accompany a review but never reaches its preview', async () 
     'Review',
   )
   assert.deepEqual(preview, ['Review'])
+
+  const reordered = createOpenAIReviewProvider(env, async () =>
+    sse(
+      events([
+        ...start.slice(0, 2),
+        { type: 'response.output_item.added', item: reasoning, output_index: 0 },
+        { type: 'response.output_item.done', item: reasoning, output_index: 0 },
+        ...assistantEvents,
+        completed({ output: [{ ...item, content: [part] }, reasoning] }),
+      ]),
+    ),
+  )!
+  await assert.rejects(reordered.run(turn()), { message: 'Review request failed.' })
+})
+
+test('uses canonical completed text rather than treating the preview as final', async () => {
+  const canonical = 'Canonical review'
+  const provider = createOpenAIReviewProvider(env, async () =>
+    sse(
+      events([
+        ...start,
+        delta('Preview'),
+        ...finished(canonical),
+        completed({ output: [{ ...item, content: [{ ...part, text: canonical }] }] }),
+      ]),
+    ),
+  )!
+  const preview: string[] = []
+  assert.equal(
+    await provider.run({ ...turn(), onTextDelta: (text) => preview.push(text) }),
+    canonical,
+  )
+  assert.deepEqual(preview, ['Preview'])
 })
 
 test('rejects redirects, malformed/truncated streams, wrong provenance, and unsuccessful terminal responses', async () => {
@@ -214,6 +254,18 @@ test('rejects redirects, malformed/truncated streams, wrong provenance, and unsu
     () => sse(events([...start, delta('partial'), { type: 'response.incomplete' }])),
     () => sse(events([...start, delta('partial'), { type: 'error', message: 'private' }])),
     () => sse(events([...start, ...done, completed({ id: 'unexpected-response' })])),
+    () => sse(events([...start, delta('partial'), completed()])),
+    () => sse(events([...start, delta('partial'), done[2]!, completed()])),
+    () => sse(events([...start, ...done.slice(0, 2), completed()])),
+    () =>
+      sse(
+        events([
+          ...start,
+          ...done,
+          completed({ output: [{ ...item, id: 'different-item', content: [part] }] }),
+        ]),
+      ),
+    () => sse(events([...start, ...done, completed({ output: [{ ...item, type: 'reasoning' }] })])),
     () => sse(events([...start, ...done, completed({ status: 'incomplete' })])),
     () => sse(events([...start, ...done, completed({ output: [{ type: 'function_call' }] })])),
   ]

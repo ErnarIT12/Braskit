@@ -45,8 +45,9 @@ export function createAgentPreviews(publish: (sessionId: string, patch: AgentLiv
     publish(sessionId, { turnId: preview.turnId, reset, append: [next], end: [] })
   }
   function coolDown(sessionId: string, preview: Preview) {
+    if (current.get(sessionId) !== preview) return
     preview.timer = setTimeout(() => {
-      preview.timer = undefined
+      delete preview.timer
       if (preview.sent !== preview.text.length) {
         flush(sessionId, preview)
         coolDown(sessionId, preview)

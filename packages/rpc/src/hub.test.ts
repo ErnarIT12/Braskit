@@ -444,11 +444,24 @@ test('isolates live previews by key and never replays them through the durable c
 })
 
 test('disconnects stalled preview readers before adding another frame', () => {
-  const h = setup(['read'], [previews], () => 512 * 1024)
+  let buffered = 0
+  const h = setup(['read'], [previews], () => buffered)
   h.send({ type: 'subscribe', id: 1, topic: 'preview', params: 'left' })
+  buffered = 512 * 1024
   h.publishLive('preview', 'left', 'not queued')
   h.publishLive('preview', 'left', 'detached')
   expect(h.messages).toEqual([{ type: 'snapshot', sub: 1, seq: 10, data: 'snapshot:left' }])
+  expect(h.closeTransport).toHaveBeenCalledExactlyOnceWith(
+    WS_CLOSE_SLOW_CONSUMER,
+    'Slow live consumer',
+  )
+})
+
+test('live snapshots share the buffer bound without changing durable subscriptions', () => {
+  const h = setup(['read'], [numbers, previews], () => 512 * 1024)
+  h.sub(1)
+  h.send({ type: 'subscribe', id: 2, topic: 'preview', params: 'left' })
+  expect(h.messages).toEqual([{ type: 'snapshot', sub: 1, seq: 10, data: 1 }])
   expect(h.closeTransport).toHaveBeenCalledExactlyOnceWith(
     WS_CLOSE_SLOW_CONSUMER,
     'Slow live consumer',
