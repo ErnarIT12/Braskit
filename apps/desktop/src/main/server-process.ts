@@ -30,12 +30,18 @@ export class ServerStartError extends Error {
 }
 
 // No shell: paths with spaces or non-ASCII characters reach the server as they are.
-function spawnServer(nodePath: string, args: string[], env: NodeJS.ProcessEnv | undefined) {
+function spawnServer(
+  nodePath: string,
+  args: string[],
+  env: NodeJS.ProcessEnv | undefined,
+  cwd: string | undefined,
+) {
   return spawn(nodePath, args, {
     shell: false,
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
     env,
+    cwd,
   })
 }
 
@@ -48,6 +54,8 @@ export function startServerProcess(options: {
   stopGraceMs?: number
   timeoutMs?: number
   env?: NodeJS.ProcessEnv
+  home?: string
+  cwd?: string
 }): Promise<ServerProcess> {
   const { nodePath, entry, args = [], timeoutMs = READY_TIMEOUT_MS, env } = options
   return new Promise((resolve, reject) => {
@@ -57,11 +65,14 @@ export function startServerProcess(options: {
     }
     let child: ReturnType<typeof spawnServer>
     try {
-      const home = resolveHome({ env: env ?? process.env, cwd: process.cwd(), homedir: homedir() })
+      const home =
+        options.home ??
+        resolveHome({ env: env ?? process.env, cwd: process.cwd(), homedir: homedir() })
       child = spawnServer(
         nodePath,
         [entry, 'serve', '--port', '0', ...args, '--lifeline', 'stdin', '--home', home],
         env,
+        options.cwd,
       )
     } catch (error) {
       failToSpawn(error)

@@ -8,7 +8,8 @@
     "dev": "BRASKIT_HOME=../../.braskit-dev BRASKIT_USER_DATA_DIR=../../.braskit-dev/electron BRASKIT_WEB_URL=http://127.0.0.1:5173 electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "stage:windows": "vite build --config server.vite.config.ts && node scripts/stage-windows.ts"
   },
   "dependencies": {
     "@braskit/contracts": "workspace:*",
