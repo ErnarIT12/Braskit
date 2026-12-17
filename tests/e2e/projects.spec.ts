@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { launchAgentFixture } from './agent-server.ts'
 import { createRun } from './support.ts'
 
 const ROW = '[data-testid="project-row"]'
@@ -139,5 +140,109 @@ test('an inspected Git project can open the agent task composer', async () => {
   } finally {
     await run.dispose()
     await rm(folder, { recursive: true, force: true, maxRetries: 10 })
+  }
+})
+
+test('an inspected Git project can send and retain agent tasks without a provider account', async () => {
+  const run = createRun()
+  const folder = await mkdtemp(join(tmpdir(), 'braskit-e2e-agent-'))
+  let fixture: Awaited<ReturnType<typeof launchAgentFixture>> | undefined
+  let app: ElectronApplication | undefined
+  const firstPrompt = 'Review this small example.'
+  const secondPrompt = 'Review the example again.'
+  const answer = 'Deterministic reply from the desktop test.'
+
+  async function panel(page: Page) {
+    const text = await texts(page)
+    const agent = page.getByTestId('panel-agent')
+    if (!(await agent.isVisible())) {
+      await page
+        .getByTestId('panel-welcome')
+        .getByRole('button', { name: text('panel.agent.open') })
+        .click()
+    }
+    await expect(agent).toBeVisible()
+    await agent
+      .getByRole('combobox', { name: text('panel.agent.project') })
+      .selectOption({ index: 1 })
+    return {
+      agent,
+      text,
+      transcript: agent.getByRole('log', { name: text('panel.agent.transcript') }),
+      status: agent.getByRole('status'),
+      session: agent.getByRole('combobox', { name: text('panel.agent.session') }),
+    }
+  }
+
+  try {
+    await run.init()
+    execFileSync('git', ['init', '--quiet', folder], { stdio: 'ignore' })
+    fixture = await launchAgentFixture(run.home)
+    const first = await run.launch()
+    app = first.app
+    const text = await texts(first.page)
+    const projects = first.page.getByTestId('panel-projects')
+    await chooseFolder(app, folder)
+    await projects
+      .getByRole('button', { name: text('panel.projects.add') })
+      .first()
+      .click()
+    await expect(projects.locator(ROW_OK)).toHaveCount(1)
+
+    const { agent, transcript, status } = await panel(first.page)
+    const input = agent.getByRole('textbox', { name: text('panel.agent.task') })
+    const send = agent.getByRole('button', { name: text('panel.agent.send') })
+    await input.fill(firstPrompt)
+    await send.click()
+    await expect(status.getByText(text('panel.agent.state.running'), { exact: true })).toBeVisible()
+    await expect(transcript.getByText(firstPrompt, { exact: true })).toBeVisible()
+    await expect(send).toBeDisabled()
+    fixture.release('fail')
+    const failure = transcript.getByRole('alert')
+    await expect(failure).toHaveText(
+      text('panel.agent.outcome.failed') + ': ' + text('panel.agent.retry'),
+    )
+    await expect(transcript).not.toContainText('fixture-internal-error-marker')
+
+    // A new explicit submission, not an automatic retry or a production retry control.
+    await input.fill(secondPrompt)
+    await send.click()
+    await expect(status.getByText(text('panel.agent.state.running'), { exact: true })).toBeVisible()
+    fixture.release('complete')
+    await expect(transcript.getByText(answer, { exact: true })).toBeVisible()
+    await expect(transcript.getByText(text('panel.agent.outcome.success'))).toBeVisible()
+    await expect(transcript.getByRole('alert')).toHaveCount(1)
+
+    await app.close()
+    app = undefined
+    await fixture.close()
+    fixture = undefined
+
+    // Restart both processes; reconnecting only the UI would not prove transcript persistence.
+    fixture = await launchAgentFixture(run.home)
+    const second = await run.launch()
+    app = second.app
+    const restored = await panel(second.page)
+    await restored.session.selectOption({ label: firstPrompt })
+    for (const content of [firstPrompt, secondPrompt, answer])
+      await expect(restored.transcript.getByText(content, { exact: true })).toBeVisible()
+    await expect(restored.transcript.getByRole('alert')).toHaveText(
+      restored.text('panel.agent.outcome.failed') + ': ' + restored.text('panel.agent.retry'),
+    )
+    await expect(
+      restored.transcript.getByText(restored.text('panel.agent.outcome.success')),
+    ).toBeVisible()
+    expect(run.errors).toEqual([])
+  } finally {
+    try {
+      await app?.close()
+    } finally {
+      try {
+        await fixture?.close()
+      } finally {
+        await run.dispose()
+        await rm(folder, { recursive: true, force: true, maxRetries: 10 })
+      }
+    }
   }
 })

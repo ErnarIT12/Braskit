@@ -76,5 +76,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --filter @braskit/desktop build
 
-      - name: Smoke-test the Agent composer
-        run: pnpm --filter @braskit/e2e exec playwright test projects.spec.ts --grep 'can open the agent task composer$'
+      - name: Smoke-test desktop Agent tasks
+        run: >-
+          pnpm --filter @braskit/e2e exec playwright test projects.spec.ts
+          --grep 'can open the agent task composer$|can send and retain agent tasks without a provider account$'
