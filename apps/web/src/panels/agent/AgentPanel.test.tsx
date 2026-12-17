@@ -42,7 +42,12 @@ function setup() {
   })
   const dispatch = vi.fn(async (def: { name: string }, _input: unknown) => {
     if (def.name === 'agent.session.create') {
-      const row = { id, projectId: first, provider: 'codex', status: 'idle' } as AgentSession
+      const row = {
+        id,
+        projectId: first,
+        provider: 'openai-review',
+        status: 'idle',
+      } as AgentSession
       sessions.setState({ ids: [id], byId: { [id]: row } })
       return { position: 1, sessionId: id }
     }
@@ -77,7 +82,7 @@ test('creates a session, sends one real command and shows only its transcript', 
   await waitFor(() => expect(dispatch).toHaveBeenCalledTimes(2))
   expect(dispatch.mock.calls[0]).toEqual([
     expect.objectContaining({ name: 'agent.session.create' }),
-    { projectId: first, provider: 'codex' },
+    { projectId: first, provider: 'openai-review' },
   ])
   expect(dispatch.mock.calls[1]).toEqual([
     expect.objectContaining({ name: 'agent.message.send' }),
@@ -117,19 +122,32 @@ test('keeps the task and reports a missing provider without sending a message', 
     new RpcCallError('rejected', 'Unavailable', { reason: 'provider_unknown' }),
   )
   await userEvent.selectOptions(selection(), first)
-  await userEvent.type(task(), 'Read this file')
+  await userEvent.type(task(), 'Review this text')
   await userEvent.click(send())
   const alert = await screen.findByRole('alert')
-  expect(alert.textContent).toContain('Codex is not connected in this build.')
+  expect(alert.textContent).toContain('OpenAI Review is not configured on this server.')
   expect(dispatch).toHaveBeenCalledTimes(1)
-  expect(task().value).toBe('Read this file')
+  expect(task().value).toBe('Review this text')
   await userEvent.selectOptions(selection(), second)
   expect(task().value).toBe('')
-  expect(screen.getByText(/Choose a Git repository/)).toBeTruthy()
-  await userEvent.type(task(), 'Review my files')
-  expect(send().disabled).toBe(true)
+  await userEvent.type(task(), 'Review this plain text')
+  // Text-only review has no reason to restrict the chooser to Git repositories.
+  expect(send().disabled).toBe(false)
   await userEvent.selectOptions(selection(), first)
-  expect(task().value).toBe('Read this file')
+  expect(task().value).toBe('Review this text')
+})
+
+test('discloses text sharing and separate API billing before any task is sent', async () => {
+  const { dispatch } = setup()
+  await userEvent.selectOptions(selection(), first)
+  expect(screen.getByText('OpenAI Review')).toBeTruthy()
+  const id = task().getAttribute('aria-describedby') ?? ''
+  const disclosure = document.getElementById(id)?.textContent
+  expect(disclosure).toContain('Each review is independent.')
+  expect(disclosure).toContain('Only the text you submit is sent to OpenAI.')
+  expect(disclosure).toContain('No access to local files, tools, or past messages.')
+  expect(disclosure).toContain('OpenAI API usage is billed separately.')
+  expect(dispatch).not.toHaveBeenCalled()
 })
 
 test('does not dispatch when the connection goes away', async () => {
@@ -145,7 +163,7 @@ test('does not dispatch when the connection goes away', async () => {
 test('reports a failed turn even when the session is idle again', async () => {
   const { events } = setup()
   await userEvent.selectOptions(selection(), first)
-  await userEvent.type(task(), 'Read the README')
+  await userEvent.type(task(), 'Review these notes')
   await userEvent.click(send())
   await screen.findByRole('log')
   const failure: AgentItem = {

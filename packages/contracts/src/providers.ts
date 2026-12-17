@@ -4,7 +4,7 @@ import { defineDomainCommand } from './commands.ts'
 import { defineMethod } from './rpc.ts'
 export const ProviderId = z
   .string()
-  .regex(/^(claude|codex|replay|acp:[a-z0-9-]{1,40}|terminal:[a-z0-9-]{1,40})$/)
+  .regex(/^(claude|codex|openai-review|replay|acp:[a-z0-9-]{1,40}|terminal:[a-z0-9-]{1,40})$/)
 export type ProviderId = z.infer<typeof ProviderId>
 export const EffortLevel = z.enum(['low', 'medium', 'high', 'xhigh', 'max'])
 export type EffortLevel = z.infer<typeof EffortLevel>
