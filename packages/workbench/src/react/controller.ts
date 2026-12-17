@@ -23,7 +23,7 @@ export type WorkbenchController = WorkbenchApi & {
   start(): Promise<void>
   /** Writes a layout save that is still waiting for the delay to pass. */
   flush(): Promise<void>
-  dispose(): void
+  dispose(): Promise<void>
 }
 
 export type ControllerDeps = {
@@ -329,13 +329,13 @@ export function createWorkbenchController(
     flush,
     setUserPresets,
     dispose() {
-      if (disposed) return
+      if (disposed) return Promise.resolve()
       disposed = true
       layoutSubscription?.dispose()
       pageWindow?.removeEventListener('beforeunload', onBeforeUnload, { capture: true })
       deps.timers.clearTimeout(unloadTimer)
       deps.timers.clearTimeout(holdTimer)
-      void flush().catch(reportWriteError('the layout'))
+      return flush().catch(reportWriteError('the layout'))
     },
     openPalette: () => deps.ui.openPalette(),
     openSavePresetDialog: () => deps.ui.openSavePresetDialog(),

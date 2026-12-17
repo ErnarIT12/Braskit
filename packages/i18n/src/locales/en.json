@@ -242,6 +242,10 @@
     }
   },
   "shell": {
+    "projectLayout": {
+      "label": "Workbench project",
+      "shared": "Shared workbench"
+    },
     "statusBar": {
       "label": "Connection status",
       "openServer": "Show server details",

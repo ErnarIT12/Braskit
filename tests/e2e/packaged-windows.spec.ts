@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, expect, test } from '@playwright/test'
@@ -166,5 +166,86 @@ test('staged Windows desktop compares a retained successful Review with pasted t
         await rm(fresh, { recursive: true, force: true, maxRetries: 10 })
       }
     }
+  }
+})
+
+test('staged Windows desktop retains separate project workbenches without leaking drafts', async () => {
+  const staged = process.env.BRASKIT_STAGED_WINDOWS
+  test.skip(process.platform !== 'win32' || !staged, 'The Windows staging job provides the package')
+  if (!staged) throw new Error('Expected a staged Windows package')
+  const fresh = await mkdtemp(join(tmpdir(), 'braskit-project-layouts-'))
+  const home = join(fresh, 'home')
+  const profile = join(fresh, 'profile')
+  const alpha = 'Alpha layout'
+  const beta = 'Beta layout'
+  const draft = 'Unsent Alpha-only draft'
+  let app: Awaited<ReturnType<typeof _electron.launch>> | undefined
+
+  async function open() {
+    const desktop = await launchPackaged(staged!, fresh, home, profile)
+    app = desktop
+    expect(await desktop.evaluate(({ app }) => app.isPackaged)).toBe(true)
+    const page = await desktop.firstWindow()
+    await expect(page.locator(CONNECTED)).toBeVisible({ timeout: 25_000 })
+    const picker = page.getByRole('combobox', { name: 'Workbench project' })
+    const welcome = page.getByTestId('panel-welcome')
+    const agent = page.getByTestId('panel-agent')
+    const tab = (name: string) => page.locator('.dv-tab').filter({ hasText: name })
+    return { desktop, page, picker, welcome, agent, tab }
+  }
+
+  try {
+    const { desktop, page, picker, welcome, agent, tab } = await open()
+    for (const name of [alpha, beta]) {
+      const folder = join(fresh, name)
+      await mkdir(folder)
+      await desktop.evaluate(({ dialog }, selected) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] })
+      }, folder)
+      await page
+        .getByTestId('panel-projects')
+        .getByRole('button', { name: 'Add project…' })
+        .first()
+        .click()
+      await expect(picker.getByRole('option', { name, exact: true })).toBeEnabled()
+    }
+
+    await picker.selectOption({ label: alpha })
+    await welcome.getByRole('button', { name: 'Open agent' }).click()
+    const agentProject = agent.getByRole('combobox', { name: 'Choose a project' })
+    await expect(agentProject.locator('option:checked')).toContainText(alpha)
+    await agent.getByRole('textbox').fill(draft)
+    await expect(tab('Agent')).toBeVisible()
+    await expect(tab('Settings')).toHaveCount(0)
+
+    await picker.selectOption({ label: beta })
+    await expect(tab('Agent')).toHaveCount(0)
+    await welcome.getByRole('button', { name: 'Settings', exact: true }).click()
+    await expect(tab('Settings')).toBeVisible()
+    await tab('Welcome').click()
+    await welcome.getByRole('button', { name: 'Open agent' }).click()
+    await expect(agentProject.locator('option:checked')).toContainText(beta)
+    await expect(agent.getByRole('textbox')).toHaveValue('')
+    await expect(tab('Settings')).toBeVisible()
+
+    await picker.selectOption({ label: alpha })
+    await picker.selectOption({ label: beta })
+    await picker.selectOption({ label: alpha })
+    await expect(tab('Agent')).toBeVisible()
+    await expect(tab('Settings')).toHaveCount(0)
+    await expect(agentProject.locator('option:checked')).toContainText(alpha)
+    await desktop.close()
+    app = undefined
+
+    const restored = await open()
+    await restored.picker.selectOption({ label: beta })
+    await expect(restored.tab('Settings')).toBeVisible()
+    await expect(restored.tab('Agent')).toBeVisible()
+    await restored.picker.selectOption({ label: alpha })
+    await expect(restored.tab('Agent')).toBeVisible()
+    await expect(restored.tab('Settings')).toHaveCount(0)
+  } finally {
+    await app?.close().catch(() => {})
+    await rm(fresh, { recursive: true, force: true, maxRetries: 10 })
   }
 })
