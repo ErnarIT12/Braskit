@@ -95,6 +95,11 @@
       "independent": "Each review is independent. Only the text you submit is sent to OpenAI. No access to local files, tools, or past messages. OpenAI API usage is billed separately. Do not paste secrets.",
       "folder": "Check the project folder in Projects, then try again.",
       "retry": "Try again.",
+      "retryAction": "Retry failed task",
+      "retrying": "Retrying…",
+      "retryAttempt": "Retry attempt",
+      "retryDisclosure": "Retry resends the original text to OpenAI and may incur API charges.",
+      "notRetryable": "Only the latest failed review can be retried.",
       "state": {
         "idle": "Ready",
         "starting": "Starting",

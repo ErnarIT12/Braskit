@@ -185,6 +185,7 @@ const userMessage = z
     delivery: MessageDelivery,
     deliveryReason: str200.nullable(),
     queueOrder: z.int().nullable(),
+    retryOfTurnId: TurnId.optional(),
   })
   .refine((item) => item.id === item.messageId, {
     path: ['id'],
@@ -232,6 +233,20 @@ export const AgentItem = z.discriminatedUnion('kind', [
   }),
 ])
 export type AgentItem = z.infer<typeof AgentItem>
+// Only an actual tool-free provider failure is retryable through the product RPC.
+// Startup, shutdown and unavailable project outcomes share the generic failure code
+// for older journals, but their sanitized messages are deliberately different.
+export const reviewTurnFailure = { code: 'agent_failed', message: 'Agent turn failed.' } as const
+export function isRetryableReviewFailure(item: AgentItem | undefined) {
+  return (
+    item?.kind === 'turn_end' &&
+    item.outcome === 'failed' &&
+    item.turnId !== null &&
+    item.error?.code === reviewTurnFailure.code &&
+    item.error.message === reviewTurnFailure.message
+  )
+}
+
 export const AgentRequest = z.object({
   id: RequestId,
   sessionId: AgentSessionId,

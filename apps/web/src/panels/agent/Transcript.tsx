@@ -1,4 +1,5 @@
-import { agentTranscriptTopic, type AgentItem } from '@braskit/contracts'
+import { agentTranscriptTopic, isRetryableReviewFailure, type AgentItem } from '@braskit/contracts'
+import { Button } from '@braskit/ui'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../providers.tsx'
@@ -9,9 +10,17 @@ function Entry({ item }: { item: AgentItem }) {
     case 'user_message':
     case 'assistant_text':
       return (
-        <div className="grid gap-1 border-l-2 border-border px-3">
+        <div
+          className="grid gap-1 border-l-2 border-border px-3"
+          data-turn-id={item.turnId ?? undefined}
+          data-retry-of={item.kind === 'user_message' ? item.retryOfTurnId : undefined}
+        >
           <span className="font-mono text-xs text-accent">
-            {item.kind === 'user_message' ? t('panel.agent.you') : t('panel.agent.provider')}
+            {item.kind === 'assistant_text'
+              ? t('panel.agent.provider')
+              : item.retryOfTurnId
+                ? t('panel.agent.retryAttempt')
+                : t('panel.agent.you')}
           </span>
           <p className="wrap-anywhere whitespace-pre-wrap">{item.text}</p>
         </div>
@@ -41,7 +50,19 @@ function Entry({ item }: { item: AgentItem }) {
   }
 }
 
-export function Transcript({ sessionId }: { sessionId: string }) {
+export function Transcript({
+  sessionId,
+  retry,
+  retryEnabled,
+  retrying,
+  retryLocked,
+}: {
+  sessionId: string
+  retry(turnId: string): Promise<void>
+  retryEnabled: boolean
+  retrying: string | null
+  retryLocked: string | undefined
+}) {
   const { t } = useTranslation()
   const { rpc } = useSession()
   const [entries, setEntries] = useState<AgentItem[]>([])
@@ -49,6 +70,8 @@ export function Transcript({ sessionId }: { sessionId: string }) {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const log = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
+  const latest = entries.findLast((item) => item.kind === 'turn_end')
+  const retryTurn = isRetryableReviewFailure(latest) ? latest?.turnId : null
 
   useEffect(() => {
     // Subscriptions belong to this panel. The session's global collection cache is
@@ -97,9 +120,26 @@ export function Transcript({ sessionId }: { sessionId: string }) {
     >
       {status === 'loading' && <p>{t('panel.agent.loading')}</p>}
       {partial && <p className="text-xs text-muted">{t('panel.agent.recent')}</p>}
-      {entries.map((item) => (
-        <Entry item={item} key={item.id} />
-      ))}
+      {entries.map((item) => {
+        if (item.id !== latest?.id || !retryTurn || status !== 'ready')
+          return <Entry item={item} key={item.id} />
+        return (
+          <div key={item.id}>
+            <Entry item={item} />
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="mt-2"
+              disabled={!retryEnabled || retryLocked === retryTurn}
+              title={t('panel.agent.retryDisclosure')}
+              onClick={() => void retry(retryTurn)}
+            >
+              {t(retrying === retryTurn ? 'panel.agent.retrying' : 'panel.agent.retryAction')}
+            </Button>
+          </div>
+        )
+      })}
       {status === 'error' && <p role="alert">{t('panel.agent.historyFailed')}</p>}
     </div>
   )

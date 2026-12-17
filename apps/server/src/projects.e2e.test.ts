@@ -14,6 +14,7 @@ import {
   parseServerInfo,
   projectsTopic,
   removeProject,
+  retryAgentTurn,
   renameProject,
   type AgentItem,
   type CollectionDelta,
@@ -420,8 +421,83 @@ test('an agent failure closes the turn without a retry or raw error', async () =
   })
   expect(JSON.stringify(result)).not.toContain('private details')
   expect(run).toHaveBeenCalledTimes(1)
+  if (!result.turnId) throw new Error('Expected a failed turn')
+  await expect(
+    client.call(retryAgentTurn, command({ sessionId, turnId: result.turnId })),
+  ).rejects.toMatchObject(rejected('provider_unknown'))
   await client.call(removeProject, command({ projectId }))
   await expect(client.call(sendAgentMessage, prompt(sessionId))).rejects.toMatchObject(
     rejected('project_not_found'),
   )
+})
+
+test('retries one current failed tool-free review, preserves the original, and blocks duplicates', async () => {
+  const reply = Promise.withResolvers<string>()
+  const run = vi
+    .fn<AgentProvider['run']>()
+    .mockRejectedValueOnce(new Error('private details'))
+    .mockImplementationOnce(() => reply.promise)
+  const { client, projectId } = await agentProject({ id: 'openai-review', run })
+  const { sessionId } = await client.call(
+    createAgentSession,
+    command({ projectId, provider: 'openai-review' }),
+  )
+  const first = Promise.withResolvers<string>()
+  const success = Promise.withResolvers<void>()
+  client.subscribe(
+    agentTranscriptTopic,
+    { sessionId },
+    {
+      snapshot: () => {},
+      delta: ({ upsert }) => {
+        for (const item of upsert) {
+          if (item.kind !== 'turn_end' || !item.turnId) continue
+          if (item.outcome === 'failed') first.resolve(item.turnId)
+          if (item.outcome === 'success') success.resolve()
+        }
+      },
+    },
+  )
+  const request = prompt(sessionId)
+  await client.call(sendAgentMessage, request)
+  const turnId = await first.promise
+  expect(run).toHaveBeenCalledTimes(1)
+  await expect(
+    client.call(retryAgentTurn, command({ sessionId, turnId: randomUUID() })),
+  ).rejects.toMatchObject(rejected('turn_not_retryable'))
+
+  const retry = command({ sessionId, turnId })
+  try {
+    const receipt = await client.call(retryAgentTurn, retry)
+    expect(receipt.messageId).not.toBe(request.input.messageId)
+    expect(await client.call(retryAgentTurn, retry)).toEqual(receipt)
+    await expect(client.call(retryAgentTurn, command(retry.input))).rejects.toMatchObject(
+      rejected('session_busy'),
+    )
+  } finally {
+    reply.resolve('Repeated review')
+  }
+  await success.promise
+  expect(run).toHaveBeenCalledTimes(2)
+  const attempt = run.mock.calls[1]![0]
+  expect(attempt).toMatchObject({ sessionId, text: request.input.text })
+  expect(attempt.turnId).not.toBe(turnId)
+  await expect(client.call(retryAgentTurn, command(retry.input))).rejects.toMatchObject(
+    rejected('turn_not_retryable'),
+  )
+  await restart()
+  const after = (await connect()).client
+  const { items } = await after.call(listAgentHistory, { sessionId, beforeSeq: 99, limit: 30 })
+  expect(items).toMatchObject([
+    { kind: 'user_message', turnId, text: request.input.text },
+    { kind: 'turn_end', turnId, outcome: 'failed' },
+    {
+      kind: 'user_message',
+      turnId: attempt.turnId,
+      retryOfTurnId: turnId,
+      text: request.input.text,
+    },
+    { kind: 'assistant_text', turnId: attempt.turnId, text: 'Repeated review' },
+    { kind: 'turn_end', turnId: attempt.turnId, outcome: 'success' },
+  ])
 })

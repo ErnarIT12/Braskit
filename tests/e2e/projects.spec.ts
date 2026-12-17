@@ -143,13 +143,13 @@ test('an inspected Git project can open the agent task composer', async () => {
   }
 })
 
-test('an inspected Git project can send and retain agent tasks without a provider account', async () => {
+test('an inspected Git project can retry and retain an agent task without a provider account', async () => {
   const run = createRun()
   const folder = await mkdtemp(join(tmpdir(), 'braskit-e2e-agent-'))
   let fixture: Awaited<ReturnType<typeof launchAgentFixture>> | undefined
   let app: ElectronApplication | undefined
   const firstPrompt = 'Review this small example.'
-  const secondPrompt = 'Review the example again.'
+  const unsentDraft = 'This is a new draft, not the failed task.'
   const answer = 'Deterministic reply from the desktop test.'
 
   async function panel(page: Page) {
@@ -208,10 +208,28 @@ test('an inspected Git project can send and retain agent tasks without a provide
     )
     await expect(transcript).not.toContainText('fixture-internal-error-marker')
 
-    // A new explicit submission, not an automatic retry or a production retry control.
-    await input.fill(secondPrompt)
-    await send.click()
+    const originalTurn = await transcript
+      .locator('[data-turn-id]')
+      .filter({ hasText: firstPrompt })
+      .getAttribute('data-turn-id')
+    if (!originalTurn) throw new Error('The original message had no turn ID')
+    const attempt = transcript.locator('[data-retry-of]')
+    const retry = transcript.getByRole('button', { name: text('panel.agent.retryAction') })
+    await expect(attempt).toHaveCount(0)
+    await expect(status.getByText(text('panel.agent.state.idle'), { exact: true })).toBeVisible()
+    await input.fill(unsentDraft)
+    await expect(retry).toBeEnabled()
+    await retry.click()
     await expect(status.getByText(text('panel.agent.state.running'), { exact: true })).toBeVisible()
+    await expect(retry).toBeDisabled()
+    await expect(send).toBeDisabled()
+    await expect(attempt).toHaveAttribute('data-retry-of', originalTurn)
+    await expect(attempt).toHaveAttribute('data-turn-id', /.+/)
+    const attemptTurn = await attempt.getAttribute('data-turn-id')
+    expect(attemptTurn).not.toBe(originalTurn)
+    await expect(attempt.getByText(firstPrompt, { exact: true })).toBeVisible()
+    await expect(attempt.getByText(text('panel.agent.retryAttempt'), { exact: true })).toBeVisible()
+    await expect(input).toHaveValue(unsentDraft)
     console.info('Agent E2E: delivering synthetic success')
     fixture.release('complete')
     await expect(transcript.getByText(answer, { exact: true })).toBeVisible()
@@ -233,8 +251,19 @@ test('an inspected Git project can send and retain agent tasks without a provide
     console.info('Agent E2E: reopening retained Agent session')
     const restored = await panel(second.page)
     await restored.session.selectOption({ label: firstPrompt })
-    for (const content of [firstPrompt, secondPrompt, answer])
-      await expect(restored.transcript.getByText(content, { exact: true })).toBeVisible()
+    await expect(restored.transcript.getByText(firstPrompt, { exact: true })).toHaveCount(2)
+    await expect(restored.transcript.getByText(answer, { exact: true })).toBeVisible()
+    await expect(restored.transcript.locator('[data-retry-of]')).toHaveAttribute(
+      'data-retry-of',
+      originalTurn,
+    )
+    await expect(restored.transcript.locator('[data-retry-of]')).toHaveAttribute(
+      'data-turn-id',
+      attemptTurn ?? '',
+    )
+    await expect(
+      restored.transcript.getByRole('button', { name: restored.text('panel.agent.retryAction') }),
+    ).toHaveCount(0)
     await expect(restored.transcript.getByRole('alert')).toHaveText(
       restored.text('panel.agent.outcome.failed') + ': ' + restored.text('panel.agent.retry'),
     )
