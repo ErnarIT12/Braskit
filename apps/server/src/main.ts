@@ -7,6 +7,7 @@ import { parseServeArgs } from './cli.ts'
 import { createLaunchToken } from './auth/token.ts'
 import { createLogger, redactToken } from './logger.ts'
 import { startServer, type RunningServer } from './server.ts'
+import { createOpenAIReviewProvider } from './agents/openai-review-provider.ts'
 import { StateLockedError } from './storage/database.ts'
 
 async function main(): Promise<void> {
@@ -32,9 +33,9 @@ async function main(): Promise<void> {
   const log = redactToken(logger, token)
   let server: RunningServer
   try {
-    // Do not register a CLI provider until it can exclude inherited extensions
-    // that may run outside the shell sandbox.
+    const agentProvider = createOpenAIReviewProvider(process.env)
     server = await startServer({
+      ...(agentProvider && { agentProvider }),
       host: options.host,
       port: options.port,
       home,

@@ -8,7 +8,7 @@ import {
 import { Badge, Button } from '@braskit/ui'
 import { definePanel } from '@braskit/workbench'
 import { ArrowUpIcon, TerminalIcon } from 'lucide-react'
-import { useRef, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useStore } from 'zustand'
@@ -45,10 +45,11 @@ function AgentPanel() {
   const [failure, setFailure] = useState<Failure | null>(null)
   const [pending, setPending] = useState(false)
   const sending = useRef(false)
+  const disclosureId = useId()
   const project = projects.byId[projectId]
   const choices = sessions.ids
     .flatMap((id) => sessions.byId[id] ?? [])
-    .filter((row) => row.projectId === projectId && row.provider === 'codex')
+    .filter((row) => row.projectId === projectId && row.provider === 'openai-review')
     .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))
   const current = choices.find((row) => row.id === sessionId)
   const key = sessionId || projectId
@@ -60,7 +61,6 @@ function AgentPanel() {
     canWrite &&
     linked &&
     project?.inspection.status === 'ok' &&
-    project.inspection.isGitRepo &&
     (!sessionId || current?.status === 'idle')
   const disabled = !ready || pending || draft.trim().length === 0
 
@@ -73,7 +73,10 @@ function AgentPanel() {
     let target = sessionId
     try {
       if (!target) {
-        const created = await client.dispatch(createAgentSession, { projectId, provider: 'codex' })
+        const created = await client.dispatch(createAgentSession, {
+          projectId,
+          provider: 'openai-review',
+        })
         target = created.sessionId
         setSessionId(target)
         // A failed send should keep the text in this session, not create another one.
@@ -178,10 +181,9 @@ function AgentPanel() {
           ) : null}
           {project && <span className="truncate font-mono">{project.path}</span>}
         </div>
-        {project && !project.inspection.isGitRepo && (
-          <p className="text-warn">{t('panel.agent.gitRequired')}</p>
-        )}
-        <p className="text-xs text-muted">{t('panel.agent.independent')}</p>
+        <p id={disclosureId} className="text-xs text-muted">
+          {t('panel.agent.independent')}
+        </p>
         {failure && (
           <p role="alert" className="text-error">
             {t(failure)}
@@ -198,6 +200,7 @@ function AgentPanel() {
             maxLength={100000}
             className="min-w-0 flex-1 resize-y rounded-(--bk-radius) border border-border bg-bg p-2 focus:border-accent"
             aria-label={t('panel.agent.task')}
+            aria-describedby={disclosureId}
             placeholder={t('panel.agent.task')}
             value={draft}
             disabled={!project || pending}

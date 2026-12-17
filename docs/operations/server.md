@@ -97,5 +97,25 @@ can enable project configuration and external tool servers outside the command s
 the CLI's user-config flag and read-only command mode are not sufficient to isolate those
 extensions. Installing or signing in to the CLI does not enable the provider.
 
+### Optional OpenAI review
+
+To enable the **OpenAI review** panel, supply both `BRASKIT_REVIEW_API_KEY` (a dedicated
+OpenAI API key) and `BRASKIT_REVIEW_MODEL` (a model ID available to that key) in the server
+process environment before starting or restarting it. For the desktop app, launch it with
+those variables in the parent environment. Do not put the key in a repository, a command
+argument, shared logs or the panel. Without both variables, this provider is disabled. It
+does not use a Codex login or an existing `OPENAI_API_KEY`.
+
+Each explicit submission sends only the text you enter as input to the
+[OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create).
+Do not paste sensitive content unless you intend to send it. The provider does not read
+repository files, share your local folder path, carry prior messages to the API, run commands,
+call tools, or run in the background. The API request disables response storage for later
+retrieval; this is not a zero-retention guarantee. Braskit still keeps the transcript locally.
+
+Responses API usage is billed separately from a ChatGPT or Codex subscription. Each request
+caps generated output; this is not a spending cap. Use a dedicated key and review your
+OpenAI API limits and billing. A timeout or local cancellation may not prevent API charges.
+
 The in-process test suite injects a deterministic provider to exercise sessions and
 transcripts without launching a local CLI or using an account.

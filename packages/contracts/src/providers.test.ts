@@ -58,10 +58,15 @@ const entry = {
   quota: null,
   updatedAt: timestamp,
 } as const
-test.each(['claude', 'codex', 'replay', 'acp:gemini', 'terminal:aider', `acp:${'a'.repeat(40)}`])(
-  'accepts provider id %s',
-  (id) => expect(ProviderId.parse(id)).toBe(id),
-)
+test.each([
+  'claude',
+  'codex',
+  'openai-review',
+  'replay',
+  'acp:gemini',
+  'terminal:aider',
+  `acp:${'a'.repeat(40)}`,
+])('accepts provider id %s', (id) => expect(ProviderId.parse(id)).toBe(id))
 test.each([
   'Claude',
   'acp:',

@@ -10,7 +10,7 @@ export type AgentTurn = {
 }
 
 // Trusted host injection only. Neither executable paths nor permissions come from RPC.
-// This first bridge runs independent, read-only turns; it does not resume a CLI thread.
+// This first bridge runs independent, read-only turns; it does not resume a provider thread.
 export type AgentProvider = {
   readonly id: ProviderId
   run(input: AgentTurn): Promise<string>
