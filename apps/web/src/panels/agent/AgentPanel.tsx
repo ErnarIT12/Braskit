@@ -3,6 +3,7 @@ import {
   agentSessionsTopic,
   createAgentSession,
   projectsTopic,
+  retryAgentTurn,
   sendAgentMessage,
 } from '@braskit/contracts'
 import { Badge, Button } from '@braskit/ui'
@@ -15,7 +16,14 @@ import { useStore } from 'zustand'
 import { useConnection, useSession } from '../../providers.tsx'
 import { Transcript } from './Transcript.tsx'
 
-type FailureReason = 'uncertain' | 'unavailable' | 'busy' | 'failed' | 'folder' | 'missing'
+type FailureReason =
+  | 'uncertain'
+  | 'unavailable'
+  | 'busy'
+  | 'failed'
+  | 'folder'
+  | 'missing'
+  | 'notRetryable'
 type Failure = `panel.agent.${FailureReason}`
 
 function failureKey(error: unknown): Failure {
@@ -28,6 +36,7 @@ function failureKey(error: unknown): Failure {
       if (data.reason === 'project_not_found') return 'panel.agent.folder'
       if (data.reason === 'session_not_found') return 'panel.agent.missing'
       if (data.reason === 'session_busy') return 'panel.agent.busy'
+      if (data.reason === 'turn_not_retryable') return 'panel.agent.notRetryable'
     }
   }
   return 'panel.agent.failed'
@@ -44,6 +53,8 @@ function AgentPanel() {
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [failure, setFailure] = useState<Failure | null>(null)
   const [pending, setPending] = useState(false)
+  const [retrying, setRetrying] = useState<string | null>(null)
+  const [retried, setRetried] = useState<Record<string, string>>({})
   const sending = useRef(false)
   const disclosureId = useId()
   const project = projects.byId[projectId]
@@ -63,6 +74,44 @@ function AgentPanel() {
     project?.inspection.status === 'ok' &&
     (!sessionId || current?.status === 'idle')
   const disabled = !ready || pending || draft.trim().length === 0
+
+  const canRetry =
+    canWrite &&
+    linked &&
+    project?.inspection.status === 'ok' &&
+    current?.status === 'idle' &&
+    !current.activeTurnId &&
+    !current.stopPending &&
+    current.requested.permissionMode === 'read-only' &&
+    current.requested.model === null &&
+    current.requested.effort === null &&
+    current.queue.count === 0
+
+  async function retry(turnId: string) {
+    if (!canRetry || pending || sending.current || retried[sessionId] === turnId) return
+    sending.current = true
+    setPending(true)
+    setRetrying(turnId)
+    setRetried((old) => ({ ...old, [sessionId]: turnId }))
+    setFailure(null)
+    try {
+      await client.dispatch(retryAgentTurn, { sessionId, turnId })
+    } catch (error) {
+      // If the reply was lost, do not make a second paid attempt from the same row.
+      // Definitive protocol rejections are safe to try again when their blocker clears.
+      const refused =
+        error instanceof RpcCallError &&
+        ['rejected', 'unknown_method', 'forbidden', 'bad_request'].includes(error.code)
+      if (refused) {
+        setRetried(({ [sessionId]: _turn, ...rest }) => rest)
+      }
+      setFailure(refused ? failureKey(error) : 'panel.agent.uncertain')
+    } finally {
+      sending.current = false
+      setRetrying(null)
+      setPending(false)
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -144,7 +193,14 @@ function AgentPanel() {
         )}
       </header>
       {project && current ? (
-        <Transcript key={sessionId} sessionId={sessionId} />
+        <Transcript
+          key={sessionId}
+          sessionId={sessionId}
+          retry={retry}
+          retryEnabled={canRetry && !pending}
+          retrying={retrying}
+          retryLocked={retried[sessionId]}
+        />
       ) : (
         <div className="grid flex-1 place-content-center gap-2 overflow-auto p-5 text-muted">
           <p className="font-medium text-fg">{t('panel.agent.title')}</p>

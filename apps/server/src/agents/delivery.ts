@@ -10,6 +10,7 @@ import {
   Project,
   TurnId,
   type Clock,
+  reviewTurnFailure,
 } from '@braskit/contracts'
 import {
   AGENT_COMMANDS,
@@ -55,7 +56,7 @@ function end(turn: DeliverPayload, reason?: string) {
     durationMs: null,
     usage: null,
     totalCostUsd: null,
-    error: reason ? { code: 'agent_failed', message: reason } : null,
+    error: reason ? { code: reviewTurnFailure.code, message: reason } : null,
   })
 }
 
@@ -156,7 +157,7 @@ export function agentDelivery(
           end(turn),
         ]
       } catch {
-        const reason = cancel.cancelled ? interrupted : 'Agent turn failed.'
+        const reason = cancel.cancelled ? interrupted : reviewTurnFailure.message
         return [end(turn, reason)]
       }
     },

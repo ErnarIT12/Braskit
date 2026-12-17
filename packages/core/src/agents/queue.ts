@@ -206,6 +206,7 @@ export const queueCommands: Record<string, CommandSpec> = {
           sessionId,
           kind: 'user_message',
           text: first.text,
+          retryOfTurnId: turnId,
           seq: session.nextSeq,
           createdAt: new Date(now).toISOString(),
           parentToolCallItemId: null,

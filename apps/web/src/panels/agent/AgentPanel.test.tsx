@@ -47,6 +47,9 @@ function setup() {
         projectId: first,
         provider: 'openai-review',
         status: 'idle',
+        activeTurnId: null,
+        requested: { permissionMode: 'read-only', model: null, effort: null },
+        queue: { count: 0, paused: false },
       } as AgentSession
       sessions.setState({ ids: [id], byId: { [id]: row } })
       return { position: 1, sessionId: id }
@@ -183,4 +186,57 @@ test('reports a failed turn even when the session is idle again', async () => {
   act(() => events().delta({ upsert: [failure], remove: [] }))
   expect(screen.getByRole('alert').textContent).toContain('Turn failed: Try again.')
   expect(screen.queryByText('Turn completed')).toBeNull()
+})
+
+test('retries only an explicit failed review without sending or consuming the separate draft', async () => {
+  const { events, dispatch } = setup()
+  const user = userEvent.setup()
+  await user.selectOptions(selection(), first)
+  await user.type(task(), 'Review these notes')
+  await user.click(send())
+  await screen.findByRole('log')
+  const begin = {
+    id: first,
+    sessionId: id,
+    seq: 1,
+    createdAt: '2026-12-09T10:00:00.000Z',
+    parentToolCallItemId: null,
+  }
+  const failure: AgentItem = {
+    ...begin,
+    kind: 'turn_end',
+    turnId: second,
+    outcome: 'failed',
+    durationMs: null,
+    usage: null,
+    costUsd: null,
+    error: { code: 'agent_failed', message: 'Agent turn failed.' },
+  }
+  act(() => events().delta({ upsert: [failure], remove: [] }))
+  const retry = await screen.findByRole('button', { name: 'Retry failed task' })
+  await user.type(task(), 'Separate unsent text')
+  const ack = Promise.withResolvers<{ position: number; messageId: string }>()
+  dispatch.mockImplementationOnce(() => ack.promise)
+  await user.click(retry)
+  await user.click(screen.getByRole('button', { name: 'Retrying…' }))
+  expect(dispatch).toHaveBeenCalledTimes(3)
+  expect(dispatch.mock.calls[2]).toEqual([
+    expect.objectContaining({ name: 'agent.turn.retry' }),
+    { sessionId: id, turnId: second },
+  ])
+  expect(send().disabled).toBe(true)
+  expect(task().value).toBe('Separate unsent text')
+  await act(async () => ack.resolve({ position: 3, messageId: 'fixture' }))
+  expect(
+    (screen.getByRole('button', { name: 'Retry failed task' }) as HTMLButtonElement).disabled,
+  ).toBe(true)
+  act(() =>
+    events().delta({
+      upsert: [{ ...failure, id: id, seq: 2, turnId: id, outcome: 'success', error: null }],
+      remove: [],
+    }),
+  )
+  expect(screen.queryByRole('button', { name: 'Retry failed task' })).toBeNull()
+  expect(screen.getByRole('alert').textContent).toContain('Turn failed')
+  expect(task().value).toBe('Separate unsent text')
 })

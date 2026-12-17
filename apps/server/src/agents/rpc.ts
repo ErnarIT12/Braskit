@@ -9,6 +9,8 @@ import {
   agentTranscriptTopic,
   createAgentSession,
   listAgentHistory,
+  isRetryableReviewFailure,
+  retryAgentTurn,
   sendAgentMessage,
   type MessageDelivery,
 } from '@braskit/contracts'
@@ -105,6 +107,44 @@ export function agentMethods(
       if (!input.text.trim()) throw new RpcFailure('bad_request', 'Enter a message')
       const actor = { kind: 'user' as const, id: session.id }
       return ack<Sent>(core.execute({ id: commandId, type, payload: input, actor }))
+    }),
+    method(retryAgentTurn, ({ commandId, input }, { session }) => {
+      type Retried = { messageId: string }
+      const type = AGENT_COMMANDS.retry
+      const previous = core.findOutcome(commandId, type)
+      if (previous) return ack<Retried>(previous)
+      const row = storage.get(AGENT_SESSIONS_COLLECTION, input.sessionId)
+      if (!row) throw reject('session_not_found', 'Session not found')
+      const agent = AgentSession.parse(row)
+      if (provider?.id !== 'openai-review' || agent.provider !== provider.id) throw unavailable()
+      if (
+        agent.requested.permissionMode !== 'read-only' ||
+        agent.requested.model !== null ||
+        agent.requested.effort !== null
+      )
+        throw reject('mode_unsupported', 'Only the default read-only mode is available')
+      if (
+        agent.status !== 'idle' ||
+        agent.activeTurnId ||
+        agent.stopPending ||
+        agent.queue.count > 0
+      )
+        throw reject('session_busy', 'Another task is active or queued')
+      const project = Project.safeParse(storage.get(PROJECTS_COLLECTION, agent.projectId))
+      if (!project.success || project.data.inspection.status !== 'ok')
+        throw reject('project_not_found', 'Project folder is not ready')
+
+      const page = { orderBy: 'seq', direction: 'desc' as const, limit: 1 }
+      const [latest] = storage.listWhere(
+        AGENT_ITEMS_COLLECTION,
+        { sessionId: input.sessionId, kind: 'turn_end' },
+        page,
+      )
+      const failed = latest && AgentItem.parse(latest)
+      if (!failed || failed.turnId !== input.turnId || !isRetryableReviewFailure(failed))
+        throw reject('turn_not_retryable', 'Only the latest failed review can be retried')
+      const actor = { kind: 'user' as const, id: session.id }
+      return ack<Retried>(core.execute({ id: commandId, type, payload: input, actor }))
     }),
     method(listAgentHistory, ({ sessionId, limit, beforeSeq }) => {
       return history(storage, sessionId, limit, beforeSeq)
