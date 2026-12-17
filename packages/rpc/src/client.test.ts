@@ -1,6 +1,11 @@
 import { test, expect, vi } from 'vitest'
 import { z } from 'zod'
-import { defineMethod, defineTopic, type RpcClientMessage } from '@braskit/contracts'
+import {
+  defineLiveTopic,
+  defineMethod,
+  defineTopic,
+  type RpcClientMessage,
+} from '@braskit/contracts'
 import { createRpcClient } from './client.ts'
 import { RpcCallError } from './errors.ts'
 const def = defineMethod({
@@ -362,4 +367,39 @@ test('refuses new work after dispose', async () => {
   expect(l.end).toHaveBeenCalledWith({ code: 'unavailable', message: expect.any(String) })
   expect(h.messages).toEqual([])
   expect(h.timers()).toBe(0)
+})
+
+test('live previews require a new snapshot on every connection and have no resume cursor', () => {
+  const h = setup()
+  const feed = defineLiveTopic({
+    name: 'preview',
+    scope: 'read',
+    params: z.string(),
+    snapshot: z.string(),
+    live: z.string(),
+  })
+  const snapshot = vi.fn(),
+    live = vi.fn(),
+    end = vi.fn()
+  h.attach()
+  h.client.subscribeLive(feed, 'session', { snapshot, live, end })
+  const request = h.messages[0]!
+  const sub = request.id
+  h.receive({ type: 'live', sub, data: 'ahead of snapshot' })
+  h.receive({ type: 'snapshot', sub, seq: 5, data: 'prefix' })
+  h.receive({ type: 'live', sub, data: 'next' })
+  h.client.detach()
+  h.attach()
+  h.receive({ type: 'live', sub, data: 'stale' })
+  h.receive({ type: 'snapshot', sub, seq: 1, data: '' })
+  h.receive({ type: 'live', sub, data: 'new' })
+  expect(h.messages).toEqual([request, request])
+  expect(snapshot.mock.calls).toEqual([
+    ['prefix', 5],
+    ['', 1],
+  ])
+  expect(live.mock.calls).toEqual([['next'], ['new']])
+  h.receive({ type: 'live', sub, data: { invalid: true } })
+  expect(end).toHaveBeenCalledWith({ code: 'internal', message: 'Internal error' })
+  expect(h.messages.at(-1)).toEqual({ type: 'unsubscribe', id: sub })
 })

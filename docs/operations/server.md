@@ -111,7 +111,10 @@ Each explicit submission sends only the text you enter as input to the
 Do not paste sensitive content unless you intend to send it. The provider does not read
 repository files, share your local folder path, carry prior messages to the API, run commands,
 call tools, or run in the background. The API request disables response storage for later
-retrieval; this is not a zero-retention guarantee. Braskit still keeps the transcript locally.
+retrieval; this is not a zero-retention guarantee. The Agent panel can show provisional
+text while the response arrives. Braskit saves the completed reply to its local transcript,
+not the provisional text from a failed or interrupted review. It does not automatically
+resend a failed request.
 
 Responses API usage is billed separately from a ChatGPT or Codex subscription. Each request
 caps generated output; this is not a spending cap. Use a dedicated key and review your

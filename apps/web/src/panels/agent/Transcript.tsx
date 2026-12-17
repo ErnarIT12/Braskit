@@ -1,8 +1,15 @@
-import { agentTranscriptTopic, isRetryableReviewFailure, type AgentItem } from '@braskit/contracts'
+import {
+  agentLiveTopic,
+  agentTranscriptTopic,
+  applyAgentLivePatch,
+  isRetryableReviewFailure,
+  type AgentItem,
+  type AgentLiveSnapshot,
+} from '@braskit/contracts'
 import { Button } from '@braskit/ui'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useSession } from '../../providers.tsx'
+import { useConnection, useSession } from '../../providers.tsx'
 
 function Entry({ item }: { item: AgentItem }) {
   const { t } = useTranslation()
@@ -52,12 +59,14 @@ function Entry({ item }: { item: AgentItem }) {
 
 export function Transcript({
   sessionId,
+  activeTurnId,
   retry,
   retryEnabled,
   retrying,
   retryLocked,
 }: {
   sessionId: string
+  activeTurnId: string | null
   retry(turnId: string): Promise<void>
   retryEnabled: boolean
   retrying: string | null
@@ -65,6 +74,12 @@ export function Transcript({
 }) {
   const { t } = useTranslation()
   const { rpc } = useSession()
+  const connection = useConnection()
+  const [preview, setPreview] = useState<{
+    connection: typeof connection
+    sessionId: string
+    snapshot: AgentLiveSnapshot
+  } | null>(null)
   const [entries, setEntries] = useState<AgentItem[]>([])
   const [partial, setPartial] = useState(false)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -104,8 +119,58 @@ export function Transcript({
   }, [rpc, sessionId])
 
   useEffect(() => {
+    if (connection.status !== 'open') return
+    let active = true
+    let snapshot: AgentLiveSnapshot = { turnId: null, blocks: [] }
+    const publish = () => {
+      if (active) setPreview({ connection, sessionId, snapshot })
+    }
+    const unsubscribe = rpc.subscribeLive(
+      agentLiveTopic,
+      { sessionId },
+      {
+        snapshot(value) {
+          snapshot = value
+          publish()
+        },
+        live(patch) {
+          const previous =
+            snapshot.turnId === patch.turnId ? snapshot : { turnId: null, blocks: [] }
+          snapshot = applyAgentLivePatch(previous, patch)
+          publish()
+        },
+        end() {
+          snapshot = { turnId: null, blocks: [] }
+          publish()
+        },
+      },
+    )
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [connection, rpc, sessionId])
+
+  const live =
+    status === 'ready' &&
+    connection.status === 'open' &&
+    preview?.connection === connection &&
+    preview.sessionId === sessionId
+      ? preview.snapshot
+      : null
+  const provisional =
+    live?.turnId &&
+    live.turnId === activeTurnId &&
+    !entries.some((item) => item.kind === 'turn_end' && item.turnId === live.turnId)
+      ? live.blocks.find(
+          (block) =>
+            block.kind === 'assistant_text' && !entries.some((item) => item.id === block.itemId),
+        )
+      : undefined
+
+  useEffect(() => {
     if (pinned.current && log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [entries])
+  }, [entries, provisional])
 
   return (
     <div
@@ -140,6 +205,16 @@ export function Transcript({
           </div>
         )
       })}
+      {provisional && (
+        <div
+          className="grid gap-1 border-l-2 border-accent px-3"
+          data-testid="agent-live-preview"
+          aria-live="off"
+        >
+          <span className="font-mono text-xs text-accent">{t('panel.agent.streaming')}</span>
+          <p className="wrap-anywhere whitespace-pre-wrap">{provisional.text}</p>
+        </div>
+      )}
       {status === 'error' && <p role="alert">{t('panel.agent.historyFailed')}</p>}
     </div>
   )

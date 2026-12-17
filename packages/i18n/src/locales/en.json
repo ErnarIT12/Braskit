@@ -73,6 +73,7 @@
       "title": "Agent",
       "open": "Open agent",
       "provider": "OpenAI Review",
+      "streaming": "OpenAI Review · Draft in progress",
       "project": "Choose a project",
       "session": "Session",
       "new": "New session",

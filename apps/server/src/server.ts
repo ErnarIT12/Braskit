@@ -1,5 +1,5 @@
 import { writeServerInfo, removeServerInfo } from './server-info.ts'
-import { PROTOCOL_VERSION } from '@braskit/contracts'
+import { agentLiveTopic, PROTOCOL_VERSION } from '@braskit/contracts'
 import { isAllowedHost, isAllowedOrigin } from './auth/origin.ts'
 import { APP_ORIGIN } from '@braskit/contracts'
 import { randomUUID } from 'node:crypto'
@@ -27,7 +27,7 @@ import {
   projectsModule,
   worktreesModule,
 } from '@braskit/core'
-import { createRpcServer, type RpcConnection } from '@braskit/rpc'
+import { createRpcServer, liveTopic, type RpcConnection } from '@braskit/rpc'
 import { createApp } from './http.ts'
 import { isLoopbackHost, refuseHost } from './loopback.ts'
 import { ensurePrivateDir } from './home.ts'
@@ -36,6 +36,7 @@ import { openStateDatabase, type StateDatabase } from './storage/database.ts'
 import { createSqliteStorage } from './storage/sqlite-storage.ts'
 import { agentDelivery, recoverPendingDeliveries } from './agents/delivery.ts'
 import type { AgentProvider } from './agents/provider.ts'
+import { createAgentPreviews } from './agents/preview.ts'
 import { agentMethods, agentTopics } from './agents/rpc.ts'
 import { inspectProjectHandler } from './projects/inspect.ts'
 import { projectMethods, projectTopics } from './projects/rpc.ts'
@@ -52,6 +53,7 @@ const systemTimers: Timers = {
 function toConnection(socket: WebSocket): RpcConnection {
   return {
     send: (text) => socket.send(text),
+    bufferedAmount: () => socket.bufferedAmount,
     close: (code, reason) => socket.close(code, reason),
     onMessage(listener) {
       socket.on('message', (data, isBinary) => {
@@ -129,12 +131,15 @@ async function serve(
     ...logging,
   })
   recoverPendingDeliveries(core, storage)
+  const previews = createAgentPreviews((sessionId, patch) =>
+    rpc.publishLive(agentLiveTopic.name, sessionId, patch),
+  )
   const worker = createEffectWorker({
     core,
     storage,
     handlers: {
       [PROJECT_INSPECT_EFFECT]: inspectProjectHandler,
-      [AGENT_EFFECTS.deliver]: agentDelivery(core, storage, options.agentProvider, clock),
+      [AGENT_EFFECTS.deliver]: agentDelivery(core, storage, options.agentProvider, clock, previews),
     },
     clock,
     timers: systemTimers,
@@ -146,13 +151,22 @@ async function serve(
       ...agentMethods(core, storage, options.agentProvider),
       ...worktreeMethods(core, storage),
     ],
-    topics: [...projectTopics(storage), ...agentTopics(storage), ...worktreeTopics(storage)],
+    topics: [
+      ...projectTopics(storage),
+      ...agentTopics(storage),
+      ...worktreeTopics(storage),
+      liveTopic(agentLiveTopic, {
+        key: ({ sessionId }) => sessionId,
+        snapshot: ({ sessionId }) => previews.snapshot(sessionId),
+      }),
+    ],
     position: () => core.position(),
     ...logging,
   })
   // Two listeners, because the core isolates them from each other: a client that cannot be
   // served must not keep the queue from seeing the new work.
   core.onCommit(({ position, ops }) => rpc.publish({ position, ops }))
+  core.onCommit(({ ops }) => previews.committed(ops))
   core.onCommit(() => worker.wake())
 
   const listener = getRequestListener(createApp(version).fetch)
@@ -208,6 +222,7 @@ async function serve(
       })
       server.closeAllConnections()
       await worker.stop()
+      previews.close()
       const drained = new Promise<void>((resolve, reject) =>
         wss.close((error) => (error ? reject(error) : resolve())),
       )

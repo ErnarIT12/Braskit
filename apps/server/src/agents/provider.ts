@@ -7,6 +7,7 @@ export type AgentTurn = {
   cwd: string
   text: string
   signal: AbortSignal
+  onTextDelta?: (text: string) => void
 }
 
 // Trusted host injection only. Neither executable paths nor permissions come from RPC.

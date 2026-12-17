@@ -150,7 +150,8 @@ test('an inspected Git project can retry and retain an agent task without a prov
   let app: ElectronApplication | undefined
   const firstPrompt = 'Review this small example.'
   const unsentDraft = 'This is a new draft, not the failed task.'
-  const answer = 'Deterministic reply from the desktop test.'
+  const provisional = 'Deterministic reply'
+  const answer = provisional + ' from the desktop test.'
 
   async function panel(page: Page) {
     const text = await texts(page)
@@ -200,6 +201,10 @@ test('an inspected Git project can retry and retain an agent task without a prov
     await expect(status.getByText(text('panel.agent.state.running'), { exact: true })).toBeVisible()
     await expect(transcript.getByText(firstPrompt, { exact: true })).toBeVisible()
     await expect(send).toBeDisabled()
+    const preview = transcript.getByTestId('agent-live-preview')
+    // The provider is still gated. Seeing text here proves it was not the final reply.
+    await expect(preview.getByText(provisional, { exact: true })).toBeVisible()
+    await expect(transcript.getByText(answer, { exact: true })).toHaveCount(0)
     console.info('Agent E2E: delivering synthetic failure')
     fixture.release('fail')
     const failure = transcript.getByRole('alert')
@@ -207,6 +212,8 @@ test('an inspected Git project can retry and retain an agent task without a prov
       text('panel.agent.outcome.failed') + ': ' + text('panel.agent.retry'),
     )
     await expect(transcript).not.toContainText('fixture-internal-error-marker')
+    await expect(preview).toHaveCount(0)
+    await expect(transcript.getByText(provisional, { exact: true })).toHaveCount(0)
 
     const originalTurn = await transcript
       .locator('[data-turn-id]')
@@ -230,9 +237,12 @@ test('an inspected Git project can retry and retain an agent task without a prov
     await expect(attempt.getByText(firstPrompt, { exact: true })).toBeVisible()
     await expect(attempt.getByText(text('panel.agent.retryAttempt'), { exact: true })).toBeVisible()
     await expect(input).toHaveValue(unsentDraft)
+    await expect(preview.getByText(provisional, { exact: true })).toBeVisible()
+    await expect(transcript.getByText(answer, { exact: true })).toHaveCount(0)
     console.info('Agent E2E: delivering synthetic success')
     fixture.release('complete')
     await expect(transcript.getByText(answer, { exact: true })).toBeVisible()
+    await expect(preview).toHaveCount(0)
     await expect(transcript.getByText(text('panel.agent.outcome.success'))).toBeVisible()
     await expect(transcript.getByRole('alert')).toHaveCount(1)
 
@@ -253,6 +263,8 @@ test('an inspected Git project can retry and retain an agent task without a prov
     await restored.session.selectOption({ label: firstPrompt })
     await expect(restored.transcript.getByText(firstPrompt, { exact: true })).toHaveCount(2)
     await expect(restored.transcript.getByText(answer, { exact: true })).toBeVisible()
+    await expect(restored.transcript.getByTestId('agent-live-preview')).toHaveCount(0)
+    await expect(restored.transcript.getByText(provisional, { exact: true })).toHaveCount(0)
     await expect(restored.transcript.locator('[data-retry-of]')).toHaveAttribute(
       'data-retry-of',
       originalTurn,

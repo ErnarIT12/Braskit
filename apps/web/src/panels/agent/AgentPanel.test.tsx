@@ -1,5 +1,11 @@
 import { RpcCallError, type ClientSession, type CollectionState } from '@braskit/client-core'
-import { agentSessionsTopic, type AgentItem, type AgentSession } from '@braskit/contracts'
+import {
+  agentSessionsTopic,
+  type AgentItem,
+  type AgentLivePatch,
+  type AgentLiveSnapshot,
+  type AgentSession,
+} from '@braskit/contracts'
 import { createI18n } from '@braskit/i18n'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
@@ -18,6 +24,11 @@ const id = '00000000-0000-4000-8000-000000000003'
 type Listener = {
   snapshot(page: { items: AgentItem[]; hasMore: boolean }): void
   delta(change: { upsert: AgentItem[]; remove: string[] }): void
+}
+
+type LiveListener = {
+  snapshot(value: AgentLiveSnapshot): void
+  live(value: AgentLivePatch): void
 }
 
 function setup() {
@@ -40,6 +51,13 @@ function setup() {
     listener.snapshot({ items: [], hasMore: false })
     return unsubscribe
   })
+  let liveEvents: LiveListener
+  const unsubscribeLive = vi.fn()
+  const subscribeLive = vi.fn((_topic: unknown, _params: unknown, listener: LiveListener) => {
+    liveEvents = listener
+    listener.snapshot({ turnId: null, blocks: [] })
+    return unsubscribeLive
+  })
   const dispatch = vi.fn(async (def: { name: string }, _input: unknown) => {
     if (def.name === 'agent.session.create') {
       const row = {
@@ -61,7 +79,7 @@ function setup() {
     collection: (topic: { name: string }) =>
       topic.name === agentSessionsTopic.name ? sessions : store,
     dispatch,
-    rpc: { subscribe },
+    rpc: { subscribe, subscribeLive },
   } as unknown as ClientSession
   const Panel = agentPanel.component
   render(
@@ -69,7 +87,15 @@ function setup() {
       <Panel params={{}} panelId="agent" api={{ setTitle() {}, close() {}, updateParams() {} }} />
     </AppProviders>,
   )
-  return { dispatch, subscribe, unsubscribe, connection, events: () => events }
+  return {
+    dispatch,
+    subscribe,
+    unsubscribe,
+    connection,
+    sessions,
+    events: () => events,
+    liveEvents: () => liveEvents,
+  }
 }
 
 const selection = () => screen.getByRole('combobox', { name: 'Choose a project' })
@@ -117,6 +143,60 @@ test('creates a session, sends one real command and shows only its transcript', 
   await userEvent.selectOptions(selection(), second)
   expect(unsubscribe).toHaveBeenCalledOnce()
   expect(screen.queryByText('Review complete')).toBeNull()
+})
+
+test('shows only provisional assistant text and replaces it with the durable answer', async () => {
+  const { connection, events, liveEvents, sessions } = setup()
+  await userEvent.selectOptions(selection(), first)
+  await userEvent.type(task(), 'Give me a review')
+  await userEvent.click(send())
+  const turnId = '00000000-0000-4000-8000-000000000004'
+  act(() =>
+    sessions.setState({
+      byId: {
+        [id]: { ...sessions.getState().byId[id]!, activeTurnId: turnId },
+      },
+    }),
+  )
+  const block = {
+    itemId: second,
+    kind: 'assistant_text' as const,
+    text: '<b>Work in progress</b>',
+    parentToolCallItemId: null,
+  }
+  act(() => liveEvents().live({ turnId, reset: true, append: [block], end: [] }))
+  const preview = screen.getByTestId('agent-live-preview')
+  expect(preview.textContent).toContain(block.text)
+  expect(preview.querySelector('b')).toBeNull()
+  const opened = connection.getState()
+  act(() => connection.setState({ status: 'connecting', attempt: 2 }, true))
+  expect(screen.queryByTestId('agent-live-preview')).toBeNull()
+  act(() => connection.setState(opened, true))
+  act(() => liveEvents().live({ turnId: first, reset: true, append: [block], end: [] }))
+  expect(screen.queryByTestId('agent-live-preview')).toBeNull()
+  act(() => liveEvents().live({ turnId, reset: true, append: [block], end: [] }))
+  expect(screen.queryByTestId('agent-live-preview')).not.toBeNull()
+  act(() =>
+    events().delta({
+      upsert: [
+        {
+          id: block.itemId,
+          sessionId: id,
+          turnId,
+          seq: 1,
+          createdAt: '2026-12-09T10:00:00.000Z',
+          parentToolCallItemId: null,
+          kind: block.kind,
+          text: 'Final answer',
+        },
+      ],
+      remove: [],
+    }),
+  )
+  expect(screen.queryByTestId('agent-live-preview')).toBeNull()
+  expect(screen.getByText('Final answer')).toBeTruthy()
+  act(() => liveEvents().live({ turnId, reset: false, append: [block], end: [] }))
+  expect(screen.queryByTestId('agent-live-preview')).toBeNull()
 })
 
 test('keeps the task and reports a missing provider without sending a message', async () => {

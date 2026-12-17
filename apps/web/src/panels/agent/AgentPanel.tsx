@@ -196,6 +196,7 @@ function AgentPanel() {
         <Transcript
           key={sessionId}
           sessionId={sessionId}
+          activeTurnId={current.activeTurnId}
           retry={retry}
           retryEnabled={canRetry && !pending}
           retrying={retrying}

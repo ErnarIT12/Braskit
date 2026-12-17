@@ -25,7 +25,7 @@ const server = await startServer({
     id: 'openai-review',
     // Intentionally never inspect the text, path, project or environment. This fixture can
     // only wait in memory and return a fixed string or error. No subprocess, tools or I/O.
-    async run({ signal }) {
+    async run({ signal, onTextDelta }) {
       if (settle) throw new Error('Unexpected concurrent fixture request')
       signal.throwIfAborted()
       const gate = Promise.withResolvers<Outcome>()
@@ -33,8 +33,12 @@ const server = await startServer({
       const abort = () => gate.reject(new Error('Fixture aborted'))
       signal.addEventListener('abort', abort, { once: true })
       try {
+        const first = 'Deterministic reply'
+        const second = ' from the desktop test.'
+        onTextDelta?.(first)
         if ((await gate.promise) === 'fail') throw new Error('fixture-internal-error-marker')
-        return 'Deterministic reply from the desktop test.'
+        onTextDelta?.(second)
+        return first + second
       } finally {
         settle = undefined
         signal.removeEventListener('abort', abort)
