@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { constants } from 'node:fs'
+import { constants, type Stats } from 'node:fs'
 import { lstat, open, opendir, realpath, statfs } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -25,15 +25,30 @@ async function local(path: string): Promise<boolean> {
 }
 
 // Linux only. Windows stat mode/uid is not ACL verification; there is no PATH fallback.
+function effectiveOwner() {
+  const effective = process.geteuid?.()
+  return effective !== undefined && effective !== 0 && effective === process.getuid?.()
+    ? effective
+    : null
+}
+
+function exclusivelyOwned(info: Stats, owner: number) {
+  return info.uid === owner && (info.mode & 0o022) === 0
+}
+
 export async function trustedGit(): Promise<boolean> {
-  if (process.platform !== 'linux' || process.getuid?.() === 0) return false
+  if (process.platform !== 'linux' || effectiveOwner() === null) return false
   try {
     if ((await realpath(executable)) !== executable) return false
     for (const path of [...trustedDirs, executable]) {
       const info = await lstat(path)
       const type = path === executable ? info.isFile() : info.isDirectory()
       if (!type || info.uid !== 0 || (info.mode & 0o022) !== 0 || !(await local(path))) return false
-      if (path === executable && (info.mode & 0o111) === 0) return false
+      if (
+        path === executable &&
+        ((info.mode & 0o111) === 0 || (info.mode & 0o6000) !== 0 || info.nlink !== 1)
+      )
+        return false
     }
     return true
   } catch {
@@ -101,12 +116,35 @@ async function canonical(path: string): Promise<string> {
   return absolute
 }
 
-async function metadataLine(path: string): Promise<string> {
-  if (!(await lstat(path)).isFile() || !(await local(path))) invalid()
+async function verifiedRoot(path: string, owner: number) {
+  const root = await canonical(path)
+  const info = await lstat(root)
+  if (!info.isDirectory() || !exclusivelyOwned(info, owner)) invalid()
+  // A root-owned sticky directory such as /tmp cannot replace a child owned by this
+  // user or root. Other writable ancestors would make the entire checkout replaceable.
+  for (let parent = dirname(root); ; parent = dirname(parent)) {
+    const directory = await lstat(parent)
+    const stickyRoot = directory.uid === 0 && (directory.mode & 0o1000) !== 0
+    if (
+      !directory.isDirectory() ||
+      (directory.uid !== 0 && directory.uid !== owner) ||
+      ((directory.mode & 0o022) !== 0 && !stickyRoot) ||
+      !(await local(parent))
+    )
+      invalid()
+    if (dirname(parent) === parent) break
+  }
+  return root
+}
+
+async function metadataLine(path: string, owner: number): Promise<string> {
+  const before = await lstat(path)
+  if (!before.isFile() || !exclusivelyOwned(before, owner) || !(await local(path))) invalid()
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const info = await file.stat()
-    if (!info.isFile() || info.size > 4096) invalid()
+    if (!info.isFile() || !exclusivelyOwned(info, owner) || info.nlink !== 1 || info.size > 4096)
+      invalid()
     const bytes = Buffer.alloc(4097)
     const { bytesRead } = await file.read(bytes, 0, bytes.length, 0)
     if (bytesRead !== info.size) invalid()
@@ -119,17 +157,19 @@ async function metadataLine(path: string): Promise<string> {
   }
 }
 
-async function checkMetadata(root: string) {
+async function checkMetadata(root: string, owner: number) {
   let remaining = 10_000
   const expires = Date.now() + 3_000
   async function visit(path: string, depth: number) {
-    if (depth > 12 || !(await local(path))) invalid()
+    if (depth > 12 || !(await local(path)) || !exclusivelyOwned(await lstat(path), owner)) invalid()
     for await (const entry of await opendir(path)) {
       const child = join(path, entry.name)
       if (--remaining < 0 || Date.now() > expires) invalid()
-      if (!entry.isDirectory() && !entry.isFile()) invalid()
+      const info = await lstat(child)
+      if (!exclusivelyOwned(info, owner) || (!info.isDirectory() && !info.isFile())) invalid()
+      if (info.isFile() && info.nlink !== 1) invalid()
       if (!(await local(child))) invalid()
-      if (entry.isDirectory()) await visit(child, depth + 1)
+      if (info.isDirectory()) await visit(child, depth + 1)
     }
   }
   await visit(root, 0)
@@ -168,27 +208,28 @@ export async function verifyLinkedWorktree(
   registeredParent: string,
   requestedPath: string,
 ): Promise<LinkedWorktree> {
-  if (!(await trustedGit())) throw new WorktreeError('git_unavailable')
+  const owner = effectiveOwner()
+  if (owner === null || !(await trustedGit())) throw new WorktreeError('git_unavailable')
   try {
-    const parent = await canonical(registeredParent)
-    const path = await canonical(requestedPath)
+    const parent = await verifiedRoot(registeredParent, owner)
+    const path = await verifiedRoot(requestedPath, owner)
     if (parent !== registeredParent || path === parent) invalid()
     if (!(await lstat(path)).isDirectory()) invalid()
 
     const common = join(parent, '.git')
     if (!(await lstat(common)).isDirectory() || (await canonical(common)) !== common) invalid()
     const gitFile = join(path, '.git')
-    const link = await metadataLine(gitFile)
+    const link = await metadataLine(gitFile, owner)
     if (!link.startsWith('gitdir: ')) invalid()
     const pointer = resolve(path, link.slice('gitdir: '.length))
     const gitDir = await canonical(pointer)
     if (gitDir !== pointer || dirname(gitDir) !== join(common, 'worktrees')) invalid()
     if (!(await lstat(gitDir)).isDirectory()) invalid()
-    if ((await metadataLine(join(gitDir, 'commondir'))) !== '../..') invalid()
-    const backlink = await metadataLine(join(gitDir, 'gitdir'))
+    if ((await metadataLine(join(gitDir, 'commondir'), owner)) !== '../..') invalid()
+    const backlink = await metadataLine(join(gitDir, 'gitdir'), owner)
     if (!isAbsolute(backlink) || (await canonical(backlink)) !== gitFile) invalid()
 
-    await checkMetadata(common)
+    await checkMetadata(common, owner)
     return { path, gitDir }
   } catch (error) {
     if (error instanceof WorktreeError) throw error
@@ -207,6 +248,9 @@ export async function stagedDiff(worktree: LinkedWorktree): Promise<string> {
         '--no-ext-diff',
         '--no-textconv',
         '--no-renames',
+        '--no-relative',
+        // Git documents this literal as cancelling a repository's diff.orderFile.
+        '-O/dev/null',
         '--no-color',
         '--ignore-submodules=all',
         'HEAD',

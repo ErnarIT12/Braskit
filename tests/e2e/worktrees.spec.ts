@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -103,7 +103,7 @@ test('reviews two separate local staged worktrees and retains attachments withou
     await chooseFolder(first.app, main)
     await first.page
       .getByTestId('panel-projects')
-      .getByRole('button', { name: 'Add folder…' })
+      .getByRole('button', { name: 'Add project…' })
       .first()
       .click()
     await expect(
@@ -165,6 +165,16 @@ test('reviews two separate local staged worktrees and retains attachments withou
     )
     await expect(reopened.getByTestId('worktree-diff')).toHaveCount(0)
     git(main, 'config', '--unset', 'include.path')
+
+    // A worktree cannot share writable Git metadata with other local users.
+    const config = join(main, '.git', 'config')
+    await chmod(config, 0o664)
+    await reopened.getByRole('button', { name: 'Refresh staged diff' }).click()
+    await expect(reopened.getByRole('alert')).toHaveText(
+      'Choose a linked worktree that belongs to this project and still exists.',
+    )
+    await expect(reopened.getByTestId('worktree-diff')).toHaveCount(0)
+    await chmod(config, 0o644)
 
     expect(
       [main, a, b].map((folder) => ({
