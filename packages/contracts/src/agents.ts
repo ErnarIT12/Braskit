@@ -91,6 +91,7 @@ export const AgentSession = z.object({
   pendingRequests: nonneg,
   // Awaiting provider shutdown, even if its last turn finishes before its process closes.
   stopPending: z.literal(true).optional(),
+  stopId: z.uuid().optional(),
   nextSeq: nonneg,
   usage: TurnUsage.extend({ costUsd: z.number().nonnegative().nullable(), turns: nonneg }),
   lastError: z

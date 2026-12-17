@@ -73,7 +73,7 @@ export const AgentEvents = {
     ...sessionRef,
     ...AgentSession.shape.lastError.unwrap().shape,
   }),
-  'agent.stop_requested': event(sessionRef),
+  'agent.stop_requested': event({ ...sessionRef, stopId: z.uuid().optional() }),
   'agent.session_stopped': event({
     ...sessionRef,
     reason: z.enum(['user', 'shutdown', 'idle', 'replaced']),

@@ -24,7 +24,13 @@ test('answers each pending request once and restores running state after the las
   const one = uuid(4001)
   const two = uuid(4002)
   const report = (requestId: string, id: string) =>
-    observe({ type: 'request_opened', requestId, itemId: id, body: approval })
+    observe({
+      type: 'request_opened',
+      turnId: t.activeTurn(),
+      requestId,
+      itemId: id,
+      body: approval,
+    })
   report(one, itemId(1))
   report(two, itemId(2))
   report(two, itemId(3))
@@ -41,7 +47,7 @@ test('answers each pending request once and restores running state after the las
   expect(answer(one, response)).toMatchObject({ status: 'accepted' })
   expect(answer(one, response)).toMatchObject({ code: 'request_not_pending' })
   expect(session()).toMatchObject({ status: 'awaiting_human', pendingRequests: 1 })
-  observe({ type: 'request_closed', requestId: two, status: 'cancelled' })
+  observe({ type: 'request_closed', turnId: t.activeTurn(), requestId: two, status: 'cancelled' })
   expect(session()).toMatchObject({ status: 'running', pendingRequests: 0 })
   expect(t.storage.list(AGENT_REQUESTS_COLLECTION)).toEqual([])
   expect(items().find((item) => item.id === itemId(1))).toMatchObject({
@@ -89,9 +95,9 @@ test('a failure expires requests, fails deliveries, and pauses queued work until
   t.accepted(1)
   const turnId = activeTurn()
   const requestId = uuid(4001)
-  observe({ type: 'request_opened', itemId: itemId(1), requestId, body: approval })
+  observe({ type: 'request_opened', turnId, itemId: itemId(1), requestId, body: approval })
   t.send(2, 'queue')
-  observe({ type: 'failed', code: 'fixture', message: 'Testing', retryable: true })
+  observe({ type: 'failed', turnId, code: 'fixture', message: 'Testing', retryable: true })
   expect(session()).toMatchObject({
     status: 'error',
     activeTurnId: null,
@@ -113,7 +119,7 @@ test('stopping interrupts a turn without automatically advancing the queue', () 
   const t = setup()
   t.send(1)
   t.send(2, 'queue')
-  t.observe({ type: 'stopped', reason: 'user' })
+  t.observe({ type: 'stopped', turnId: t.activeTurn(), reason: 'user' })
   expect(t.session()).toMatchObject({
     status: 'idle',
     activeTurnId: null,
@@ -141,8 +147,49 @@ test('does not advance queued work when a completion races with a stop', () => {
     code: 'session_busy',
   })
   expect(t.effects.map((effect) => effect.type)).toEqual(['agent.deliver', 'agent.stop'])
-  t.observe({ type: 'stopped', reason: 'user' })
+  const { stopId } = t.session()
+  expect(stopId).toBeTypeOf('string')
+  t.observe({ type: 'stopped', turnId, stopId: uuid(4400), reason: 'user' })
+  expect(t.session()).toMatchObject({ stopPending: true, stopId })
+  t.observe({ type: 'stopped', turnId, stopId, reason: 'user' })
   expect(t.session()).toMatchObject({ status: 'idle', queue: { paused: true, count: 1 } })
   expect(t.session().stopPending).toBeUndefined()
   expect(t.item(2).delivery).toBe('queued')
+})
+
+test('ignores stale lifecycle observations after an explicit retry starts a fresh turn', () => {
+  const t = setup()
+  t.send(1)
+  t.start()
+  const turnId = t.activeTurn()
+  const failed = {
+    type: 'failed',
+    turnId,
+    code: 'fixture',
+    message: 'Testing',
+    retryable: true,
+  } as const
+  t.observe(failed)
+  expect(t.run('agent.turn.retry', { sessionId: t.sessionId, turnId })).toMatchObject({
+    status: 'accepted',
+  })
+  t.start()
+  const replacement = t.activeTurn()
+  expect(replacement).not.toBe(turnId)
+  t.observe(failed)
+  t.observe({ type: 'stopped', turnId, reason: 'user' })
+  t.observe({
+    type: 'request_opened',
+    turnId,
+    itemId: itemId(5),
+    requestId: uuid(4100),
+    body: approval,
+  })
+  expect(t.session()).toMatchObject({
+    activeTurnId: replacement,
+    status: 'running',
+    pendingRequests: 0,
+    lastError: null,
+  })
+  expect(t.turnEnds()).toHaveLength(1)
 })

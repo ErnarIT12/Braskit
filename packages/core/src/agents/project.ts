@@ -161,11 +161,20 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
     }
     case 'agent.session_failed': {
       const { sessionId, ...lastError } = AgentEvents[row.type].data.parse(row.data)
-      return [change(sessionId, () => ({ status: 'error', lastError, stopPending: undefined }))]
+      return [
+        change(sessionId, () => ({
+          status: 'error',
+          lastError,
+          stopPending: undefined,
+          stopId: undefined,
+        })),
+      ]
     }
     case 'agent.stop_requested': {
-      const { sessionId } = AgentEvents[row.type].data.parse(row.data)
-      return [change(sessionId, () => ({ status: 'interrupting', stopPending: true }))]
+      const { sessionId, stopId } = AgentEvents[row.type].data.parse(row.data)
+      // Older journals may contain uncorrelated stop requests. They cannot be resumed.
+      if (stopId === undefined) return []
+      return [change(sessionId, () => ({ status: 'interrupting', stopPending: true, stopId }))]
     }
     case 'agent.session_stopped': {
       const { sessionId } = AgentEvents[row.type].data.parse(row.data)
@@ -178,6 +187,7 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
           activeTurnStartedAt: null,
           lastError: null,
           stopPending: undefined,
+          stopId: undefined,
         })),
       ]
     }
