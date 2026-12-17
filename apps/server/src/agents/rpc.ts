@@ -46,7 +46,10 @@ function history(storage: CoreStorage, sessionId: string, limit: number, before?
     ...(before === undefined ? {} : { after: before }),
   }
   const rows = storage.listWhere(AGENT_ITEMS_COLLECTION, { sessionId }, page)
-  const items = rows.slice(0, limit).reverse().map((row) => AgentItem.parse(row))
+  const items = rows
+    .slice(0, limit)
+    .reverse()
+    .map((row) => AgentItem.parse(row))
   return { items, hasMore: rows.length > limit }
 }
 
