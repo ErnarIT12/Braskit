@@ -1,5 +1,5 @@
-import { PROTOCOL_VERSION } from '@braskit/contracts'
-import type { ClientSession, ConnectionState } from '@braskit/client-core'
+import { PROTOCOL_VERSION, type BraskitBridge, type Project } from '@braskit/contracts'
+import type { ClientSession, CollectionState, ConnectionState } from '@braskit/client-core'
 import { createI18n } from '@braskit/i18n'
 import { createSettingsStore, parseSettings } from '@braskit/workbench'
 import type { WorkbenchNotice } from '@braskit/workbench/react'
@@ -9,6 +9,7 @@ import type { ReactNode } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { App } from './App.tsx'
+import { project } from './panels/projects/fake-session.ts'
 
 // The real workbench needs a laid out dockview; here it only has to hold its children.
 const shown: { onNotice?: (notice: WorkbenchNotice) => void; openPanel: ReturnType<typeof vi.fn> } =
@@ -26,13 +27,28 @@ afterEach(() => {
   shown.openPanel.mockReset()
 })
 
-function setup(initial: ConnectionState, startNotices: Parameters<typeof App>[0]['notices'] = []) {
+function setup(
+  initial: ConnectionState,
+  startNotices: Parameters<typeof App>[0]['notices'] = [],
+  desktop = false,
+) {
   const connection = createStore<ConnectionState>(() => initial)
   const reconnectNow = vi.fn()
-  const session = { connection, reconnectNow } as unknown as ClientSession
+  const projects = createStore<CollectionState<Project>>(() => ({
+    status: 'ready',
+    ids: [],
+    byId: {},
+    seq: 0,
+  }))
+  const session = {
+    connection,
+    reconnectNow,
+    collection: () => projects,
+  } as unknown as ClientSession
   render(
     <App
       session={session}
+      bridge={desktop ? ({} as BraskitBridge) : undefined}
       storage={{ get: async () => ({ kind: 'missing' }), set: async () => {} }}
       settings={createSettingsStore(parseSettings(undefined), { schedule() {} })}
       i18n={createI18n('en')}
@@ -41,7 +57,7 @@ function setup(initial: ConnectionState, startNotices: Parameters<typeof App>[0]
       dispose={() => {}}
     />,
   )
-  return { connection, reconnectNow }
+  return { connection, reconnectNow, projects }
 }
 
 test('shows the workbench with the status bar while connecting and when open', () => {
@@ -109,4 +125,22 @@ test('notices from the start and from the workbench are shown until dismissed', 
   expect(screen.getAllByTestId('notice').map((notice) => notice.dataset.kind)).toEqual([
     'layout_restore_failed',
   ])
+})
+
+test('a removed project falls back to shared and cancellation does not silently reselect it', async () => {
+  const { projects } = setup({ status: 'connecting', attempt: 1 }, [], true)
+  const id = '00000000-0000-4000-8000-000000000001'
+  const registered = project(id, 'Alpha')
+  const add = () => projects.setState({ ids: [id], byId: { [id]: registered } })
+  act(add)
+  const pick = screen.getByRole('combobox', { name: 'Workbench project' }) as HTMLSelectElement
+  expect(pick.value).toBe('')
+  await userEvent.selectOptions(pick, id)
+  expect(pick.value).toBe(id)
+  act(() => projects.setState({ ids: [], byId: {} }))
+  expect(pick.value).toBe('')
+  act(add)
+  expect(pick.value).toBe('')
+  await userEvent.selectOptions(pick, id)
+  expect(pick.value).toBe(id)
 })
