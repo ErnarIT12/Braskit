@@ -3,7 +3,31 @@ import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, expect, test } from '@playwright/test'
-import { CONNECTED } from './support.ts'
+import { launchAgentFixture } from './agent-server.ts'
+import { CONNECTED, launchDesktop } from './support.ts'
+
+function launchPackaged(staged: string, fresh: string, home: string, profile: string) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name, value]) =>
+        typeof value === 'string' &&
+        !/^(path|node_options|node_path|electron_run_as_node|braskit_)/i.test(name),
+    ),
+  )
+  return _electron.launch({
+    executablePath: join(staged, 'Braskit.exe'),
+    cwd: fresh,
+    args: ['--lang=en-US'],
+    env: {
+      ...env,
+      PATH: join(fresh, 'no installed tools'),
+      BRASKIT_NODE: join(fresh, 'must not run.exe'),
+      BRASKIT_WEB_URL: 'http://127.0.0.1:1',
+      BRASKIT_HOME: home,
+      BRASKIT_USER_DATA_DIR: profile,
+    },
+  })
+}
 
 test('staged Windows desktop opens a Git project and the Agent panel with its bundled server', async () => {
   const staged = process.env.BRASKIT_STAGED_WINDOWS
@@ -19,26 +43,7 @@ test('staged Windows desktop opens a Git project and the Agent panel with its bu
     execFileSync('git', ['init', '--quiet', folder], { stdio: 'ignore' })
     // The package must not need a checkout or an installed copy of Node.
     await access(bundled)
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([name, value]) =>
-          typeof value === 'string' &&
-          !/^(path|node_options|node_path|electron_run_as_node|braskit_)/i.test(name),
-      ),
-    )
-    app = await _electron.launch({
-      executablePath: join(staged, 'Braskit.exe'),
-      cwd: fresh,
-      args: ['--lang=en-US'],
-      env: {
-        ...env,
-        PATH: join(fresh, 'no installed tools'),
-        BRASKIT_NODE: join(fresh, 'must not run.exe'),
-        BRASKIT_WEB_URL: 'http://127.0.0.1:1',
-        BRASKIT_HOME: home,
-        BRASKIT_USER_DATA_DIR: join(fresh, 'profile'),
-      },
-    })
+    app = await launchPackaged(staged, fresh, home, join(fresh, 'profile'))
     expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(true)
     const page = await app.firstWindow()
     await expect(page.locator(CONNECTED)).toBeVisible({ timeout: 25_000 })
@@ -77,5 +82,89 @@ test('staged Windows desktop opens a Git project and the Agent panel with its bu
   } finally {
     await app?.close().catch(() => {})
     await rm(fresh, { recursive: true, force: true, maxRetries: 10 })
+  }
+})
+
+test('staged Windows desktop compares a retained successful Review with pasted text', async () => {
+  const staged = process.env.BRASKIT_STAGED_WINDOWS
+  test.skip(process.platform !== 'win32' || !staged, 'The Windows staging job provides the package')
+  if (!staged) throw new Error('Expected a staged Windows package')
+  const fresh = await mkdtemp(join(tmpdir(), 'braskit-compare-review-'))
+  const home = join(fresh, 'home')
+  const folder = join(fresh, 'comparison project')
+  const prompt = 'Review this comparison example.'
+  const reply = 'Deterministic reply from the desktop test.'
+  const original = '<strong data-original-fixture>Original text to compare.</strong>'
+  let app: Awaited<ReturnType<typeof _electron.launch>> | undefined
+  let fixture: Awaited<ReturnType<typeof launchAgentFixture>> | undefined
+
+  try {
+    execFileSync('git', ['init', '--quiet', folder], { stdio: 'ignore' })
+    fixture = await launchAgentFixture(home)
+    app = await launchDesktop(home, join(fresh, 'seed-profile'))
+    const seedPage = await app.firstWindow()
+    await expect(seedPage.locator(CONNECTED)).toBeVisible({ timeout: 20_000 })
+    await app.evaluate(({ dialog }, selected) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] })
+    }, folder)
+    const projects = seedPage.getByTestId('panel-projects')
+    await projects.getByRole('button', { name: 'Add project…' }).first().click()
+    await expect(projects.locator('[data-testid="project-row"][data-inspection="ok"]')).toHaveCount(
+      1,
+    )
+    await seedPage.getByTestId('panel-welcome').getByRole('button', { name: 'Open agent' }).click()
+    const seedAgent = seedPage.getByTestId('panel-agent')
+    await seedAgent.getByRole('combobox', { name: 'Choose a project' }).selectOption({ index: 1 })
+    await seedAgent.getByRole('textbox').fill(prompt)
+    await seedAgent.getByRole('button', { name: 'Send task' }).click()
+    const seedLog = seedAgent.getByRole('log')
+    await expect(seedLog.getByTestId('agent-live-preview')).toBeVisible()
+    await expect(seedLog.getByRole('button', { name: 'Compare with original' })).toHaveCount(0)
+    fixture.release('complete')
+    await expect(seedLog.getByText(reply, { exact: true })).toHaveCount(1)
+    await expect(seedLog.getByRole('button', { name: 'Compare with original' })).toHaveCount(1)
+    await app.close()
+    app = undefined
+    await fixture.close()
+    fixture = undefined
+
+    // Packaged mode does not accept the source fixture or its profile: only the durable review
+    // survives. The actual staged app must open it using its own bundled server.
+    app = await launchPackaged(staged, fresh, home, join(fresh, 'packaged-profile'))
+    expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(true)
+    const page = await app.firstWindow()
+    await expect(page.locator(CONNECTED)).toBeVisible({ timeout: 25_000 })
+    await expect(page).toHaveURL('braskit://app/index.html')
+    await page.getByTestId('panel-welcome').getByRole('button', { name: 'Open agent' }).click()
+    const agent = page.getByTestId('panel-agent')
+    await agent.getByRole('combobox', { name: 'Choose a project' }).selectOption({ index: 1 })
+    await agent.getByRole('combobox', { name: 'Session' }).selectOption({ label: prompt })
+    const transcript = agent.getByRole('log')
+    await expect(transcript.getByText(reply, { exact: true })).toBeVisible()
+    const open = transcript.getByRole('button', { name: 'Compare with original' })
+    await open.click()
+    const dialog = page.getByRole('dialog', { name: 'Compare with original' })
+    const input = dialog.getByRole('textbox', { name: 'Original text' })
+    await input.fill(original)
+    await dialog.getByRole('button', { name: 'Compare', exact: true }).click()
+    const diff = dialog.getByTestId('review-comparison-diff')
+    await expect(diff).toContainText('− ' + original)
+    await expect(diff).toContainText('+ ' + reply)
+    await expect(diff.locator('[data-original-fixture]')).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    await open.click()
+    await expect(input).toHaveValue('')
+    await expect(diff).toHaveCount(0)
+  } finally {
+    try {
+      await app?.close()
+    } finally {
+      try {
+        await fixture?.close()
+      } finally {
+        await rm(fresh, { recursive: true, force: true, maxRetries: 10 })
+      }
+    }
   }
 })
