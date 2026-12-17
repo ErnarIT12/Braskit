@@ -3,6 +3,8 @@ import {
   decodeRpcServerMessage,
   defineCollectionQueryTopic,
   defineCollectionTopic,
+  defineLiveTopic,
+  WS_CLOSE_SLOW_CONSUMER,
   defineTopic,
   type CollectionOp,
   type RpcServerMessage,
@@ -13,6 +15,7 @@ import {
   collectionQueryTopic,
   collectionTopic,
   createRpcServer,
+  liveTopic,
   topic,
   type TopicHandler,
 } from './server.ts'
@@ -25,7 +28,11 @@ const def = defineTopic({
   delta: z.number(),
 })
 const numbers = topic(def, { snapshot: (p) => p, delta: (p, b) => (p === 1 ? b.position : null) })
-function setup(scopes: Scope[] = ['read'], topics: TopicHandler[] = [numbers]) {
+function setup(
+  scopes: Scope[] = ['read'],
+  topics: TopicHandler[] = [numbers],
+  bufferedAmount?: () => number,
+) {
   let position = 10
   const logger = { warn: vi.fn(), error: vi.fn() }
   const server = createRpcServer({
@@ -36,12 +43,14 @@ function setup(scopes: Scope[] = ['read'], topics: TopicHandler[] = [numbers]) {
     logger,
   })
   const messages: RpcServerMessage[] = []
+  const closeTransport = vi.fn()
   let receive = (_text: string) => {},
     close = () => {}
   server.connect(
     {
       send: (text) => messages.push(JSON.parse(text)),
-      close: vi.fn(),
+      close: closeTransport,
+      ...(bufferedAmount && { bufferedAmount }),
       onMessage: (fn) => {
         receive = fn
       },
@@ -57,6 +66,8 @@ function setup(scopes: Scope[] = ['read'], topics: TopicHandler[] = [numbers]) {
     messages,
     send,
     close,
+    closeTransport,
+    publishLive: server.publishLive,
     sub: (id: number, params = 1, resumeFrom?: number) =>
       send({ type: 'subscribe', id, params, topic: 'numbers', resumeFrom }),
     publish: (ops: CollectionOp[] = []) => server.publish({ position: ++position, ops }),
@@ -403,4 +414,43 @@ test('ends the subscription when a delta fails its schema', () => {
   expect(h.logger.error).toHaveBeenCalledWith('Subscription failed', {
     cause: expect.any(RpcFailure),
   })
+})
+
+const livePreview = defineLiveTopic({
+  name: 'preview',
+  scope: 'read',
+  params: z.string(),
+  snapshot: z.string(),
+  live: z.string(),
+})
+const previews = liveTopic(livePreview, { key: (id) => id, snapshot: (id) => 'snapshot:' + id })
+
+test('isolates live previews by key and never replays them through the durable cursor', () => {
+  const h = setup(['read'], [numbers, previews])
+  h.publishLive('preview', 'left', 'before attaching')
+  h.send({ type: 'subscribe', id: 1, topic: 'preview', params: 'left', resumeFrom: 10 })
+  h.send({ type: 'subscribe', id: 2, topic: 'preview', params: 'right' })
+  h.publish()
+  h.publishLive('preview', 'left', 'left delta')
+  h.send({ type: 'unsubscribe', id: 1 })
+  h.publishLive('preview', 'left', 'after unsubscribe')
+  h.publishLive('preview', 'right', 'right delta')
+  expect(h.messages).toEqual([
+    { type: 'snapshot', sub: 1, seq: 10, data: 'snapshot:left' },
+    { type: 'snapshot', sub: 2, seq: 10, data: 'snapshot:right' },
+    { type: 'live', sub: 1, data: 'left delta' },
+    { type: 'live', sub: 2, data: 'right delta' },
+  ])
+})
+
+test('disconnects stalled preview readers before adding another frame', () => {
+  const h = setup(['read'], [previews], () => 512 * 1024)
+  h.send({ type: 'subscribe', id: 1, topic: 'preview', params: 'left' })
+  h.publishLive('preview', 'left', 'not queued')
+  h.publishLive('preview', 'left', 'detached')
+  expect(h.messages).toEqual([{ type: 'snapshot', sub: 1, seq: 10, data: 'snapshot:left' }])
+  expect(h.closeTransport).toHaveBeenCalledExactlyOnceWith(
+    WS_CLOSE_SLOW_CONSUMER,
+    'Slow live consumer',
+  )
 })

@@ -21,14 +21,55 @@ function turn(signal = new AbortController().signal): AgentTurn {
   }
 }
 
-const reply = () =>
-  Response.json({
+const responseId = 'resp_test'
+const item = { id: 'msg_test', type: 'message', role: 'assistant' }
+const itemRef = { item_id: item.id, output_index: 0, content_index: 0 }
+const part = { type: 'output_text', text: 'Review' }
+const start = [
+  { type: 'response.created', response: { id: responseId } },
+  { type: 'response.in_progress', response: { id: responseId } },
+  { type: 'response.output_item.added', output_index: 0, item },
+  { type: 'response.content_part.added', ...itemRef, part: { ...part, text: '' } },
+]
+const delta = (value: string) => ({ type: 'response.output_text.delta', ...itemRef, delta: value })
+const done = [
+  { type: 'response.output_text.done', ...itemRef, text: part.text },
+  { type: 'response.content_part.done', ...itemRef, part },
+  { type: 'response.output_item.done', output_index: 0, item },
+]
+const completed = (overrides = {}) => ({
+  type: 'response.completed',
+  response: {
+    id: responseId,
     status: 'completed',
     output: [
       { type: 'reasoning', summary: [] },
-      { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Review' }] },
+      { ...item, content: [part] },
     ],
-  })
+    ...overrides,
+  },
+})
+const eventStream = { 'Content-Type': 'text/event-stream; charset=utf-8' }
+const encode = new TextEncoder()
+function events(
+  entries: ReadonlyArray<{ type: string } & Record<string, unknown>>,
+  from = 0,
+  newline = '\r\n',
+) {
+  return entries
+    .map((event, index) =>
+      [
+        'event: ' + event.type,
+        'data: ' + JSON.stringify({ sequence_number: from + index, ...event }),
+        '',
+        '',
+      ].join(newline),
+    )
+    .join('')
+}
+function sse(body: BodyInit) {
+  return new Response(body, { headers: eventStream })
+}
 
 test('does not fall back to ambient credentials or register without both explicit settings', () => {
   const denied: typeof fetch = async () => {
@@ -43,11 +84,11 @@ test('does not fall back to ambient credentials or register without both explici
     assert.equal(createOpenAIReviewProvider(settings, denied), undefined)
 })
 
-test('makes one fixed, tool-free request with only the submitted text as input', async () => {
+test('makes one fixed, tool-free streaming request with only the submitted text as input', async () => {
   const calls: { url: unknown; init: RequestInit | undefined }[] = []
   const provider = createOpenAIReviewProvider(env, async (url, init) => {
     calls.push({ url, init })
-    return reply()
+    return sse(events([...start, delta('Review'), ...done, completed()]))
   })
   assert.ok(provider)
   assert.equal(provider.id, 'openai-review')
@@ -59,41 +100,171 @@ test('makes one fixed, tool-free request with only the submitted text as input',
   assert.equal(init?.method, 'POST')
   assert.equal(init?.redirect, 'error')
   assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer dedicated-key')
+  assert.equal(new Headers(init?.headers).get('Accept'), 'text/event-stream')
   assert.deepEqual(JSON.parse(String(init?.body)), {
     model: 'chosen-model',
     input: 'Explicit review prompt',
     store: false,
+    stream: true,
     tool_choice: 'none',
     max_output_tokens: 2_048,
   })
 })
 
-test('rejects redirect responses, provider errors and non-text output without exposing them', async () => {
+test('delivers provisional text before completion over split SSE frames and UTF-8 chunks', async () => {
+  let stream!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      stream = controller
+    },
+  })
+  const seen = Promise.withResolvers<void>()
+  const preview: string[] = []
+  let finished = false
+  const provider = createOpenAIReviewProvider(env, async () => sse(body))!
+  const running = provider
+    .run({
+      ...turn(),
+      onTextDelta(text) {
+        preview.push(text)
+        seen.resolve()
+      },
+    })
+    .finally(() => {
+      finished = true
+    })
+  const first = encode.encode(': heartbeat\r\n\r\n' + events([...start, delta('Ré')]))
+  // Each byte is separate, including the UTF-8 code point and CRLF boundaries.
+  for (const byte of first) stream.enqueue(Uint8Array.of(byte))
+  await seen.promise
+  assert.deepEqual(preview, ['Ré'])
+  assert.equal(finished, false)
+  const final = completed({ output: [{ ...item, content: [{ ...part, text: 'Réview' }] }] })
+  stream.enqueue(encode.encode(events([delta('view'), ...done, final], start.length + 1, '\n')))
+  stream.close()
+  assert.equal(await running, 'Réview')
+  assert.deepEqual(preview, ['Ré', 'view'])
+})
+
+test('reasoning can accompany a review but never reaches its preview', async () => {
+  const reasoning = { type: 'reasoning', id: 'reasoning_test', summary: [] }
+  const provider = createOpenAIReviewProvider(env, async () =>
+    sse(
+      events([
+        ...start,
+        { type: 'response.output_item.added', item: reasoning, output_index: 1 },
+        {
+          type: 'response.reasoning_summary_text.delta',
+          item_id: reasoning.id,
+          output_index: 1,
+          delta: 'must remain hidden',
+        },
+        { type: 'response.output_item.done', item: reasoning, output_index: 1 },
+        delta('Review'),
+        ...done,
+        completed({ output: [{ ...item, content: [part] }, reasoning] }),
+      ]),
+    ),
+  )!
+  const preview: string[] = []
+  assert.equal(
+    await provider.run({ ...turn(), onTextDelta: (text) => preview.push(text) }),
+    'Review',
+  )
+  assert.deepEqual(preview, ['Review'])
+})
+
+test('rejects redirects, malformed/truncated streams, wrong provenance, and unsuccessful terminal responses', async () => {
   const replies: (() => Response)[] = [
     () => Response.redirect('https://not-used.example', 302),
     () => new Response('private upstream failure', { status: 401 }),
-    () => new Response('malformed private response'),
-    () => Response.json({ status: 'incomplete', output: [] }),
-    () => Response.json({ status: 'completed', output: [{ type: 'function_call' }] }),
+    () => Response.json({ status: 'completed', output: [part] }),
+    () => sse('data: {not JSON}\n\n'),
+    () => sse(events([...start, delta('partial'), ...done])),
+    () => sse(events([...start, delta('partial'), ...done, completed()]).slice(0, -4)),
+    () => sse(events([...start, { ...delta('wrong item'), item_id: 'another-item' }])),
+    () => sse(events([...start, { ...delta('wrong part'), content_index: 1 }])),
+    () =>
+      sse(
+        events([
+          ...start,
+          {
+            type: 'response.output_item.added',
+            output_index: 1,
+            item: { type: 'function_call', id: 'unexpected-tool' },
+          },
+        ]),
+      ),
+    () =>
+      sse(
+        events([...start, delta('wrong envelope')]).replace(
+          'event: response.output_text.delta',
+          'event: response.output_text.done',
+        ),
+      ),
+    () => sse(events([...start, { ...delta('wrong sequence'), sequence_number: 0 }])),
+    () =>
+      sse(
+        events([
+          ...start,
+          delta('partial'),
+          { type: 'response.failed', response: { error: 'private' } },
+        ]),
+      ),
+    () => sse(events([...start, delta('partial'), { type: 'response.incomplete' }])),
+    () => sse(events([...start, delta('partial'), { type: 'error', message: 'private' }])),
+    () => sse(events([...start, ...done, completed({ id: 'unexpected-response' })])),
+    () => sse(events([...start, ...done, completed({ status: 'incomplete' })])),
+    () => sse(events([...start, ...done, completed({ output: [{ type: 'function_call' }] })])),
   ]
   for (const make of replies) {
     const provider = createOpenAIReviewProvider(env, async () => make())!
-    await assert.rejects(provider.run(turn()), { message: 'Review request failed.' })
+    const text: string[] = []
+    await assert.rejects(provider.run({ ...turn(), onTextDelta: (value) => text.push(value) }), {
+      message: 'Review request failed.',
+    })
+    assert.ok(text.every((value) => value === 'partial'))
   }
 })
 
-test('cancels reading an oversized response', async () => {
+test('bounds response bytes, frame size and total provisional text', async () => {
+  for (const data of [
+    new Uint8Array(512_001),
+    encode.encode('data: ' + 'x'.repeat(384_001)),
+    encode.encode(events([...start, delta('x'.repeat(190_000)), delta('x'.repeat(10_001))])),
+  ]) {
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(data)
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const provider = createOpenAIReviewProvider(env, async () => sse(body))!
+    await assert.rejects(provider.run(turn()), { message: 'Review request failed.' })
+    assert.equal(cancelled, true)
+  }
+})
+
+test('cancels a stalled body and never finalizes already displayed text', async () => {
+  const controller = new AbortController()
   let cancelled = false
+  const emitted = Promise.withResolvers<void>()
   const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(new Uint8Array(512_001))
+    start(stream) {
+      stream.enqueue(encode.encode(events([...start, delta('temporary')])))
     },
     cancel() {
       cancelled = true
     },
   })
-  const provider = createOpenAIReviewProvider(env, async () => new Response(body))!
-  await assert.rejects(provider.run(turn()), { message: 'Review request failed.' })
+  const provider = createOpenAIReviewProvider(env, async () => sse(body))!
+  const running = provider.run({ ...turn(controller.signal), onTextDelta: () => emitted.resolve() })
+  await emitted.promise
+  controller.abort()
+  await assert.rejects(running, { message: 'Review request failed.' })
   assert.equal(cancelled, true)
 })
 

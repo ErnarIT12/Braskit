@@ -1,6 +1,7 @@
 import {
   decodeRpcServerMessage,
   type TopicDef,
+  type LiveTopicDef,
   type RpcError,
   type MethodDef,
   type Timers,
@@ -15,7 +16,17 @@ export type SubscriptionListener<S, D> = {
   resumed?(from: number): void
   end?(error?: RpcError): void
 }
+export type LiveSubscriptionListener<S, L> = {
+  snapshot(data: S, seq: number): void
+  live(data: L): void
+  end?(error?: RpcError): void
+}
 export interface RpcClient {
+  subscribeLive<P, S, L>(
+    def: LiveTopicDef<P, S, L>,
+    params: P,
+    listener: LiveSubscriptionListener<S, L>,
+  ): () => void
   subscribe<P, S, D>(
     def: TopicDef<P, S, D>,
     params: P,
@@ -65,6 +76,57 @@ export function createRpcClient(options: {
     return call
   }
   return {
+    subscribeLive(def, params, listener) {
+      const id = nextId++
+      let ready = false
+      function unsubscribe() {
+        if (subs.delete(id)) transmit(JSON.stringify({ type: 'unsubscribe', id }))
+      }
+      if (disposed) {
+        listener.end?.({ code: 'unavailable', message: 'Client disposed' })
+        return unsubscribe
+      }
+      let request: string
+      try {
+        const checked = validate(def.params, params, 'bad_request')
+        request = JSON.stringify({ type: 'subscribe', topic: def.name, id, params: checked })
+      } catch {
+        listener.end?.({ code: 'bad_request', message: 'Invalid parameters' })
+        return unsubscribe
+      }
+      function send() {
+        ready = false
+        transmit(request)
+      }
+      subs.set(id, {
+        send,
+        receive(msg) {
+          if (msg.type === 'sub_end') {
+            subs.delete(id)
+            listener.end?.(msg.error)
+            return
+          }
+          let deliver: () => void
+          try {
+            if (msg.type === 'snapshot') {
+              const data = validate(def.snapshot, msg.data, 'internal')
+              ready = true
+              deliver = () => listener.snapshot(data, msg.seq)
+            } else if (msg.type === 'live' && ready) {
+              const data = validate(def.live, msg.data, 'internal')
+              deliver = () => listener.live(data)
+            } else return
+          } catch {
+            unsubscribe()
+            listener.end?.({ code: 'internal', message: 'Internal error' })
+            return
+          }
+          deliver()
+        },
+      })
+      send()
+      return unsubscribe
+    },
     async call(def, params) {
       if (disposed) throw unavailable()
       let text: string

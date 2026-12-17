@@ -2,6 +2,7 @@ import { createHub, type TopicHandler } from './hub.ts'
 import {
   decodeRpcClientMessage,
   WS_CLOSE_BAD_MESSAGE,
+  WS_CLOSE_SLOW_CONSUMER,
   type CollectionOp,
   type SessionInfo,
   type Logger,
@@ -11,11 +12,18 @@ import {
   type Scope,
 } from '@braskit/contracts'
 import { validate, toRpcError, RpcFailure } from './errors.ts'
-export { collectionQueryTopic, collectionTopic, topic, type TopicHandler } from './hub.ts'
+export {
+  collectionQueryTopic,
+  collectionTopic,
+  liveTopic,
+  topic,
+  type TopicHandler,
+} from './hub.ts'
 export type CallContext = { session: SessionInfo }
 export type PublishBatch = { position: number; ops: readonly CollectionOp[] }
 export type RpcConnection = {
   send(text: string): void
+  bufferedAmount?(): number
   close(code: number, reason: string): void
   onMessage(listener: (text: string) => void): void
   onClose(listener: () => void): void
@@ -41,6 +49,7 @@ export function method<P, R>(
 export interface RpcServer {
   connect(connection: RpcConnection, session: SessionInfo): void
   publish(batch: PublishBatch): void
+  publishLive(name: string, key: string, patch: unknown): void
 }
 export function createRpcServer(options: {
   methods: MethodHandler[]
@@ -53,6 +62,7 @@ export function createRpcServer(options: {
   const hub = createHub(options)
   return {
     publish: hub.publish,
+    publishLive: hub.publishLive,
     connect(connection, session) {
       let open = true
       function closeConnection(code: number, reason: string) {
@@ -67,6 +77,16 @@ export function createRpcServer(options: {
         // Outside the try: a value that cannot be serialized is the handler's failure,
         // reported by the caller. Only the transport costs the connection.
         const text = JSON.stringify(message)
+        // Preview updates are never queued indefinitely for a slow reader. A new
+        // connection can take a current live snapshot instead of replaying text.
+        if (
+          message.type === 'live' &&
+          (connection.bufferedAmount?.() ?? 0) + text.length * 3 > 512 * 1024
+        ) {
+          close()
+          closeConnection(WS_CLOSE_SLOW_CONSUMER, 'Slow live consumer')
+          return
+        }
         try {
           connection.send(text)
         } catch (cause) {

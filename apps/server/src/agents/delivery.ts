@@ -24,6 +24,7 @@ import {
 } from '@braskit/core'
 import { resolveProjectPath } from '../projects/paths.ts'
 import type { AgentProvider } from './provider.ts'
+import type { AgentPreviews } from './preview.ts'
 
 function delivery(raw: unknown): DeliverPayload {
   if (
@@ -85,6 +86,7 @@ export function agentDelivery(
   storage: CoreStorage,
   provider: AgentProvider | undefined,
   clock: Clock,
+  previews: AgentPreviews,
 ): EffectHandler {
   return {
     maxAttempts: 1,
@@ -121,13 +123,29 @@ export function agentDelivery(
       )
         return [end(turn, 'Project folder is unavailable.')]
       const controller = new AbortController()
-      cancel.onCancel(() => controller.abort())
+      cancel.onCancel(() => {
+        controller.abort()
+        previews.clear(sessionId, turnId)
+      })
       const started = core.execute({
         ...observe(sessionId, { type: 'turn_started', turnId }),
         actor: { kind: 'effect', id: String(effectId) },
         id: 'agent-start:' + effectId,
       })
       if (started.status !== 'accepted') return [end(turn, 'Failed to start agent.')]
+      const itemId = randomUUID()
+      let acceptingPreview = true
+      function onTextDelta(text: string) {
+        if (!acceptingPreview || cancel.cancelled) return
+        const current = AgentSession.safeParse(storage.get(AGENT_SESSIONS_COLLECTION, sessionId))
+        if (
+          current.success &&
+          current.data.activeTurnId === turnId &&
+          !current.data.stopPending &&
+          current.data.status !== 'interrupting'
+        )
+          previews.append(sessionId, turnId, itemId, text)
+      }
       try {
         const text = await provider.run({
           sessionId,
@@ -136,15 +154,19 @@ export function agentDelivery(
           cwd: folder.path,
           text: message.text,
           signal: controller.signal,
+          onTextDelta,
         })
         if (cancel.cancelled) return [end(turn, interrupted)]
-        if (!text.trim() || text.length > 200_000) return [end(turn, 'Invalid agent reply.')]
+        if (!text.trim() || text.length > 200_000) {
+          previews.clear(sessionId, turnId)
+          return [end(turn, 'Invalid agent reply.')]
+        }
         return [
           observe(sessionId, { type: 'accepted', messageIds: [messageId] }),
           observe(sessionId, {
             type: 'item',
             item: {
-              id: randomUUID(),
+              id: itemId,
               sessionId,
               turnId,
               seq: 0, // The core assigns the next transcript position.
@@ -157,8 +179,11 @@ export function agentDelivery(
           end(turn),
         ]
       } catch {
+        previews.clear(sessionId, turnId)
         const reason = cancel.cancelled ? interrupted : reviewTurnFailure.message
         return [end(turn, reason)]
+      } finally {
+        acceptingPreview = false
       }
     },
   }

@@ -75,6 +75,7 @@
       "title": "Агент",
       "open": "Открыть агента",
       "provider": "OpenAI Review",
+      "streaming": "OpenAI Review · Черновик ответа",
       "project": "Выберите проект",
       "session": "Сессия",
       "new": "Новая сессия",

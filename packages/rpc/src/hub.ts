@@ -8,12 +8,16 @@ import type {
   TopicDef,
   Scope,
   Logger,
+  LiveTopicDef,
   RpcClientMessage,
   RpcServerMessage,
 } from '@braskit/contracts'
 import type { CallContext, PublishBatch } from './server.ts'
 import { validate, toRpcError, RpcFailure } from './errors.ts'
-type Subscription = { snapshot(): unknown; delta(batch: PublishBatch): unknown }
+type Subscription = { snapshot(): unknown } & (
+  | { kind: 'delta'; delta(batch: PublishBatch): unknown }
+  | { kind: 'live'; name: string; key: string; patch(raw: unknown): unknown }
+)
 export type TopicHandler = {
   name: string
   scope: Scope
@@ -29,6 +33,7 @@ export function topic<P, S, D>(
     bind(raw, ctx) {
       const params = validate(def.params, raw, 'bad_request')
       return {
+        kind: 'delta',
         snapshot: () => validate(def.snapshot, impl.snapshot(params, ctx), 'internal'),
         delta(batch) {
           const value = impl.delta(params, batch)
@@ -38,6 +43,26 @@ export function topic<P, S, D>(
     },
   }
 }
+export function liveTopic<P, S, L>(
+  def: LiveTopicDef<P, S, L>,
+  impl: { key(p: P): string; snapshot(p: P): S },
+): TopicHandler {
+  return {
+    name: def.name,
+    scope: def.scope,
+    bind(raw) {
+      const params = validate(def.params, raw, 'bad_request')
+      return {
+        kind: 'live',
+        name: def.name,
+        key: impl.key(params),
+        snapshot: () => validate(def.snapshot, impl.snapshot(params), 'internal'),
+        patch: (value) => validate(def.live, value, 'internal'),
+      }
+    },
+  }
+}
+
 export function createHub(options: {
   topics: TopicHandler[]
   position(): number
@@ -49,11 +74,15 @@ export function createHub(options: {
   let floor = options.position()
   const capacity = options.bufferSize ?? 2048
   const sinks = new Set<(batch: PublishBatch) => void>()
+  const liveSinks = new Set<(name: string, key: string, patch: unknown) => void>()
   return {
     publish(batch: PublishBatch) {
       buffer.push(batch)
       if (buffer.length > capacity) floor = buffer.shift()!.position
       for (const deliver of sinks) deliver(batch)
+    },
+    publishLive(name: string, key: string, patch: unknown) {
+      for (const deliver of liveSinks) deliver(name, key, patch)
     },
     connect(ctx: CallContext, send: (m: RpcServerMessage) => void) {
       const subs = new Map<number, Subscription>()
@@ -64,6 +93,7 @@ export function createHub(options: {
         send({ type: 'sub_end', sub, error })
       }
       function deliver(sub: number, subscription: Subscription, batch: PublishBatch) {
+        if (subscription.kind !== 'delta') return
         try {
           const data = subscription.delta(batch)
           if (data !== null) send({ type: 'delta', sub, data, seq: batch.position })
@@ -74,10 +104,27 @@ export function createHub(options: {
       function publish(batch: PublishBatch) {
         for (const [sub, subscription] of subs) deliver(sub, subscription, batch)
       }
+      function publishLive(name: string, key: string, patch: unknown) {
+        for (const [sub, subscription] of subs) {
+          if (
+            subscription.kind !== 'live' ||
+            subscription.name !== name ||
+            subscription.key !== key
+          )
+            continue
+          try {
+            send({ type: 'live', sub, data: subscription.patch(patch) })
+          } catch (cause) {
+            end(sub, cause)
+          }
+        }
+      }
       sinks.add(publish)
+      liveSinks.add(publishLive)
       return {
         close() {
           sinks.delete(publish)
+          liveSinks.delete(publishLive)
           subs.clear()
         },
         receive(msg: Exclude<RpcClientMessage, { type: 'call' }>) {
@@ -94,8 +141,16 @@ export function createHub(options: {
             if (subs.has(sub) || subs.size >= 256)
               throw new RpcFailure('bad_request', 'Duplicate or excess subscription')
             const subscription = handler.bind(msg.params, ctx)
-            subs.set(sub, subscription)
             const position = options.position()
+            if (subscription.kind === 'live') {
+              // Capture before listening: changes made during snapshot construction
+              // belong to that snapshot, not to a live message ahead of it.
+              const data = subscription.snapshot()
+              subs.set(sub, subscription)
+              send({ type: 'snapshot', seq: position, sub, data })
+              return
+            }
+            subs.set(sub, subscription)
             if (
               msg.resumeFrom !== undefined &&
               msg.resumeFrom >= floor &&
