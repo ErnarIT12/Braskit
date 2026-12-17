@@ -6,6 +6,7 @@ import {
   type AgentSessionStatus,
   MessageId,
   SendMode,
+  TurnId,
 } from '@braskit/contracts'
 import { z } from 'zod'
 import { command, type CommandSpec, type Decision, type ReadModel } from '../types.ts'
@@ -174,6 +175,61 @@ export const queueCommands: Record<string, CommandSpec> = {
       if (session.status === 'interrupting') return { kind: 'accept', events: [] }
       const stop = interruption({ sessionId, turnId })
       return { kind: 'accept', events: [stop.event], effects: [stop.effect] }
+    }),
+  ),
+  [AGENT_COMMANDS.retry]: command(sessionPayload.extend({ turnId: TurnId }), (input, ctx) =>
+    withSession(ctx.read, input.sessionId, (session) => {
+      const { read, newId, now } = ctx
+      const { sessionId, turnId } = input
+      const rows = read.listWhere(AGENT_ITEMS_COLLECTION, { sessionId, turnId })
+      const items = rows.map((row) => AgentItem.parse(row)).sort((a, b) => a.seq - b.seq)
+      const first = items.find((item) => item.kind === 'user_message' && item.mode !== 'steer')
+      const end = items.find((item) => item.kind === 'turn_end')
+      const stalled = session.activeTurnId === turnId && session.status === 'stalled'
+      if (
+        !first ||
+        first.kind !== 'user_message' ||
+        (!stalled && (!end || end.outcome === 'success'))
+      )
+        return reject('turn_not_retryable', 'This turn cannot be retried')
+      if (session.activeTurnId && !stalled) return reject('session_busy', 'A turn is running')
+      if (stalled && !session.capabilities.interrupt) return unsupported('be interrupted')
+
+      const messageId = newId()
+      const replacement = stalled ? null : newId()
+      const event = agentEvent('agent.message_submitted', {
+        sessionId,
+        item: {
+          id: messageId,
+          messageId,
+          sessionId,
+          kind: 'user_message',
+          text: first.text,
+          seq: session.nextSeq,
+          createdAt: new Date(now).toISOString(),
+          parentToolCallItemId: null,
+          mode: replacement ? 'turn' : 'break',
+          turnId: replacement,
+          delivery: replacement ? 'sending' : 'queued',
+          deliveryReason: null,
+          queueOrder: replacement ? null : (nextQueued(read, sessionId)?.queueOrder ?? 0) - 1,
+        },
+      })
+      if (replacement)
+        return {
+          kind: 'accept',
+          events: [event],
+          effects: [deliver({ sessionId, messageId, turnId: replacement, delivery: 'turn' })],
+          result: { messageId },
+        }
+      // Keep the old turn active until the provider acknowledges its interruption.
+      const stop = interruption({ sessionId, turnId })
+      return {
+        kind: 'accept',
+        events: [event, stop.event],
+        effects: [stop.effect],
+        result: { messageId },
+      }
     }),
   ),
   [AGENT_COMMANDS.resumeQueue]: command(sessionPayload, (input, { read, newId }) =>

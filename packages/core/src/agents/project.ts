@@ -4,12 +4,14 @@ import {
   AGENT_SESSIONS_COLLECTION,
   AgentEvents,
   AgentItem,
+  AgentRequest,
   AgentSession,
   AppliedConfig,
   type CollectionOp,
 } from '@braskit/contracts'
 import type { ReadModel, StoredEvent } from '../types.ts'
 import { findMessage } from './queue.ts'
+import { findRequest } from './requests.ts'
 
 // What is known about a provider that has reported nothing yet.
 const nothingApplied: AppliedConfig = {
@@ -50,6 +52,14 @@ function removeAll(read: ReadModel, collection: string, sessionId: string): Coll
   return read
     .listWhere(collection, { sessionId })
     .map((row) => ({ op: 'remove', collection, id: row.id }))
+}
+
+function activity(session: AgentSession): AgentSession['status'] {
+  if (session.status === 'interrupting') return 'interrupting'
+  if (session.pendingRequests > 0) return 'awaiting_human'
+  if (session.stalled) return 'stalled'
+  if (session.activeTurnId) return session.activeTurnStartedAt === null ? 'starting' : 'running'
+  return session.status === 'error' ? 'error' : 'idle'
 }
 
 // The time of every change is the time its event was recorded.
@@ -152,6 +162,115 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
     case 'agent.session_failed': {
       const { sessionId, ...lastError } = AgentEvents[row.type].data.parse(row.data)
       return [change(sessionId, () => ({ status: 'error', lastError }))]
+    }
+    case 'agent.stop_requested': {
+      const { sessionId } = AgentEvents[row.type].data.parse(row.data)
+      return [
+        change(sessionId, (session) => (session.activeTurnId ? { status: 'interrupting' } : {})),
+      ]
+    }
+    case 'agent.session_stopped': {
+      const { sessionId } = AgentEvents[row.type].data.parse(row.data)
+      return [
+        change(sessionId, () => ({
+          status: 'idle',
+          stalled: null,
+          providerSessionId: null,
+          activeTurnId: null,
+          activeTurnStartedAt: null,
+          lastError: null,
+        })),
+      ]
+    }
+    case 'agent.turn_stalled': {
+      const { sessionId, phase } = AgentEvents[row.type].data.parse(row.data)
+      return [
+        change(sessionId, (session) => {
+          const stalled = { phase, since: time }
+          return { stalled, status: activity({ ...session, stalled }) }
+        }),
+      ]
+    }
+    case 'agent.turn_unstalled': {
+      const { sessionId } = AgentEvents[row.type].data.parse(row.data)
+      return [
+        change(sessionId, (session) => ({
+          stalled: null,
+          status: activity({ ...session, stalled: null }),
+        })),
+      ]
+    }
+    case 'agent.request_opened': {
+      const { sessionId, requestId, itemId, seq, turnId, body } = AgentEvents[row.type].data.parse(
+        row.data,
+      )
+      const session = AgentSession.parse(read.get(AGENT_SESSIONS_COLLECTION, sessionId))
+      const summary =
+        body.type === 'approval'
+          ? body.title ?? body.toolName
+          : body.type === 'question'
+            ? body.questions[0]?.header ?? 'Question'
+            : 'Plan'
+      return [
+        upsertItem({
+          id: itemId,
+          sessionId,
+          turnId,
+          seq,
+          createdAt: time,
+          parentToolCallItemId: body.type === 'approval' ? body.toolCallItemId : null,
+          kind: 'request',
+          requestId,
+          body,
+          status: 'pending',
+          response: null,
+        }),
+        {
+          op: 'upsert',
+          collection: AGENT_REQUESTS_COLLECTION,
+          entity: AgentRequest.parse({
+            id: requestId,
+            sessionId,
+            projectId: session.projectId,
+            itemId,
+            type: body.type,
+            summary,
+            openedAt: time,
+          }),
+        },
+        change(sessionId, (agent) => {
+          const pendingRequests = agent.pendingRequests + 1
+          return {
+            pendingRequests,
+            nextSeq: Math.max(agent.nextSeq, seq + 1),
+            status: activity({ ...agent, pendingRequests }),
+          }
+        }),
+      ]
+    }
+    case 'agent.request_answered':
+    case 'agent.request_closed': {
+      const data = AgentEvents[row.type].data.parse(row.data)
+      const { sessionId, requestId } = data
+      const item = findRequest(read, sessionId, requestId)
+      if (!item) return []
+      const removal: CollectionOp = {
+        op: 'remove',
+        collection: AGENT_REQUESTS_COLLECTION,
+        id: requestId,
+      }
+      return [
+        upsertItem(
+          'response' in data
+            ? { ...item, status: 'answered', response: data.response }
+            : { ...item, status: data.status },
+        ),
+        ...(item.status === 'pending' ? [removal] : []),
+        change(sessionId, (session) => {
+          const pendingRequests = session.pendingRequests - (item.status === 'pending' ? 1 : 0)
+          return { pendingRequests, status: activity({ ...session, pendingRequests }) }
+        }),
+      ]
     }
     case 'agent.turn_started': {
       const { sessionId, turnId } = AgentEvents[row.type].data.parse(row.data)

@@ -1,5 +1,6 @@
 import {
   AGENT_ITEMS_COLLECTION,
+  AGENT_REQUESTS_COLLECTION,
   AgentEvents,
   AgentItem,
   AgentRequestBody,
@@ -23,6 +24,7 @@ import {
 } from '../types.ts'
 import { findMessage, nextQueued, startQueuedTurn, type UserMessageItem } from './queue.ts'
 import { AGENT_COMMANDS, agentEvent, findSession } from './sessions.ts'
+import { expireRequests, findRequest } from './requests.ts'
 
 // An observation carries what its event records, so both have the same limits.
 const sessionReady = AgentEvents['agent.session_ready'].data.shape
@@ -152,12 +154,14 @@ function closeTurn(
   completion: Completion,
   newId: () => string,
   failed?: string,
+  failAccepted = false,
 ): NewEvent[] {
   const lost = messagesOfTurn(read, session.id, turnId).filter(
-    (message) => isOnTheWay(message) && message.messageId !== failed,
+    (message) => (isOnTheWay(message) || (failAccepted && message.delivery === 'accepted')) &&
+      message.messageId !== failed,
   )
-  // Requests of the turn that still wait for a person expire here once they are recorded.
   return [
+    ...expireRequests(read, session.id, turnId),
     ...lost.map((message) => deliveryChange(message, 'failed', 'turn_ended')),
     agentEvent('agent.turn_completed', {
       sessionId: session.id,
@@ -219,6 +223,15 @@ function failDelivery(
   ])
 }
 
+function unstall(session: AgentSession, turnId: string | null): NewEvent[] {
+  if (!turnId || turnId !== session.activeTurnId || !session.stalled) return []
+  return [agentEvent('agent.turn_unstalled', { sessionId: session.id, turnId })]
+}
+
+function ended(outcome: 'failed' | 'interrupted', error: Completion['error'] = null): Completion {
+  return { outcome, error, durationMs: null, usage: null, totalCostUsd: null }
+}
+
 function decide(
   read: ReadModel,
   session: AgentSession,
@@ -264,8 +277,12 @@ function decide(
     case 'item': {
       const { item } = observation
       if (read.get(AGENT_ITEMS_COLLECTION, item.id)) return accept()
+      if (item.turnId !== null && item.turnId !== session.activeTurnId) return accept()
       const placed = { ...item, seq: session.nextSeq }
-      return accept([agentEvent('agent.item_added', { sessionId, item: placed })])
+      return accept([
+        ...unstall(session, item.turnId),
+        agentEvent('agent.item_added', { sessionId, item: placed }),
+      ])
     }
     case 'tool_completed': {
       const { itemId, status, output, truncated } = observation
@@ -274,7 +291,7 @@ function decide(
       if (item?.sessionId !== sessionId || item.kind !== 'tool_call' || item.status !== 'running')
         return accept()
       const data = { sessionId, itemId, status, output, truncated }
-      return accept([agentEvent('agent.tool_completed', data)])
+      return accept([...unstall(session, item.turnId), agentEvent('agent.tool_completed', data)])
     }
     case 'turn_completed': {
       const { turnId, outcome, durationMs, usage, totalCostUsd, error } = observation
@@ -282,13 +299,80 @@ function decide(
       const completion = { outcome, durationMs, usage, totalCostUsd, error }
       return completeTurn(read, session, turnId, completion, newId)
     }
-    default:
-      // Requests, stalls, failures and stops have no record yet.
-      return {
-        kind: 'reject',
-        code: 'unsupported_observation',
-        message: 'This observation is not recorded yet',
-      }
+    case 'request_opened': {
+      const { requestId, itemId, body } = observation
+      const turnId = session.activeTurnId
+      if (
+        !turnId ||
+        session.status === 'interrupting' ||
+        findRequest(read, sessionId, requestId) ||
+        read.get(AGENT_REQUESTS_COLLECTION, requestId) ||
+        read.get(AGENT_ITEMS_COLLECTION, itemId)
+      )
+        return accept()
+      if (
+        (body.type === 'approval' && !session.capabilities.approvals) ||
+        (body.type === 'question' && !session.capabilities.questions) ||
+        (body.type === 'plan' && !session.capabilities.planMode)
+      )
+        return accept()
+      return accept([
+        ...unstall(session, turnId),
+        agentEvent('agent.request_opened', {
+          sessionId,
+          requestId,
+          itemId,
+          turnId,
+          seq: session.nextSeq,
+          body,
+        }),
+      ])
+    }
+    case 'request_closed': {
+      const { requestId, status } = observation
+      const request = findRequest(read, sessionId, requestId)
+      if (!request || (request.status !== 'pending' && request.status !== 'answered'))
+        return accept()
+      return accept([
+        ...unstall(session, request.turnId),
+        agentEvent('agent.request_closed', { sessionId, requestId, status }),
+      ])
+    }
+    case 'stalled': {
+      const { turnId, phase, silentForMs } = observation
+      if (turnId !== session.activeTurnId || session.status === 'interrupting') return accept()
+      if (session.stalled?.phase === phase) return accept()
+      return accept([agentEvent('agent.turn_stalled', { sessionId, turnId, phase, silentForMs })])
+    }
+    case 'unstalled':
+      return accept(unstall(session, observation.turnId))
+    case 'failed': {
+      const { code, message, retryable } = observation
+      const turnId = session.activeTurnId
+      return accept([
+        ...(turnId
+          ? closeTurn(
+              read,
+              session,
+              turnId,
+              ended('failed', { code, message }),
+              newId,
+              undefined,
+              true,
+            )
+          : []),
+        agentEvent('agent.session_failed', { sessionId, code, message, retryable }),
+        ...pause(session),
+      ])
+    }
+    case 'stopped': {
+      const turnId = session.activeTurnId
+      return accept([
+        ...(turnId ? closeTurn(read, session, turnId, ended('interrupted'), newId) : []),
+        agentEvent('agent.session_stopped', { sessionId, reason: observation.reason }),
+        ...pause(session),
+      ])
+    }
   }
 }
 
