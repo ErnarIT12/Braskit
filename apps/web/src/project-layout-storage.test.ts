@@ -1,3 +1,4 @@
+import type { StorageRead } from '@braskit/contracts'
 import type { ClientStorage } from '@braskit/workbench'
 import { expect, test, vi } from 'vitest'
 import { projectLayoutStorage } from './project-layout-storage.ts'
@@ -8,7 +9,7 @@ const b = '00000000-0000-4000-8000-000000000002'
 function fixture() {
   const found = new Map<string, unknown>()
   const disk: ClientStorage = {
-    get: vi.fn(async (key) =>
+    get: vi.fn(async (key: string): Promise<StorageRead> =>
       found.has(key) ? { kind: 'value', value: found.get(key) } : { kind: 'missing' },
     ),
     set: vi.fn(async (key, value) => {

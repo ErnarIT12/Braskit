@@ -238,6 +238,10 @@ test('staged Windows desktop retains separate project workbenches without leakin
     app = undefined
 
     const restored = await open()
+    await expect(restored.picker).toHaveValue('')
+    await expect(restored.welcome).toBeVisible()
+    await expect(restored.tab('Agent')).toHaveCount(0)
+    await expect(restored.tab('Settings')).toHaveCount(0)
     await restored.picker.selectOption({ label: beta })
     await expect(restored.tab('Settings')).toBeVisible()
     await expect(restored.tab('Agent')).toBeVisible()

@@ -186,6 +186,24 @@ test('reviews two separate local staged worktrees and retains attachments withou
     expect(await readFile(join(a, 'edit.txt'), 'utf8')).toBe('UNSTAGED_ALPHA\n')
     expect(await readFile(join(b, 'edit.txt'), 'utf8')).toBe('STAGED_BRAVO\n')
     await expect(access(marker)).rejects.toMatchObject({ code: 'ENOENT' })
+    // The scoped Workbench cannot browse the other registered Git project.
+    await chooseFolder(second.app, unrelated)
+    await second.page
+      .getByTestId('panel-projects')
+      .getByRole('button', { name: 'Add project…' })
+      .first()
+      .click()
+    await expect(
+      second.page.locator('[data-testid="project-row"][data-inspection="ok"]'),
+    ).toHaveCount(2)
+    await second.page
+      .getByRole('combobox', { name: 'Workbench project' })
+      .selectOption({ label: 'main' })
+    const scoped = await openPanel(second.page)
+    const scopedParent = scoped.getByRole('combobox', { name: 'Parent Git project' })
+    await expect(scopedParent).toBeDisabled()
+    await expect(scopedParent.locator('option:checked')).toHaveText('main')
+    await expect(scopedParent.getByRole('option', { name: 'unrelated' })).toHaveCount(0)
     expect(run.errors).toEqual([])
   } finally {
     await run.dispose()
