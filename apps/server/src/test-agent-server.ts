@@ -50,7 +50,7 @@ function close() {
       process.exitCode = 1
     })
     .finally(() => {
-      if (process.connected) process.disconnect()
+      if (process.connected) process.disconnect?.()
     }))
 }
 process.on('message', (message: unknown) => {
