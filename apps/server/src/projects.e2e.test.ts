@@ -6,10 +6,16 @@ import { join } from 'node:path'
 import {
   PROTOCOL_VERSION,
   addProject,
+  agentSessionsTopic,
+  agentTranscriptTopic,
+  createAgentSession,
+  listAgentHistory,
+  sendAgentMessage,
   parseServerInfo,
   projectsTopic,
   removeProject,
   renameProject,
+  type AgentItem,
   type CollectionDelta,
   type Project,
 } from '@braskit/contracts'
@@ -17,6 +23,7 @@ import { createEventCore, projectsModule } from '@braskit/core'
 import { createRpcClient, type RpcClient } from '@braskit/rpc'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import WebSocket from 'ws'
+import type { AgentProvider } from './agents/provider.ts'
 import { inspectProjectHandler } from './projects/inspect.ts'
 import { startServer, type RunningServer } from './server.ts'
 import { StateLockedError, openStateDatabase } from './storage/database.ts'
@@ -181,9 +188,9 @@ test('applies a command once when the connection drops before the result', async
   expect((await watch((await connect()).client)).snapshot.items).toHaveLength(1)
 })
 
-async function restart() {
+async function restart(agentProvider?: AgentProvider) {
   await server.close()
-  server = await startServer({ home, version: '0' })
+  server = await startServer({ home, version: '0', ...(agentProvider && { agentProvider }) })
 }
 
 test('keeps projects and command outcomes across a restart', async () => {
@@ -282,4 +289,136 @@ test('waits for a running inspection before it releases the database', async () 
     gate.resolve()
     run.mockRestore()
   }
+})
+
+async function agentProject(provider?: AgentProvider) {
+  if (provider) await restart(provider)
+  const path = await folder()
+  const { client } = await connect()
+  const projects = await watch(client)
+  const { projectId } = await client.call(addProject, command({ path }))
+  await projects.delta()
+  expect(await projects.delta()).toMatchObject({ upsert: [{ inspection: { status: 'ok' } }] })
+  return { client, projectId, path }
+}
+
+function prompt(sessionId: string) {
+  return command({
+    sessionId,
+    messageId: randomUUID(),
+    text: 'Read this project',
+    mode: 'turn' as const,
+  })
+}
+
+test('rejects an unavailable agent rather than creating a simulated session', async () => {
+  const { client, projectId } = await agentProject()
+  await expect(
+    client.call(createAgentSession, command({ projectId, provider: 'codex' })),
+  ).rejects.toMatchObject(rejected('provider_unknown'))
+})
+
+test('runs a read-only agent and persists its transcript once', async () => {
+  const reply = Promise.withResolvers<string>()
+  const run = vi.fn<AgentProvider['run']>(() => reply.promise)
+  const { client, projectId, path } = await agentProject({ id: 'replay', run })
+  const input = { projectId, provider: 'replay' }
+  await expect(
+    client.call(createAgentSession, command({ ...input, permissionMode: 'unsafe' })),
+  ).rejects.toMatchObject(rejected('mode_unsupported'))
+  const create = command({ ...input, cwd: '/not-the-project' })
+  const ack = await client.call(createAgentSession, create)
+  expect(await client.call(createAgentSession, create)).toEqual(ack)
+  const { sessionId } = ack
+  const running = Promise.withResolvers<void>()
+  const completed = Promise.withResolvers<void>()
+  const statuses: string[] = []
+  const transcript = new Map<string, AgentItem>()
+  client.subscribe(
+    agentSessionsTopic,
+    {},
+    {
+      snapshot: ({ items }) => statuses.push(...items.map((item) => item.status)),
+      delta: ({ upsert }) => {
+        for (const item of upsert) {
+          statuses.push(item.status)
+          if (item.status === 'running') running.resolve()
+        }
+      },
+    },
+  )
+  client.subscribe(
+    agentTranscriptTopic,
+    { sessionId },
+    {
+      snapshot: ({ items }) => items.forEach((item) => transcript.set(item.id, item)),
+      delta: ({ upsert }) => {
+        for (const item of upsert) {
+          transcript.set(item.id, item)
+          if (item.kind === 'turn_end') completed.resolve()
+        }
+      },
+    },
+  )
+  const request = prompt(sessionId)
+  const receipt = await client.call(sendAgentMessage, request)
+  await running.promise
+  try {
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ cwd: path, sessionId }))
+    expect(await client.call(sendAgentMessage, request)).toEqual(receipt)
+    await expect(client.call(sendAgentMessage, prompt(sessionId))).rejects.toMatchObject(
+      rejected('session_busy'),
+    )
+  } finally {
+    reply.resolve('An inspected project')
+  }
+  await completed.promise
+  expect(run).toHaveBeenCalledTimes(1)
+  expect(statuses).toEqual(['idle', 'starting', 'running', 'idle'])
+  expect([...transcript.values()]).toMatchObject([
+    { kind: 'user_message', delivery: 'accepted', seq: 0 },
+    { kind: 'assistant_text', text: 'An inspected project', seq: 1 },
+    { kind: 'turn_end', outcome: 'success', seq: 2 },
+  ])
+  await restart()
+  const after = (await connect()).client
+  expect(await after.call(sendAgentMessage, request)).toEqual(receipt)
+  const history = { sessionId, beforeSeq: 2, limit: 1 }
+  expect(await after.call(listAgentHistory, history)).toMatchObject({
+    items: [{ kind: 'assistant_text', seq: 1 }],
+    hasMore: true,
+  })
+  expect(await after.call(listAgentHistory, { ...history, sessionId: randomUUID() })).toEqual({
+    items: [],
+    hasMore: false,
+  })
+})
+
+test('an agent failure closes the turn without a retry or raw error', async () => {
+  const run = vi.fn<AgentProvider['run']>().mockRejectedValue(new Error('private details'))
+  const { client, projectId } = await agentProject({ id: 'replay', run })
+  const { sessionId } = await client.call(
+    createAgentSession,
+    command({ projectId, provider: 'replay' }),
+  )
+  const ended = Promise.withResolvers<AgentItem>()
+  client.subscribe(
+    agentTranscriptTopic,
+    { sessionId },
+    {
+      snapshot: () => {},
+      delta: ({ upsert }) => {
+        for (const item of upsert) if (item.kind === 'turn_end') ended.resolve(item)
+      },
+    },
+  )
+  await client.call(sendAgentMessage, prompt(sessionId))
+  const result = await ended.promise
+  expect(result).toMatchObject({ outcome: 'failed', error: { code: 'agent_failed' } })
+  expect(JSON.stringify(result)).not.toContain('private details')
+  expect(run).toHaveBeenCalledTimes(1)
+  await client.call(removeProject, command({ projectId }))
+  await expect(client.call(sendAgentMessage, prompt(sessionId))).rejects.toMatchObject(
+    rejected('project_not_found'),
+  )
 })

@@ -89,3 +89,18 @@ Open http://127.0.0.1:5173/?server=ws%3A%2F%2F127.0.0.1%3A47821%2Fws#token=<toke
 Open that link. The page moves the token from the address bar into the tab's session storage, so reloading keeps working. The server restarts when its sources change and creates a new token, so open the newly printed link afterwards.
 
 `pnpm dev` and `pnpm dev:web` keep their data in `.braskit-dev` at the repository root, which Git ignores.
+
+## Read-only Codex turns
+
+Install the native Codex CLI on the server machine, sign in with `codex login` and restart
+Braskit with `codex` (Windows: `codex.exe`) on the server's PATH. Windows also supports the
+native binary inside a standard global npm installation; a standalone `.cmd` shim will not run.
+Use a trusted Git checkout. The server does not install a CLI or forward API keys from the
+IDE environment. A turn uses the local CLI account and may consume its quota.
+
+Each submission starts a fresh ephemeral `codex exec` in the selected project. It is not a
+resumed conversation. The CLI runs in the read-only sandbox without interactive approvals,
+user configuration, hooks, plugins, apps or web search. The CLI must support these flags.
+The server stores the final reply, not a token stream. It stops the turn after two minutes
+or 200,000 bytes of stdout. If a turn fails, verify the CLI version and login separately;
+private CLI diagnostics are not forwarded to Braskit.

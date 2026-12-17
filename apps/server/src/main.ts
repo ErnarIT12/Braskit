@@ -5,6 +5,7 @@ import { formatReadyLine, PROTOCOL_VERSION } from '@braskit/contracts'
 import metadata from '../package.json' with { type: 'json' }
 import { parseServeArgs } from './cli.ts'
 import { createLaunchToken } from './auth/token.ts'
+import { createCodexProvider } from './agents/codex-provider.ts'
 import { createLogger, redactToken } from './logger.ts'
 import { startServer, type RunningServer } from './server.ts'
 import { StateLockedError } from './storage/database.ts'
@@ -33,6 +34,7 @@ async function main(): Promise<void> {
   let server: RunningServer
   try {
     server = await startServer({
+      agentProvider: createCodexProvider(),
       host: options.host,
       port: options.port,
       home,

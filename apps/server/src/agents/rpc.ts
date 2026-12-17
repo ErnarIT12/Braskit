@@ -1,0 +1,124 @@
+import {
+  AGENT_ITEMS_COLLECTION,
+  AGENT_SESSIONS_COLLECTION,
+  AgentItem,
+  AgentSession,
+  PROJECTS_COLLECTION,
+  Project,
+  agentSessionsTopic,
+  agentTranscriptTopic,
+  createAgentSession,
+  listAgentHistory,
+  sendAgentMessage,
+  type MessageDelivery,
+} from '@braskit/contracts'
+import {
+  AGENT_COMMANDS,
+  type CommandOutcome,
+  type CoreStorage,
+  type CreateSessionPayload,
+  type EventCore,
+} from '@braskit/core'
+import {
+  RpcFailure,
+  collectionQueryTopic,
+  collectionTopic,
+  method,
+  type MethodHandler,
+  type TopicHandler,
+} from '@braskit/rpc'
+import { readOnlyCapabilities, type AgentProvider } from './provider.ts'
+
+const reject = (reason: string, message: string) => new RpcFailure('rejected', message, { reason })
+const unavailable = () => reject('provider_unknown', 'Agent provider is unavailable')
+
+function ack<T>(outcome: CommandOutcome) {
+  if (outcome.status === 'rejected') throw reject(outcome.code, outcome.message)
+  // method() validates the persisted receipt against the command's result schema.
+  return { position: outcome.position, ...(outcome.result as T) }
+}
+
+function history(storage: CoreStorage, sessionId: string, limit: number, before?: number) {
+  const rows = storage.listWhere(
+    AGENT_ITEMS_COLLECTION,
+    { sessionId },
+    {
+      orderBy: 'seq',
+      direction: 'desc',
+      limit: limit + 1,
+      ...(before === undefined ? {} : { after: before }),
+    },
+  )
+  const items = rows.slice(0, limit).reverse().map((row) => AgentItem.parse(row))
+  return { items, hasMore: rows.length > limit }
+}
+
+export function agentMethods(
+  core: EventCore,
+  storage: CoreStorage,
+  provider: AgentProvider | undefined,
+): MethodHandler[] {
+  return [
+    method(createAgentSession, ({ commandId, input }, { session }) => {
+      const type = AGENT_COMMANDS.create
+      const previous = core.findOutcome(commandId, type)
+      if (previous) return ack<{ sessionId: string }>(previous)
+      if (!provider || provider.id !== input.provider) throw unavailable()
+      if (
+        input.model != null ||
+        input.effort != null ||
+        (input.permissionMode !== undefined && input.permissionMode !== 'read-only')
+      )
+        throw reject('mode_unsupported', 'Only the default read-only mode is available')
+      const project = Project.safeParse(storage.get(PROJECTS_COLLECTION, input.projectId))
+      if (!project.success) throw reject('project_not_found', 'Project not found')
+      if (project.data.inspection.status !== 'ok')
+        throw reject('project_not_found', 'Project folder is not ready')
+      if (provider.id === 'codex' && !project.data.inspection.isGitRepo)
+        throw reject('project_not_found', 'Choose a Git repository for Codex')
+      const payload: CreateSessionPayload = {
+        projectId: input.projectId,
+        provider: provider.id,
+        title: input.title ?? null,
+        capabilities: readOnlyCapabilities,
+        permissionMode: 'read-only',
+        model: null,
+        effort: null,
+      }
+      const actor = { kind: 'user' as const, id: session.id }
+      return ack<{ sessionId: string }>(core.execute({ id: commandId, type, payload, actor }))
+    }),
+    method(sendAgentMessage, ({ commandId, input }, { session }) => {
+      type Sent = { messageId: string; delivery: MessageDelivery }
+      const type = AGENT_COMMANDS.send
+      const previous = core.findOutcome(commandId, type)
+      if (previous) return ack<Sent>(previous)
+      const row = storage.get(AGENT_SESSIONS_COLLECTION, input.sessionId)
+      if (!row) throw reject('session_not_found', 'Session not found')
+      const agent = AgentSession.parse(row)
+      if (!provider || provider.id !== agent.provider) throw unavailable()
+      if (!storage.get(PROJECTS_COLLECTION, agent.projectId))
+        throw reject('project_not_found', 'Project not found')
+      if (input.mode !== 'turn' || agent.requested.permissionMode !== 'read-only')
+        throw reject('mode_unsupported', 'Only individual read-only turns are available')
+      if (agent.activeTurnId) throw reject('session_busy', 'A turn is running')
+      if (!input.text.trim()) throw new RpcFailure('bad_request', 'Enter a message')
+      const actor = { kind: 'user' as const, id: session.id }
+      return ack<Sent>(core.execute({ id: commandId, type, payload: input, actor }))
+    }),
+    method(listAgentHistory, ({ sessionId, limit, beforeSeq }) =>
+      history(storage, sessionId, limit, beforeSeq),
+    ),
+  ]
+}
+
+export function agentTopics(storage: CoreStorage): TopicHandler[] {
+  return [
+    collectionTopic(agentSessionsTopic, {
+      list: () => storage.list(AGENT_SESSIONS_COLLECTION).map((row) => AgentSession.parse(row)),
+    }),
+    collectionQueryTopic(agentTranscriptTopic, {
+      page: ({ sessionId }) => history(storage, sessionId, 100),
+    }),
+  ]
+}

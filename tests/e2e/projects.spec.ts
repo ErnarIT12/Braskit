@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -95,6 +96,45 @@ test('a project is added, renamed and removed, and the list survives a restart',
     const empty = fourth.page.getByTestId('panel-projects')
     await expect(empty.getByTestId('projects-empty')).toBeVisible()
     await expect(empty.locator(ROW)).toHaveCount(0)
+    expect(run.errors).toEqual([])
+  } finally {
+    await run.dispose()
+    await rm(folder, { recursive: true, force: true, maxRetries: 10 })
+  }
+})
+
+test('an inspected Git project can open the agent task composer', async () => {
+  const run = createRun()
+  const folder = await mkdtemp(join(tmpdir(), 'braskit-e2e-agent-'))
+  try {
+    await run.init()
+    execFileSync('git', ['init', '--quiet', folder], { stdio: 'ignore' })
+    const { app, page } = await run.launch()
+    const text = await texts(page)
+    const projects = page.getByTestId('panel-projects')
+    await chooseFolder(app, folder)
+    await projects
+      .getByRole('button', { name: text('panel.projects.add') })
+      .first()
+      .click()
+    await expect(projects.locator(ROW_OK)).toHaveCount(1)
+
+    await page
+      .getByTestId('panel-welcome')
+      .getByRole('button', { name: text('panel.agent.open') })
+      .click()
+    const agent = page.getByTestId('panel-agent')
+    await expect(agent).toBeVisible()
+    await agent
+      .getByRole('combobox', { name: text('panel.agent.project') })
+      .selectOption({ index: 1 })
+    const send = agent.getByRole('button', { name: text('panel.agent.send') })
+    await expect(send).toBeDisabled()
+    await agent
+      .getByRole('textbox', { name: text('panel.agent.task') })
+      .fill('Summarize the files in this project.')
+    // Exercise the desktop entry point without invoking a provider or using an account.
+    await expect(send).toBeEnabled()
     expect(run.errors).toEqual([])
   } finally {
     await run.dispose()
