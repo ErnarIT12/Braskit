@@ -288,7 +288,7 @@ test('asks the runtime to stop and waits for confirmation before releasing the t
   expect(effects.at(-1)).toEqual({
     type: 'agent.stop',
     lane: 'agent:' + sessionId,
-    payload: { sessionId },
+    payload: { sessionId, stopId: expect.any(String) },
   })
   expect(session(sessionId)).toMatchObject({ status: 'interrupting', activeTurnId: uuid(50) })
 })

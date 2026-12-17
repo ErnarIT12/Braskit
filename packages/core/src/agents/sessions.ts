@@ -34,7 +34,7 @@ export const AGENT_EFFECTS = {
   stop: 'agent.stop',
 } as const
 
-export type StopPayload = { sessionId: string }
+export type StopPayload = { sessionId: string; stopId?: string }
 // Only what the command asked to change: a field that is absent keeps what the provider has.
 export type ConfigurePayload = z.infer<typeof configurePayload>
 
@@ -123,12 +123,16 @@ export const sessionCommands: Record<string, CommandSpec> = {
       effects: [agentEffect(AGENT_EFFECTS.stop, input)],
     })),
   ),
-  [AGENT_COMMANDS.stop]: command(sessionPayload, (input, { read }) =>
-    withSession(read, input.sessionId, () => ({
-      kind: 'accept',
-      events: [agentEvent('agent.stop_requested', input)],
-      effects: [agentEffect(AGENT_EFFECTS.stop, input)],
-    })),
+  [AGENT_COMMANDS.stop]: command(sessionPayload, (input, { read, newId }) =>
+    withSession(read, input.sessionId, (session) => {
+      if (session.stopPending) return { kind: 'accept', events: [] }
+      const payload = { ...input, stopId: newId() }
+      return {
+        kind: 'accept',
+        events: [agentEvent('agent.stop_requested', payload)],
+        effects: [agentEffect(AGENT_EFFECTS.stop, payload)],
+      }
+    }),
   ),
   [AGENT_COMMANDS.configure]: command(configurePayload, (input, { read }) =>
     withSession(read, input.sessionId, (session) => {

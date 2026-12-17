@@ -63,12 +63,14 @@ export const Observation = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('request_opened'),
+    turnId: TurnId,
     requestId: RequestId,
     itemId: ItemId,
     body: AgentRequestBody,
   }),
   z.object({
     type: z.literal('request_closed'),
+    turnId: TurnId,
     requestId: RequestId,
     status: AgentEvents['agent.request_closed'].data.shape.status,
   }),
@@ -91,12 +93,15 @@ export const Observation = z.discriminatedUnion('type', [
   z.object({ type: z.literal('config_applied'), applied: AppliedConfig.partial() }),
   z.object({
     type: z.literal('failed'),
+    turnId: TurnId,
     code: sessionFailed.code,
     message: sessionFailed.message,
     retryable: sessionFailed.retryable,
   }),
   z.object({
     type: z.literal('stopped'),
+    turnId: TurnId.nullable(),
+    stopId: z.uuid().optional(),
     reason: AgentEvents['agent.session_stopped'].data.shape.reason,
   }),
 ])
@@ -307,10 +312,9 @@ function decide(
       return completeTurn(read, session, turnId, completion, newId)
     }
     case 'request_opened': {
-      const { requestId, itemId, body } = observation
-      const turnId = session.activeTurnId
+      const { requestId, itemId, body, turnId } = observation
       if (
-        !turnId ||
+        turnId !== session.activeTurnId ||
         session.status === 'interrupting' ||
         findRequest(read, sessionId, requestId) ||
         read.get(AGENT_REQUESTS_COLLECTION, requestId) ||
@@ -336,9 +340,14 @@ function decide(
       ])
     }
     case 'request_closed': {
-      const { requestId, status } = observation
+      const { requestId, status, turnId } = observation
+      if (turnId !== session.activeTurnId) return accept()
       const request = findRequest(read, sessionId, requestId)
-      if (!request || (request.status !== 'pending' && request.status !== 'answered'))
+      if (
+        !request ||
+        request.turnId !== turnId ||
+        (request.status !== 'pending' && request.status !== 'answered')
+      )
         return accept()
       return accept([
         ...unstall(session, request.turnId),
@@ -354,16 +363,26 @@ function decide(
     case 'unstalled':
       return accept(unstall(session, observation.turnId))
     case 'failed': {
-      const { code, message, retryable } = observation
-      const turnId = session.activeTurnId
+      const { code, message, retryable, turnId } = observation
+      if (turnId !== session.activeTurnId) return accept()
       const completion = ended('failed', { code, message })
-      const close = turnId
-        ? closeTurn(read, session, turnId, completion, newId, undefined, true)
-        : []
-      const event = agentEvent('agent.session_failed', { sessionId, code, message, retryable })
-      return accept([...close, event, ...pause(session)])
+      const close = closeTurn(read, session, turnId, completion, newId, undefined, true)
+      const failure = agentEvent('agent.session_failed', { sessionId, code, message, retryable })
+      return accept([...close, ...(session.stopPending ? [] : [failure]), ...pause(session)])
     }
     case 'stopped': {
+      // Explicit stops outlive the active turn. Match the generated operation ID even
+      // if a completion raced with the request and cleared the active turn.
+      if (session.stopPending) {
+        if (observation.stopId === undefined || observation.stopId !== session.stopId)
+          return accept()
+      } else if (
+        observation.stopId !== undefined ||
+        observation.turnId === null ||
+        observation.turnId !== session.activeTurnId
+      ) {
+        return accept()
+      }
       const turnId = session.activeTurnId
       return accept([
         ...(turnId ? closeTurn(read, session, turnId, ended('interrupted'), newId) : []),
