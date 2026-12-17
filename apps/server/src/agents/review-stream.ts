@@ -59,7 +59,22 @@ function reviewEvents(onTextDelta?: (text: string) => void) {
 
     if (data.type === 'response.in_progress' || data.type === 'response.completed') {
       if (!record(data.response) || data.response.id !== responseId) throw failure()
-      return data.type === 'response.completed' ? data.response : undefined
+      if (data.type === 'response.in_progress') return
+      const { status, output } = data.response
+      if (status !== 'completed' || !Array.isArray(output) || output.length !== items.size)
+        throw failure()
+      for (const [index, observed] of items) {
+        const final = output[index] as unknown
+        if (
+          !observed.done ||
+          observed.parts.size ||
+          !record(final) ||
+          final.id !== observed.id ||
+          final.type !== observed.type
+        )
+          throw failure()
+      }
+      return data.response
     }
 
     // Failures, refusals, unsupported tool events and unknown events are not text.
@@ -76,7 +91,14 @@ function reviewEvents(onTextDelta?: (text: string) => void) {
       )
         throw failure()
       if (data.type === 'response.output_item.done') {
-        if (!item || item.done || item.id !== value.id || item.type !== value.type) throw failure()
+        if (
+          !item ||
+          item.done ||
+          item.parts.size ||
+          item.id !== value.id ||
+          item.type !== value.type
+        )
+          throw failure()
         item.done = true
       } else {
         if (item || [...items.values()].some(({ id }) => id === value.id)) throw failure()

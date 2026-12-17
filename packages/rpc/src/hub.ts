@@ -84,7 +84,7 @@ export function createHub(options: {
     publishLive(name: string, key: string, patch: unknown) {
       for (const deliver of liveSinks) deliver(name, key, patch)
     },
-    connect(ctx: CallContext, send: (m: RpcServerMessage) => void) {
+    connect(ctx: CallContext, send: (m: RpcServerMessage, livePreview?: boolean) => void) {
       const subs = new Map<number, Subscription>()
       function end(sub: number, cause: unknown) {
         subs.delete(sub)
@@ -113,7 +113,7 @@ export function createHub(options: {
           )
             continue
           try {
-            send({ type: 'live', sub, data: subscription.patch(patch) })
+            send({ type: 'live', sub, data: subscription.patch(patch) }, true)
           } catch (cause) {
             end(sub, cause)
           }
@@ -147,7 +147,7 @@ export function createHub(options: {
               // belong to that snapshot, not to a live message ahead of it.
               const data = subscription.snapshot()
               subs.set(sub, subscription)
-              send({ type: 'snapshot', seq: position, sub, data })
+              send({ type: 'snapshot', seq: position, sub, data }, true)
               return
             }
             subs.set(sub, subscription)

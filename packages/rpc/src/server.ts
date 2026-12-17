@@ -72,17 +72,14 @@ export function createRpcServer(options: {
           options.logger?.warn('RPC close failed', { cause })
         }
       }
-      function send(message: RpcServerMessage) {
+      function send(message: RpcServerMessage, livePreview = false) {
         if (!open) return
         // Outside the try: a value that cannot be serialized is the handler's failure,
         // reported by the caller. Only the transport costs the connection.
         const text = JSON.stringify(message)
         // Preview updates are never queued indefinitely for a slow reader. A new
         // connection can take a current live snapshot instead of replaying text.
-        if (
-          message.type === 'live' &&
-          (connection.bufferedAmount?.() ?? 0) + text.length * 3 > 512 * 1024
-        ) {
+        if (livePreview && (connection.bufferedAmount?.() ?? 0) + text.length * 3 > 512 * 1024) {
           close()
           closeConnection(WS_CLOSE_SLOW_CONSUMER, 'Slow live consumer')
           return
