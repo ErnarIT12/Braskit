@@ -128,6 +128,7 @@ test('does not advance queued work when a completion races with a stop', () => {
   const t = setup()
   t.send(1)
   t.send(2, 'queue')
+  const turnId = t.activeTurn()
   t.run('agent.session.stop', { sessionId: t.sessionId })
   t.end()
   expect(t.session()).toMatchObject({
@@ -136,6 +137,9 @@ test('does not advance queued work when a completion races with a stop', () => {
     stopPending: true,
   })
   expect(t.turnEnds()).toMatchObject([{ outcome: 'interrupted' }])
+  expect(t.run('agent.turn.retry', { sessionId: t.sessionId, turnId })).toMatchObject({
+    code: 'session_busy',
+  })
   expect(t.effects.map((effect) => effect.type)).toEqual(['agent.deliver', 'agent.stop'])
   t.observe({ type: 'stopped', reason: 'user' })
   expect(t.session()).toMatchObject({ status: 'idle', queue: { paused: true, count: 1 } })

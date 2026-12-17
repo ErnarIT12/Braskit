@@ -181,6 +181,7 @@ export const queueCommands: Record<string, CommandSpec> = {
     withSession(ctx.read, input.sessionId, (session) => {
       const { read, newId, now } = ctx
       const { sessionId, turnId } = input
+      if (session.stopPending) return reject('session_busy', 'The session is stopping')
       const rows = read.listWhere(AGENT_ITEMS_COLLECTION, { sessionId, turnId })
       const items = rows.map((row) => AgentItem.parse(row)).sort((a, b) => a.seq - b.seq)
       const first = items.find((item) => item.kind === 'user_message' && item.mode !== 'steer')
