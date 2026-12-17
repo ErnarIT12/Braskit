@@ -415,7 +415,7 @@ test('compares only a successful durable reply and clears the local original', a
     }),
   )
   const original = () => screen.getByRole('textbox', { name: 'Original text' })
-  const action = () => screen.getByRole('button', { name: 'Compare', exact: true })
+  const action = () => screen.getByRole('button', { name: /^Compare$/ })
   const dispatchCount = dispatch.mock.calls.length
   const subscriptionCount = subscribe.mock.calls.length
   await user.click(compareButton()!)
@@ -434,7 +434,7 @@ test('compares only a successful durable reply and clears the local original', a
   await user.type(original(), reply)
   await user.click(action())
   expect(screen.getByText('No line changes.')).not.toBeNull()
-  await user.click(screen.getByRole('button', { name: 'Close', exact: true }))
+  await user.click(screen.getByRole('button', { name: /^Close$/ }))
   await user.click(compareButton()!)
   expect((original() as HTMLTextAreaElement).value).toBe('')
   expect(screen.queryByText('No line changes.')).toBeNull()
