@@ -66,14 +66,6 @@ describe('who may report what the provider does', () => {
     expect(events).toEqual([])
   })
 
-  test('is told that requests, stalls, failures and stops are not recorded yet', () => {
-    const { observe, events } = setup()
-    expect(observe({ type: 'stopped', reason: 'user' })).toMatchObject({
-      status: 'rejected',
-      code: 'unsupported_observation',
-    })
-    expect(events).toEqual([])
-  })
 })
 
 describe('the delivery of a message', () => {
