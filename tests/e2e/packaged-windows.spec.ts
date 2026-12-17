@@ -65,6 +65,9 @@ test('staged Windows desktop opens a Git project and the Agent panel with its bu
 
     // Packaged Windows is still not an approved Git executable/ACL boundary.
     if (!(await page.getByTestId('panel-worktrees').isVisible())) {
+      // The Agent and Welcome panels can be tabs in the same dock.
+      if (!(await welcome.isVisible()))
+        await page.locator('.dv-tab').filter({ hasText: 'Welcome' }).click()
       await welcome.getByRole('button', { name: 'Review worktrees' }).click()
     }
     await expect(page.getByTestId('worktree-unavailable')).toBeVisible()
