@@ -123,3 +123,22 @@ test('stopping interrupts a turn without automatically advancing the queue', () 
   expect(t.item(2).delivery).toBe('queued')
   expect(t.effects).toHaveLength(1)
 })
+
+test('does not advance queued work when a completion races with a stop', () => {
+  const t = setup()
+  t.send(1)
+  t.send(2, 'queue')
+  t.run('agent.session.stop', { sessionId: t.sessionId })
+  t.end()
+  expect(t.session()).toMatchObject({
+    status: 'interrupting',
+    activeTurnId: null,
+    stopPending: true,
+  })
+  expect(t.turnEnds()).toMatchObject([{ outcome: 'interrupted' }])
+  expect(t.effects.map((effect) => effect.type)).toEqual(['agent.deliver', 'agent.stop'])
+  t.observe({ type: 'stopped', reason: 'user' })
+  expect(t.session()).toMatchObject({ status: 'idle', queue: { paused: true, count: 1 } })
+  expect(t.session().stopPending).toBeUndefined()
+  expect(t.item(2).delivery).toBe('queued')
+})
