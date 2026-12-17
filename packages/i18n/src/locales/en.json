@@ -127,6 +127,22 @@
       "none": "None",
       "reconnect": "Reconnect"
     },
+    "worktrees": {
+      "title": "Worktrees",
+      "open": "Review worktrees",
+      "disclosure": "Attach an existing linked Git worktree. Refresh shows staged changes against its HEAD only. Unstaged changes and submodules are excluded.",
+      "project": "Parent Git project",
+      "selection": "Attached worktree",
+      "choose": "Choose a folder",
+      "attach": "Attach existing worktree…",
+      "refresh": "Refresh staged diff",
+      "desktop": "Use the desktop app to choose a local folder.",
+      "unavailable": "Worktree review requires a verified system Git on Linux. No Git command was run.",
+      "invalid": "Choose a linked worktree that belongs to this project and still exists.",
+      "already": "This worktree is already attached.",
+      "diffUnavailable": "Could not read a bounded staged diff. Check the worktree or stage fewer changes.",
+      "empty": "No staged text changes."
+    },
     "projects": {
       "title": "Projects",
       "loading": "Loading projects…",

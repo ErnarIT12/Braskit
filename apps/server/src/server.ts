@@ -25,6 +25,7 @@ import {
   createEffectWorker,
   createEventCore,
   projectsModule,
+  worktreesModule,
 } from '@braskit/core'
 import { createRpcServer, type RpcConnection } from '@braskit/rpc'
 import { createApp } from './http.ts'
@@ -38,6 +39,7 @@ import type { AgentProvider } from './agents/provider.ts'
 import { agentMethods, agentTopics } from './agents/rpc.ts'
 import { inspectProjectHandler } from './projects/inspect.ts'
 import { projectMethods, projectTopics } from './projects/rpc.ts'
+import { worktreeMethods, worktreeTopics } from './worktrees/rpc.ts'
 
 // How long a client has to answer the close frame before its connection is dropped.
 const CLOSE_GRACE_MS = 500
@@ -121,7 +123,7 @@ async function serve(
   const storage = createSqliteStorage(state.db)
   const core = createEventCore({
     storage,
-    modules: [projectsModule, agentsModule],
+    modules: [projectsModule, agentsModule, worktreesModule],
     clock,
     newId: randomUUID,
     ...logging,
@@ -139,8 +141,12 @@ async function serve(
     ...logging,
   })
   const rpc = createRpcServer({
-    methods: [...projectMethods(core), ...agentMethods(core, storage, options.agentProvider)],
-    topics: [...projectTopics(storage), ...agentTopics(storage)],
+    methods: [
+      ...projectMethods(core),
+      ...agentMethods(core, storage, options.agentProvider),
+      ...worktreeMethods(core, storage),
+    ],
+    topics: [...projectTopics(storage), ...agentTopics(storage), ...worktreeTopics(storage)],
     position: () => core.position(),
     ...logging,
   })
