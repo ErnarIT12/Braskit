@@ -13,19 +13,32 @@ export async function launchAgentFixture(home: string) {
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
   })
   const exited = once(child, 'close')
-  const ready = await Promise.race([
-    once(child, 'message').then((args) => args[0] as unknown),
-    exited.then(() => null),
-  ])
-  if (ready !== 'ready') throw new Error('Agent fixture did not start')
+  let ready: unknown
+  try {
+    ready = await Promise.race([
+      once(child, 'message', { signal: AbortSignal.timeout(12_000) }).then(
+        (args) => args[0] as unknown,
+      ),
+      exited.then(() => null),
+    ])
+  } catch (error) {
+    child.kill()
+    throw new Error('Agent fixture readiness timed out', { cause: error })
+  }
+  if (ready !== 'ready') throw new Error('Agent fixture exited before readiness')
   return {
     release(outcome: 'complete' | 'fail') {
       child.send(outcome)
     },
     async close() {
-      if (child.connected) child.disconnect()
-      const [code] = await exited
-      if (code !== 0) throw new Error('Agent fixture failed to stop cleanly')
+      if (child.connected) child.send('shutdown')
+      const deadline = setTimeout(() => child.kill(), 5_000)
+      try {
+        const [code] = await exited
+        if (code !== 0) throw new Error('Agent fixture failed to stop cleanly')
+      } finally {
+        clearTimeout(deadline)
+      }
     },
   }
 }
