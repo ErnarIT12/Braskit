@@ -10,7 +10,6 @@ jobs:
     timeout-minutes: 25
     env:
       BRASKIT_SOURCE_SHA: 8da60271ba6556a06fbd12f53c56cbb8995e6250
-      BRASKIT_STAGED_WINDOWS: ${{ runner.temp }}\Braskit Desktop
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -30,12 +29,17 @@ jobs:
       - run: pnpm --filter @braskit/web build
       - run: pnpm --filter @braskit/desktop build
       - name: Stage the reviewed Windows x64 layout
+        env:
+          BRASKIT_STAGED_WINDOWS: ${{ runner.temp }}\Braskit Desktop
         run: pnpm --filter @braskit/desktop stage:windows "$env:BRASKIT_STAGED_WINDOWS"
       - name: Run the reviewed packaged Electron smoke
+        env:
+          BRASKIT_STAGED_WINDOWS: ${{ runner.temp }}\Braskit Desktop
         run: pnpm --filter @braskit/e2e exec playwright test packaged-windows.spec.ts
       - name: Verify, archive and encrypt the tested layout
         id: archive
         env:
+          BRASKIT_STAGED_WINDOWS: ${{ runner.temp }}\Braskit Desktop
           PREVIEW_AGE_PUBLIC_RECIPIENT: age1pq1vc4tgg8g5d6f09kpkjfrnryfdjfvd25nslhrewhjxucekk9rl8fq55y2q93n48hydxp9aj58deue3wt4evfap2azwqy3csslh2atvcerpsdhgqrsr2xg3yczat6yj0h43v2vsxdmqqj6tv4je35uay2990ar5q5dey3tuf2pllg2pftnvfy2s4x2rvep3z9ezjm552y4wzmltxdckvlprvjlw5eqpmgun7cc0jc99wsrcg6agt2rv08mjga8tvga3sm7z4elcwevgcym48gvzyw8ysmn5smead2re52svf2vqaeyjv9y455ggjsy9xk88wy7zewzny4uswc0lv5u2wcteu922pp2ap2v9a4z7wgh485jzcg3yczuul8ne6u0vyf52geys0j2vkz5lxasr6mna5n26sc62tu6c3ddj5jrczt9wrmh9jz5nde45xrz56s0f6eyu4ds4swfr62tq3kgrdx47eth8z9z3e4fn0ay4g8d0pkgcap203atnr5vk6kcqgdxj2red5u3nnjvgjn6enh4gjppxhp5hzs20sj9vu98snxekyvyjecmrd38yv966pctq4gwg09ns64njwa974kz4sx84k78p060ff367zq4geftvafptr54kuvsjguq4zdwklzkdm2pjulj43ley5x9ge5uz4rezkayf46jgh6j5js9s67plhjrczj3pkhvfym6v55qxj2wmfsup4mu9vzgkcuxceqfluyfsrdr4s5800zmxf2jpvg7tsatm66jryl6skzpjm7ssyc64vsrkjcqplwespguz5cwsurllkqp92tkejvtww382seggvgyuwmnnxrvk6h4y6hfsyr3x39zwqw0pdmqujt5jpp3gd0ygs2l9dm4zmetw0nx9xzd5axqf36spgmtfctmax6yjysnzqpukuptxfcz7jrqqynehxrxs0cdqmyccwagavecjceyj7z9xtefyjpr65q5u3u8hyasv24agp5w9nxguwu53ye3dv04ey68gxfwayaxd9tq45mny4mu5j5nxtv8j5e3w5tct52nau7tcx7gf2lnpry8xhyp72w2lm5mc7cu4x5jrfc95jf0el4mscv68jgev8zwv9yt2asr5c2fm6968rhg5zfs7xyjdsxwgpne7uzuyepr3skhdgr5x39fhp6kjs02fg8cskq8dvjfe7ypgrtz2pvxve0frzg4mqw08qu2m2963gvvy2yvqqszu7frgfdwgaykpvfrjnrjt0f80p2r9su2l8f3wtvgrwm7esdd74slq9f3w0e9cvye2nmz2xdn5aaghp62k9gz7vmt89eh2xl7u763mdcqpdrkhy8ev84x257rfqv8has3anvvkhey8fcxsq2hnp23edajtddqv6rkxp8khq2aegtdecslad2jy9zp3flrpw38zveazxgzygum853kdtrxpsyjqdr5t4rjh8ng6z3spuwkqdva92mcg0yrfuje5zreypux5fgxm337nnrqvqnqwt2u3ml4wjvy0qkadgcts6gy3am8hu0xcalwgatlq0xr62uh5wxx25rwd2lcrnq9qw7vd6unpnrq8sga8rewhjkcnye3dpwzk0v4z9yrdd3ayj57du2k0afp3963nj55g6l55hx0x4vvg79kcv74z3gdqrpyqg2clq94fk4c55m3wln3kxyms6zp56wpuxe9y0f6gnfkdv6kke7awccanmfgwgxu88xswjag93gh7aav08et7azhh5unwzyfl9nftsqusnnfgfqt00rgpputd8qv6yjvw3q9tve3jskpjuklcfclnf9zj9ux6lp8d3kkfgxn0pd4sjvxxelzf0x3ck34sr7ur46py8jltfjva64ggcdeh5tyre5lz8uj2rf4tx3kdfeghcafq8vq9wn2znhchnaccw4cpzqxanp2clgdwcsfakt5
         run: |
           $ErrorActionPreference = 'Stop'
