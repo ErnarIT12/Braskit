@@ -1,0 +1,346 @@
+name: Private Windows preview transport
+on:
+  push:
+    branches: [dot/private-windows-preview-8a68705]
+permissions:
+  contents: read
+jobs:
+  build-verify-encrypt:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      BRASKIT_SOURCE_SHA: 8a6870541ca1cdeba3420f14013b9fde86d99cbe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8a6870541ca1cdeba3420f14013b9fde86d99cbe
+          persist-credentials: false
+      - name: Verify exact source commit
+        run: |
+          $head = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -ne $env:BRASKIT_SOURCE_SHA) { throw 'Unexpected source revision' }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @braskit/e2e exec install-electron
+      - run: pnpm --filter @braskit/web build
+      - run: pnpm --filter @braskit/desktop build
+      - name: Stage the reviewed Windows x64 layout
+        env:
+          BRASKIT_STAGED_WINDOWS: ${{ runner.temp }}\Braskit Desktop
+        run: pnpm --filter @braskit/desktop stage:windows "$env:BRASKIT_STAGED_WINDOWS"
+      - name: Run the reviewed packaged Electron smoke
+        env:
+          BRASKIT_STAGED_WINDOWS: ${{ runner.temp }}\Braskit Desktop
+        run: pnpm --filter @braskit/e2e exec playwright test packaged-windows.spec.ts
+      - name: Verify, archive and encrypt the tested layout
+        id: archive
+        env:
+          BRASKIT_STAGED_WINDOWS: ${{ runner.temp }}\Braskit Desktop
+          PREVIEW_AGE_PUBLIC_RECIPIENT: age1pq15zdz8rlm2pa6s37hajjk94nenwgqz28jes25e2wvcdjvv3n7ley39uu69z9jztxfv5u3af5wfsex5cnq3qgfhyd75qrqlspahvp3nxf2yp3a3z3jm9dj27guzzqj6ysrkjhpz72cyfsufgqxglj8vdsrzruevvvuqnpx04zsracvyulsck7fy9nqfgzjw7grl5zru9w4ywjkz4zdjk7528y7cxpg7q9pp0x0s5jwk7heje3t6ng8kzutkyqvqyx928rfx44tulj496dcqydfy7pwzf66r0xw3teg093e4es44ysqu0zrv7u9fj3k38gpv9efdv29gcyjjagz70e3mvl62qmhf80ag7npeytulxjspaghcrdak49q5x33rs7fmtdyc2tpnkwdznjf3de9kdadl8q86wu25472jd4rgzgpq72s8tdxlkxnjzgtslaxc2lygqqjn33jnd9p33gdvc0vxcyqef3mq8mcxx7rden650g64zjpr7c4fd2t9y3e3a3q8wgefvgp9vg5t8vjx4ghst7tx0mcu47swep6xrmpfq4nysm7zkh7k6vaxwzy85vnv0ct8wn3fd6f5ku64j3yme7g9rm9hx75yaj9vg3emx50qnw892ptclq28zfnm9llljnew9jutq8vs7wapwuwzfsdyx97v6agrs9tfr92h0zmvc4d9jt83d66atjvfkd65j65uqr5nce527544t6p5ldhy7rwdya5hpdvxgkvqq0c082l0sgz5qcea4935ne32zr2k5h6qhju3peqcajkd7r86zfz3dskz3j9uvfrufjck76eq9n3jqaghqfr3fdghx9q7fpvn92t5rx8cc66pzpwfj2zupzmsjnzkqpy9x7m4w54kusqqy462my8cayp2qwasx0zzj2x6ur44qassu3h32j2q5stlsfh44zzuykfqwhnd336q0pgjnqne8wqup85d86m9dpdcdy3n7dhpe7q8qf6zez2tdfdsse09u2ny7wxuznf8rcytgtmg4ls0ffvx3eulsjpewpsdt7vqdk0nwy69wjuktgjzwhgjxtxvaf466kyleg6hy5924kmnqrwv2gg95t0wz5vyfyqcw6l2kgsedj0juv2uqa3pc52gnrqvdfze3nnaudz9hdtka0gvn23z37ywk3rnrrze9q8y486zg27sttd5ep0ugz2zvk2kstprkr5t0a6nznxmzzwh833xvqqpde4qfaaxgxekaua46gfak6c3f89jmjtqyettaqdynnvgag5slvh4re8mv6nacne95fjv8qkd3s0xp0pu29vzg3qndey6z62r60xf3s0v9ct0udtltqqwatv3387pgjucapfmsctzmur57kx57egdpk6lx3jre4vj7e52ljy5dyns0qy2y0mcdnvq4p8fc6fxnj6pwx2ppvj2tq59nts8vvghaypxlvp7gepkaxq66rszxsccvzd2d96wguuscmhqp2m0fvng6azwj7qctqz3ft88tyme6c3gkcgtne36zdtep93zwzxz8dv3p76vnz3394qnwpzqg28ksn4w6yn5tqz69tfu2zg7dgtzrwhd8x3v3yxh94stfaqvtutlfqmxe22wyuth9vpz8pg2r45w09szdwawaeumtqdscecrqw9w09vyshwxafjuezwudmf6kdt4gnnfuhf02xt5pv2smqh6le5fqtm3mtj5zsp54n4hpqvyxs5tfa6hmsy8j03yj67p7psv5fj0ks6plraj28gs92ntcu7kxffe422gp90zle72v5ctdslz9axqnu6v9glj9yakqkv3k79gnjkdv0e90p9cfjdsaa8t8wec3ptthflv3wcqauq4zm60ar5q2yz87aglz90r5ez8uzgsqyvwmg9xmfv2j786fz5w34wsasz8372u3rsw4ref0qhrtyt4h4mtyx7dayz
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $stage = $env:BRASKIT_STAGED_WINDOWS
+          $transport = Join-Path $env:RUNNER_TEMP 'braskit-private-transport'
+          $null = New-Item -ItemType Directory -Path $transport
+          $plain = Join-Path $transport 'Braskit-Windows-x64-preview-8a68705.zip'
+          $cipher = Join-Path $transport 'preview.zip.age'
+          $toolZip = Join-Path $transport 'age-windows.zip'
+          $toolDir = Join-Path $transport 'age-tool'
+          try {
+            foreach ($entry in @('Braskit.exe', 'resources\runtime\node.exe', 'resources\server\main.mjs', 'resources\web\index.html')) {
+              if (!(Test-Path -LiteralPath (Join-Path $stage $entry) -PathType Leaf)) { throw 'Packaged runtime file missing' }
+            }
+            foreach ($entry in (Get-ChildItem -LiteralPath $stage -Force -Recurse)) {
+              if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                  $entry.Name -match '^(\.git|\.env($|\.)|\.npmrc|server\.json|\.braskit-home)$|\.(pfx|pem|key|sqlite[0-9]*)(-|$)') {
+                throw 'Unexpected link, key, or private state in staged layout'
+              }
+            }
+            Invoke-WebRequest 'https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-windows-amd64.zip' -OutFile $toolZip -TimeoutSec 90
+            $toolHash = (Get-FileHash -LiteralPath $toolZip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($toolHash -ne '127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f') { throw 'Pinned Windows age archive digest mismatch' }
+            Expand-Archive -LiteralPath $toolZip -DestinationPath $toolDir
+            $age = @(Get-ChildItem -LiteralPath $toolDir -Filter age.exe -File -Recurse)
+            if ($age.Count -ne 1) { throw 'Pinned Windows age executable missing or ambiguous' }
+            $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+            & $tar -a -cf $plain -C $stage .
+            if ($LASTEXITCODE -ne 0) { throw 'Could not archive the tested layout' }
+            $plainSize = (Get-Item -LiteralPath $plain).Length
+            if ($plainSize -le 0 -or $plainSize -ge 384MB) { throw 'Preview size exceeds private transport bound' }
+            $plainHash = (Get-FileHash -LiteralPath $plain -Algorithm SHA256).Hash.ToLowerInvariant()
+            & ($age[0].FullName) --encrypt --recipient $env:PREVIEW_AGE_PUBLIC_RECIPIENT --output $cipher $plain
+            if ($LASTEXITCODE -ne 0) { throw 'Encryption failed; no artifact was published' }
+            $cipherHash = (Get-FileHash -LiteralPath $cipher -Algorithm SHA256).Hash.ToLowerInvariant()
+            $cipherSize = (Get-Item -LiteralPath $cipher).Length
+            $sourceStream = [System.IO.File]::OpenRead($cipher)
+            $parts = 0
+            try {
+              $buffer = [byte[]]::new(16MB)
+              while ($sourceStream.Position -lt $sourceStream.Length) {
+                if ($parts -ge 24) { throw 'Too many encrypted parts' }
+                $count = 0
+                while ($count -lt $buffer.Length) {
+                  $read = $sourceStream.Read($buffer, $count, $buffer.Length - $count)
+                  if ($read -eq 0) { break }
+                  $count += $read
+                }
+                if ($count -eq 0) { throw 'Unexpected ciphertext EOF' }
+                $part = Join-Path $transport ('preview.age.part-{0:D2}' -f $parts)
+                $partStream = [System.IO.File]::Open($part, [System.IO.FileMode]::CreateNew)
+                try { $partStream.Write($buffer, 0, $count) } finally { $partStream.Dispose() }
+                $parts++
+              }
+            } finally {
+              $sourceStream.Dispose()
+            }
+            if ($parts -eq 0) { throw 'No ciphertext parts were created' }
+            "parts=$parts" >> $env:GITHUB_OUTPUT
+            Write-Output "BRASKIT_PREVIEW_MANIFEST source=$env:BRASKIT_SOURCE_SHA zipBytes=$plainSize zipSha256=$plainHash cipherBytes=$cipherSize cipherSha256=$cipherHash parts=$parts"
+          } finally {
+            Remove-Item -LiteralPath $plain,$cipher -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Transfer encrypted part 00
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 0 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-00
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-00
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 01
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 1 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-01
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-01
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 02
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 2 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-02
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-02
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 03
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 3 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-03
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-03
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 04
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 4 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-04
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-04
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 05
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 5 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-05
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-05
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 06
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 6 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-06
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-06
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 07
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 7 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-07
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-07
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 08
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 8 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-08
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-08
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 09
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 9 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-09
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-09
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 10
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 10 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-10
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-10
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 11
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 11 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-11
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-11
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 12
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 12 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-12
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-12
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 13
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 13 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-13
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-13
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 14
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 14 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-14
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-14
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 15
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 15 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-15
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-15
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 16
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 16 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-16
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-16
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 17
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 17 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-17
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-17
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 18
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 18 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-18
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-18
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 19
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 19 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-19
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-19
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 20
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 20 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-20
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-20
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 21
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 21 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-21
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-21
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 22
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 22 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-22
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-22
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Transfer encrypted part 23
+        if: ${{ success() && fromJSON(steps.archive.outputs.parts) > 23 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: braskit-preview-age-23
+          path: ${{ runner.temp }}/braskit-private-transport/preview.age.part-23
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
