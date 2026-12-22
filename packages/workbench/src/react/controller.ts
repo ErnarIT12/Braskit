@@ -94,6 +94,9 @@ export function createWorkbenchController(
   // The layout whose windows are opening, complete: while they open, dockview's own
   // serialization lacks the ones that are not open yet.
   let heldLayout: SerializedDockview | undefined
+  // A pending window's panels do not appear in api.panels. The save timeout cannot release
+  // these reservations: a window may still open later.
+  let restoringPanelTypes: ReadonlySet<string> | undefined
   function holdSaves(dockview: SerializedDockview): void {
     holdGeneration++
     holdingSaves = true
@@ -118,6 +121,7 @@ export function createWorkbenchController(
   }
   /** Loads a layout into dockview; the saves that dockview's own changes trigger wait for its windows. */
   function loadDockview(dockview: SerializedDockview): void {
+    restoringPanelTypes = undefined
     const hasWindows = (dockview.popoutGroups?.length ?? 0) > 0
     // Dockview drops the windows of the layout it had; a layout without windows ends the wait,
     // and whoever loads it saves.
@@ -129,7 +133,20 @@ export function createWorkbenchController(
       if (hasWindows) releaseSaves(false)
       throw error
     }
-    if (hasWindows) saveOnceWindowsAreOpen()
+    if (hasWindows) {
+      const liveTypes = new Set(api.panels.map((panel) => panel.api.component))
+      const reserved = new Set(
+        Object.values(dockview.panels)
+          .map((panel) => panel.contentComponent ?? '')
+          .filter((type) => type && !liveTypes.has(type)),
+      )
+      restoringPanelTypes = reserved
+      const settled = () => {
+        if (restoringPanelTypes === reserved) restoringPanelTypes = undefined
+      }
+      api.popoutRestorationPromise.then(settled, settled)
+      saveOnceWindowsAreOpen()
+    }
   }
 
   // The windows of a page close with it, and dockview reports each of them as a change: a layout
@@ -160,6 +177,7 @@ export function createWorkbenchController(
    * still pending, and the cost is one more load.
    */
   function clearDockview(): void {
+    restoringPanelTypes = undefined
     releaseSaves(false)
     api.fromJSON({
       grid: {
@@ -331,6 +349,7 @@ export function createWorkbenchController(
     dispose() {
       if (disposed) return Promise.resolve()
       disposed = true
+      restoringPanelTypes = undefined
       layoutSubscription?.dispose()
       pageWindow?.removeEventListener('beforeunload', onBeforeUnload, { capture: true })
       deps.timers.clearTimeout(unloadTimer)
@@ -340,6 +359,7 @@ export function createWorkbenchController(
     openPalette: () => deps.ui.openPalette(),
     openSavePresetDialog: () => deps.ui.openSavePresetDialog(),
     openPanel(type, params) {
+      if (disposed) return
       const resolved = deps.registry.resolve(type, params ?? {})
       // Panels that need params cannot be opened without them, so there is nothing to do.
       if (!resolved.ok) return
@@ -349,6 +369,7 @@ export function createWorkbenchController(
           open.focus()
           return
         }
+        if (restoringPanelTypes?.has(type)) return
       }
       const reference = api.activeGroup?.activePanel
       const placement = resolved.def.defaultPlacement

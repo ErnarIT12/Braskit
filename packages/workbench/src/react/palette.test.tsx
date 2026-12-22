@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { StorageRead } from '@braskit/contracts'
 import { createI18n } from '@braskit/i18n'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
@@ -177,6 +178,65 @@ const CYRILLIC_ZE = String.fromCodePoint(0x417)
 const panelIds = () => mounted[0]?.panels.map((panel) => panel.id)
 const keydown = (init: KeyboardEventInit) =>
   new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+
+test('workbench header waits for layout restore, then opens and focuses a single panel', async () => {
+  const memory = createMemoryStorage()
+  let restore!: (layout: StorageRead) => void
+  const delayed = new Promise<StorageRead>((resolve) => {
+    restore = resolve
+  })
+  function Header() {
+    const { api } = useWorkbench()
+    return <button onClick={() => api.openPanel('server')}>Open server from header</button>
+  }
+
+  mountWorkbench({
+    defaultPresetId: 'focus',
+    header: <Header />,
+    storage: { ...memory, get: (key) => (key === 'layout.main' ? delayed : memory.get(key)) },
+  })
+  await settle()
+  expect(screen.queryByRole('button', { name: 'Open server from header' })).toBeNull()
+  expect(panelIds()).toEqual([])
+
+  await act(async () => restore({ kind: 'missing' }))
+  await settle()
+  expect(panelIds()).toEqual(['welcome'])
+  const open = screen.getByRole('button', { name: 'Open server from header' })
+  await user().click(open)
+  expect(panelIds()).toEqual(['welcome', 'server'])
+  await user().click(open)
+  expect(panelIds()).toEqual(['welcome', 'server'])
+  expect(mounted[0]?.focused.at(-1)).toBe('server')
+})
+
+test('a disposed workbench restore does not expose the current header early', async () => {
+  function setupRead() {
+    const memory = createMemoryStorage()
+    let restore!: (layout: StorageRead) => void
+    const pending = new Promise<StorageRead>((resolve) => {
+      restore = resolve
+    })
+    return {
+      storage: { ...memory, get: (key: string) => (key === 'layout.main' ? pending : memory.get(key)) },
+      restore,
+    }
+  }
+
+  const previous = setupRead()
+  const first = mountWorkbench({ storage: previous.storage, header: <p>Previous header</p> })
+  await settle()
+  first.unmount()
+
+  const current = setupRead()
+  mountWorkbench({ storage: current.storage, header: <p>Current header</p> })
+  await settle()
+  await act(async () => previous.restore({ kind: 'missing' }))
+  expect(screen.queryByText('Previous header')).toBeNull()
+  expect(screen.queryByText('Current header')).toBeNull()
+  await act(async () => current.restore({ kind: 'missing' }))
+  expect(screen.getByText('Current header')).toBeTruthy()
+})
 
 test('Ctrl+Alt+2 applies the second preset unless focus is in a text field', async () => {
   mountWorkbench()
