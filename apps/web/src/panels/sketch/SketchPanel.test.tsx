@@ -1,14 +1,18 @@
 import { createI18n, resources } from '@braskit/i18n'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { WorkbenchProjectContext } from '../../providers.tsx'
 import { SketchBoardsContext } from './context.ts'
 import { createSketchBoards } from './model.ts'
 import { sketchPanel } from './SketchPanel.tsx'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 function setup(language: 'en' | 'ru' = 'en') {
   const boards = createSketchBoards()
@@ -321,4 +325,137 @@ test('two clicks select reversed corners; a tiny replacement and a fresh scope c
   choose('alpha')
   await openSample()
   expect(screen.queryByTestId('sample-region-selected')).toBeNull()
+})
+
+// Offline generated 200×100 still PNG with solid RGB pixels; no user file or filename.
+const SOLID_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAMgAAABkCAIAAABM5OhcAAABG0lEQVR4nO3SQQkAIADAQLsZ0nw2sYRDkIMLsMfGXhOuG88L+JKxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLxAH6YDlK7VHCmAAAAABJRU5ErkJggg=='
+
+function pickPng(valid = true) {
+  const input = screen.getByLabelText('Choose local PNG…')
+  const bytes = valid
+    ? Uint8Array.from(atob(SOLID_PNG), (c) => c.charCodeAt(0))
+    : new Uint8Array(24)
+  const file = new File([bytes], 'should-not-be-displayed.png', { type: 'image/png' })
+  // jsdom has no Blob.arrayBuffer in some versions. The offline fixture supplies exact bytes.
+  Object.defineProperty(file, 'arrayBuffer', { value: () => Promise.resolve(bytes.buffer) })
+  fireEvent.change(input, { target: { files: [file] } })
+}
+
+test('loads only the chosen PNG, fits it inside the preview, and discards it on reset', async () => {
+  const { boards } = setup()
+  const image = { width: 200, height: 100, close: vi.fn() }
+  const decode = vi.fn().mockResolvedValue(image)
+  const drawImage = vi.fn()
+  const context = { drawImage, globalCompositeOperation: 'source-over' }
+  drawImage.mockImplementation(() => {
+    expect(context.globalCompositeOperation).toBe('copy')
+  })
+  vi.stubGlobal('createImageBitmap', decode)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    context as unknown as CanvasRenderingContext2D,
+  )
+
+  await openSample()
+  pickPng(false)
+  expect(await screen.findByText(/Could not preview this PNG/)).toBeTruthy()
+  expect(decode).not.toHaveBeenCalled()
+  pickPng()
+  const preview = await screen.findByRole('group', { name: 'Local PNG preview' })
+  expect(decode).toHaveBeenCalledTimes(1)
+  expect(drawImage).toHaveBeenCalledWith(image, 0, 100, 1200, 600)
+  expect(context.globalCompositeOperation).toBe('source-over')
+  expect(image.close).toHaveBeenCalledTimes(1)
+  expect(document.body.textContent).not.toContain('should-not-be-displayed.png')
+  expect(screen.queryByText('Sample screen')).toBeNull()
+
+  preview.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400)
+  fireEvent.click(preview, { clientX: 10, clientY: 30 })
+  expect(screen.getByRole('status').textContent).toBe('No area selected.')
+  fireEvent.click(preview, { clientX: 60, clientY: 60 })
+  fireEvent.click(preview, { clientX: 120, clientY: 110 })
+  expect(screen.getByRole('status').textContent).toBe('Selected area: 20 × 17 image pixels.')
+
+  pickPng(false)
+  expect(await screen.findByText(/The previous PNG stays visible/)).toBeTruthy()
+  expect(screen.getByRole('group', { name: 'Local PNG preview' })).toBe(preview)
+  expect(screen.getByRole('status').textContent).toBe('Selected area: 20 × 17 image pixels.')
+  expect(drawImage).toHaveBeenCalledTimes(1)
+
+  let complete: (bitmap: object) => void = () => {}
+  decode.mockImplementationOnce(
+    () =>
+      new Promise<object>((done) => {
+        complete = done
+      }),
+  )
+  drawImage.mockImplementationOnce(() => {
+    throw new Error('Canvas paint failed')
+  })
+  pickPng()
+  expect(await screen.findByText(/Selection is paused/)).toBeTruthy()
+  fireEvent.keyDown(preview, { key: 'Enter' })
+  fireEvent.click(preview, { clientX: 140, clientY: 110 })
+  expect(screen.getByRole('status').textContent).toBe('Selected area: 20 × 17 image pixels.')
+  const failed = { width: 200, height: 100, close: vi.fn() }
+  await act(async () => {
+    complete(failed)
+  })
+  expect(await screen.findByText(/Could not preview this PNG/)).toBeTruthy()
+  expect(screen.getByRole('status').textContent).toBe('Selected area: 20 × 17 image pixels.')
+  expect(failed.close).toHaveBeenCalledTimes(1)
+
+  const replacement = { width: 200, height: 100, close: vi.fn() }
+  decode.mockResolvedValueOnce(replacement)
+  pickPng()
+  expect(await screen.findByText(/Local PNG loaded/)).toBeTruthy()
+  expect(screen.queryByTestId('sample-region-selected')).toBeNull()
+  expect(replacement.close).toHaveBeenCalledTimes(1)
+
+  await userEvent.click(screen.getByRole('button', { name: 'Use built-in sample' }))
+  expect(screen.getByText('Sample screen')).toBeTruthy()
+  expect(screen.queryByTestId('sample-region-selected')).toBeNull()
+  expect(boards.get('alpha')).toEqual([])
+  expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Sample area preview' }))
+})
+
+test('a slow PNG never paints or changes another project after the preview remounts', async () => {
+  const { choose } = setup()
+  let resolve: (bitmap: object) => void = () => {}
+  const decode = vi.fn().mockImplementationOnce(
+    () =>
+      new Promise<object>((done) => {
+        resolve = done
+      }),
+  )
+  const drawImage = vi.fn()
+  vi.stubGlobal('createImageBitmap', decode)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage,
+  } as unknown as CanvasRenderingContext2D)
+  await openSample()
+  pickPng()
+  await waitFor(() => expect(decode).toHaveBeenCalledTimes(1))
+  const old = { width: 200, height: 100, close: vi.fn() }
+  choose('beta')
+  await openSample()
+  pickPng()
+  expect(await screen.findByText(/Another PNG is still loading/)).toBeTruthy()
+  await act(async () => {
+    resolve(old)
+  })
+  await waitFor(() => expect(old.close).toHaveBeenCalledTimes(1))
+  expect(drawImage).not.toHaveBeenCalled()
+  expect(screen.getByText('Sample screen')).toBeTruthy()
+
+  const current = { width: 200, height: 100, close: vi.fn() }
+  decode.mockResolvedValueOnce(current)
+  pickPng()
+  expect(await screen.findByText(/Local PNG loaded/)).toBeTruthy()
+  expect(drawImage).toHaveBeenCalledTimes(1)
+  expect(current.close).toHaveBeenCalledTimes(1)
+  choose('alpha')
+  await openSample()
+  expect(screen.getByText('Sample screen')).toBeTruthy()
+  expect(screen.queryByText(/Local PNG loaded/)).toBeNull()
 })
