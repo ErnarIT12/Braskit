@@ -1,0 +1,191 @@
+import type { AgentItem, AgentSession, Project } from '@braskit/contracts'
+import { Button } from '@braskit/ui'
+import { useId } from 'react'
+import { useTranslation } from 'react-i18next'
+import { ReviewUsage } from './ReviewUsage.tsx'
+import {
+  recentReviewEvents,
+  REVIEW_SESSION_FILTERS,
+  reviewSessionActivity,
+  type ReviewSessionFilter,
+} from './review-activity.ts'
+
+function ActivityTime({ at, format }: { at: string; format: Intl.DateTimeFormat }) {
+  const timestamp = Date.parse(at)
+  if (!Number.isFinite(timestamp)) return null
+  return (
+    <time dateTime={at} className="text-muted">
+      {format.format(timestamp)}
+    </time>
+  )
+}
+
+export function ReviewActivity(props: {
+  projectId: string | null
+  currentProject: Project | null
+  connected: boolean
+  status: 'loading' | 'ready' | 'unavailable'
+  rows: readonly AgentSession[]
+  sessionId: string | null
+  events: readonly AgentItem[] | null
+  expanded: boolean
+  filter: ReviewSessionFilter
+  onFilter(filter: ReviewSessionFilter): void
+  onToggle(): void
+}) {
+  const { t, i18n } = useTranslation()
+  const bodyId = useId()
+  const time = new Intl.DateTimeFormat(i18n.resolvedLanguage, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  })
+  const sessions =
+    props.expanded && props.connected && props.status === 'ready' && props.projectId
+      ? reviewSessionActivity(props.rows, props.projectId, props.filter)
+      : null
+  const selected =
+    sessions && props.sessionId
+      ? props.rows.find(
+          (row) =>
+            row.id === props.sessionId &&
+            row.projectId === props.projectId &&
+            row.provider === 'openai-review',
+        )
+      : undefined
+  const events =
+    selected && props.events !== null ? recentReviewEvents(props.events, selected.id) : null
+  // Transcript supplies null until this session has acknowledged the current connection.
+  const latest =
+    selected &&
+    props.events?.findLast((row) => row.sessionId === selected.id && row.kind === 'turn_end')
+  const usageScope =
+    selected?.status === 'idle' &&
+    selected.projectId === props.currentProject?.id &&
+    props.currentProject?.inspection.status === 'ok' &&
+    selected.activeTurnId === null &&
+    !selected.stopPending &&
+    latest?.kind === 'turn_end' &&
+    latest.outcome === 'success' &&
+    latest.turnId &&
+    latest.seq + 1 === selected.nextSeq
+      ? { projectId: selected.projectId, sessionId: selected.id, turnId: latest.turnId }
+      : null
+
+  return (
+    <section
+      className="shrink-0 border-b border-border px-3 py-2"
+      aria-label={t('panel.activity.title')}
+    >
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
+        aria-expanded={props.expanded}
+        aria-controls={props.expanded ? bodyId : undefined}
+        onClick={props.onToggle}
+      >
+        {t('panel.activity.title')}
+      </Button>
+      {props.expanded && (
+        <div
+          id={bodyId}
+          className="max-h-40 space-y-2 overflow-auto px-1 py-2 text-xs wrap-anywhere"
+        >
+          {!props.connected ? (
+            <p>{t('panel.activity.disconnected')}</p>
+          ) : props.status === 'unavailable' ? (
+            <p>{t('panel.activity.unavailable')}</p>
+          ) : props.status === 'loading' ? (
+            <p>{t('panel.agent.loading')}</p>
+          ) : !sessions ? (
+            <p>{t('panel.activity.chooseProject')}</p>
+          ) : !sessions.hasSessions ? (
+            <p>{t('panel.activity.noSessions')}</p>
+          ) : (
+            <>
+              <label className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>{t('panel.activity.filter.label')}</span>
+                <select
+                  className="min-w-0 max-w-full rounded-(--bk-radius) border border-border bg-surface p-1 focus-visible:outline-2 focus-visible:outline-accent"
+                  value={props.filter}
+                  onChange={(event) => {
+                    const filter = REVIEW_SESSION_FILTERS.find(
+                      (option) => option === event.target.value,
+                    )
+                    if (filter) props.onFilter(filter)
+                  }}
+                >
+                  {REVIEW_SESSION_FILTERS.map((option) => (
+                    <option key={option} value={option}>
+                      {t(`panel.activity.filter.${option}`)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p aria-live="polite" className={sessions.rows.length > 0 ? 'sr-only' : 'text-muted'}>
+                {sessions.rows.length > 0
+                  ? t('panel.activity.filter.shown', { shown: sessions.rows.length })
+                  : t('panel.activity.filter.noMatch')}
+              </p>
+              {sessions.rows.length > 0 && (
+                <ul className="space-y-1" aria-label={t('panel.activity.sessions')}>
+                  {sessions.rows.map((row) => (
+                    <li
+                      key={row.id}
+                      aria-current={row.id === props.sessionId ? 'true' : undefined}
+                      className="flex flex-wrap gap-x-2"
+                    >
+                      <span className="font-medium">
+                        {t('panel.activity.sessionId', { id: row.id.slice(0, 8) })}
+                      </span>
+                      <span>{t(`panel.agent.state.${row.status}`)}</span>
+                      <ActivityTime at={row.at} format={time} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {sessions.limited && (
+                <p className="text-muted">
+                  {t('panel.activity.limited', { shown: sessions.rows.length })}
+                </p>
+              )}
+              {events && events.length > 0 ? (
+                <>
+                  <h2 className="font-medium">
+                    {t('panel.activity.eventsForSession', { id: props.sessionId?.slice(0, 8) })}
+                  </h2>
+                  {usageScope && selected && props.currentProject && (
+                    <ReviewUsage
+                      key={`${usageScope.projectId}:${usageScope.sessionId}:${usageScope.turnId}`}
+                      scope={usageScope}
+                      authority={selected}
+                      project={props.currentProject}
+                    />
+                  )}
+                  <ol className="space-y-1" aria-label={t('panel.activity.events')}>
+                    {events.map((event) => (
+                      <li key={event.id} className="flex flex-wrap gap-x-2">
+                        <span>{t(`panel.activity.event.${event.label}`)}</span>
+                        <ActivityTime at={event.at} format={time} />
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              ) : (
+                <p className="text-muted">
+                  {t(
+                    !props.sessionId
+                      ? 'panel.activity.pickSession'
+                      : events === null
+                        ? 'panel.activity.eventsUnavailable'
+                        : 'panel.activity.noEvents',
+                  )}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}

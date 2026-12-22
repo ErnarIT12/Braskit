@@ -7,7 +7,7 @@ import {
   type AgentLiveSnapshot,
 } from '@braskit/contracts'
 import { Button } from '@braskit/ui'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useConnection, useSession } from '../../providers.tsx'
 import { ReviewComparison } from './ReviewComparison.tsx'
@@ -66,6 +66,7 @@ export function Transcript({
   retryEnabled,
   retrying,
   retryLocked,
+  renderActivity,
 }: {
   sessionId: string
   activeTurnId: string | null
@@ -73,14 +74,19 @@ export function Transcript({
   retryEnabled: boolean
   retrying: string | null
   retryLocked: string | undefined
+  renderActivity?(events: readonly AgentItem[] | null): ReactNode
 }) {
   const { t } = useTranslation()
-  const { rpc } = useSession()
+  const { rpc, connection: connectionStore } = useSession()
   const connection = useConnection()
   const [preview, setPreview] = useState<{
     connection: typeof connection
     sessionId: string
     snapshot: AgentLiveSnapshot
+  } | null>(null)
+  const [activityReady, setActivityReady] = useState<{
+    connection: typeof connection
+    sessionId: string
   } | null>(null)
   const [entries, setEntries] = useState<AgentItem[]>([])
   const [partial, setPartial] = useState(false)
@@ -99,7 +105,14 @@ export function Transcript({
     // Subscriptions belong to this panel. The session's global collection cache is
     // keyed only by topic name, so it cannot distinguish two transcripts.
     const rows = new Map<string, AgentItem>()
+    function confirmActivity() {
+      // Other collections can finish resubscribing before this transcript.
+      // Only acknowledge data on the connection this subscription has confirmed.
+      const observed = connectionStore.getState()
+      if (observed.status === 'open') setActivityReady({ connection: observed, sessionId })
+    }
     function publish() {
+      confirmActivity()
       setEntries([...rows.values()].sort((a, b) => a.seq - b.seq))
       setStatus('ready')
     }
@@ -118,12 +131,16 @@ export function Transcript({
           for (const id of remove) rows.delete(id)
           publish()
         },
+        resumed() {
+          confirmActivity()
+        },
         end() {
           setStatus('error')
+          setActivityReady(null)
         },
       },
     )
-  }, [rpc, sessionId])
+  }, [connectionStore, rpc, sessionId])
 
   useEffect(() => {
     if (connection.status !== 'open') return
@@ -179,7 +196,7 @@ export function Transcript({
     if (pinned.current && log.current) log.current.scrollTop = log.current.scrollHeight
   }, [entries, provisional])
 
-  return (
+  const transcript = (
     <div
       className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4"
       role="log"
@@ -235,5 +252,19 @@ export function Transcript({
       )}
       {status === 'error' && <p role="alert">{t('panel.agent.historyFailed')}</p>}
     </div>
+  )
+
+  const activityEntries =
+    status === 'ready' &&
+    connection.status === 'open' &&
+    activityReady?.connection === connection &&
+    activityReady.sessionId === sessionId
+      ? entries
+      : null
+  return (
+    <>
+      {renderActivity?.(activityEntries)}
+      {transcript}
+    </>
   )
 }
