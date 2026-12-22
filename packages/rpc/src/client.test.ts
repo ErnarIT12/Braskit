@@ -403,3 +403,55 @@ test('live previews require a new snapshot on every connection and have no resum
   expect(end).toHaveBeenCalledWith({ code: 'internal', message: 'Internal error' })
   expect(h.messages.at(-1)).toEqual({ type: 'unsubscribe', id: sub })
 })
+
+const oneLinkMethod = defineMethod({
+  name: 'finite-read',
+  scope: 'read',
+  replay: false,
+  params: z.number(),
+  result: z.number(),
+})
+
+test('a non-replaying read made offline does not send or retain a timer', async () => {
+  const h = setup()
+  await expect(h.client.call(oneLinkMethod, 0)).rejects.toMatchObject({ code: 'unavailable' })
+  h.attach()
+  expect(h.messages).toEqual([])
+  expect(h.timers()).toBe(0)
+})
+
+test.each(['detach', 'replace'] as const)(
+  'non-replaying reads do not cross a link %s',
+  async (kind) => {
+    const h = setup()
+    h.attach()
+    const stale = h.client.call(oneLinkMethod, 1)
+    const regular = h.client.call(def, 2)
+    const [oldRead, oldRegular] = h.messages
+    if (kind === 'detach') h.client.detach()
+    h.attach()
+    await expect(stale).rejects.toMatchObject({ code: 'unavailable' })
+    expect(h.messages).toEqual([oldRead, oldRegular, oldRegular])
+    h.receive({ type: 'result', id: oldRead?.id, ok: true, value: 999 })
+    h.receive({ type: 'result', id: oldRegular?.id, ok: true, value: 2 })
+    await expect(regular).resolves.toBe(2)
+    expect(h.timers()).toBe(0)
+    const current = h.client.call(oneLinkMethod, 3)
+    h.receive({ type: 'result', id: h.messages.at(-1)?.id, ok: true, value: 3 })
+    await expect(current).resolves.toBe(3)
+  },
+)
+
+test('a failed non-replaying send never retries or logs transport details', async () => {
+  const h = setup()
+  h.client.attach({
+    send: () => {
+      throw Error('private synthetic cause')
+    },
+  })
+  await expect(h.client.call(oneLinkMethod, 0)).rejects.toMatchObject({ code: 'unavailable' })
+  h.attach()
+  expect(h.messages).toEqual([])
+  expect(h.logger.warn).not.toHaveBeenCalled()
+  expect(h.timers()).toBe(0)
+})

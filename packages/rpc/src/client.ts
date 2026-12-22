@@ -41,6 +41,7 @@ export interface RpcClient {
 type Result = Extract<RpcServerMessage, { type: 'result' }>
 type Pending = {
   text: string
+  replay: boolean
   timer: unknown
   reply(msg: Result): void
   reject(error: RpcCallError): void
@@ -53,18 +54,22 @@ export function createRpcClient(options: {
   let link: RpcLink | undefined
   let disposed = false
   const unavailable = () => new RpcCallError('unavailable', 'Client disposed')
+  const disconnected = () => new RpcCallError('unavailable', 'Connection unavailable')
   const subs = new Map<
     number,
     { send(): void; receive(msg: Exclude<RpcServerMessage, Result>): void }
   >()
   let nextId = 1
   const pending = new Map<number, Pending>()
-  // A link that throws counts as absent: pending work stays for the next attach.
-  function transmit(text: string) {
+  // A link that throws counts as absent: replayable work stays for the next attach.
+  function transmit(text: string, logFailure = true): boolean {
+    if (!link) return false
     try {
-      link?.send(text)
+      link.send(text)
+      return true
     } catch (cause) {
-      options.logger?.warn('RPC send failed', { cause })
+      if (logFailure) options.logger?.warn('RPC send failed', { cause })
+      return false
     }
   }
   function take(id: number) {
@@ -74,6 +79,9 @@ export function createRpcClient(options: {
       options.timers.clearTimeout(call.timer)
     }
     return call
+  }
+  function discardOneLinkCalls() {
+    for (const [id, call] of pending) if (!call.replay) take(id)?.reject(disconnected())
   }
   return {
     subscribeLive(def, params, listener) {
@@ -129,6 +137,9 @@ export function createRpcClient(options: {
     },
     async call(def, params) {
       if (disposed) throw unavailable()
+      const replay = def.replay !== false
+      const original = link
+      if (!replay && !original) throw disconnected()
       let text: string
       const id = nextId++
       try {
@@ -144,6 +155,7 @@ export function createRpcClient(options: {
           cause instanceof Error ? cause.message : 'Invalid parameters',
         )
       }
+      if (!replay && link !== original) throw disconnected()
       return new Promise((resolve, reject) => {
         const timer = options.timers.setTimeout(
           () => take(id)?.reject(new RpcCallError('timeout', 'Call timed out')),
@@ -151,6 +163,7 @@ export function createRpcClient(options: {
         )
         pending.set(id, {
           text,
+          replay,
           timer,
           reject,
           reply(msg) {
@@ -165,7 +178,7 @@ export function createRpcClient(options: {
             }
           },
         })
-        transmit(text)
+        if (!transmit(text, replay) && !replay) take(id)?.reject(disconnected())
       })
     },
     subscribe(def, params, listener) {
@@ -234,6 +247,7 @@ export function createRpcClient(options: {
     },
     attach(newLink) {
       if (disposed) return
+      if (newLink !== link) discardOneLinkCalls()
       link = newLink
       // A synchronous link runs listeners from inside send, so both copies are taken
       // before the first send and every entry is rechecked before its own.
@@ -241,10 +255,11 @@ export function createRpcClient(options: {
       const resend = [...pending]
       for (const [id, sub] of resubscribe) if (link === newLink && subs.get(id) === sub) sub.send()
       for (const [id, call] of resend)
-        if (link === newLink && pending.get(id) === call) transmit(call.text)
+        if (call.replay && link === newLink && pending.get(id) === call) transmit(call.text)
     },
     detach() {
       link = undefined
+      discardOneLinkCalls()
     },
     receive(text) {
       const msg = decodeRpcServerMessage(text)
