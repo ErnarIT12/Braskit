@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { access, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, expect, test } from '@playwright/test'
@@ -314,6 +314,43 @@ test('staged Windows desktop retains separate project workbenches without leakin
     await restored.picker.selectOption({ label: alpha })
     await expect(restored.tab('Agent')).toBeVisible()
     await expect(restored.tab('Settings')).toHaveCount(0)
+  } finally {
+    await app?.close().catch(() => {})
+    await rm(fresh, { recursive: true, force: true, maxRetries: 10 })
+  }
+})
+
+test('staged Windows desktop drafts a selected local file without changing it', async () => {
+  const staged = process.env.BRASKIT_STAGED_WINDOWS
+  test.skip(process.platform !== 'win32' || !staged, 'The Windows staging job provides the package')
+  if (!staged) throw new Error('Expected a staged Windows package')
+  const fresh = await mkdtemp(join(tmpdir(), 'braskit-local-file-'))
+  const selected = join(fresh, 'fixture text.txt')
+  const original = 'fixture text\r\n<literal-markup>'
+  let app: Awaited<ReturnType<typeof _electron.launch>> | undefined
+  try {
+    await writeFile(selected, original)
+    app = await launchPackaged(staged, fresh, join(fresh, 'home'), join(fresh, 'profile'))
+    const page = await app.firstWindow()
+    await expect(page.locator(CONNECTED)).toBeVisible({ timeout: 25_000 })
+    const tools = page.getByRole('navigation', { name: 'Workbench tools' })
+    await tools.getByRole('button', { name: 'Local file' }).click()
+    const panel = page.getByTestId('panel-local-file')
+    const chooser = page.waitForEvent('filechooser')
+    await panel.getByLabel('Choose a local text file').click()
+    await (await chooser).setFiles(selected)
+    await expect(panel.getByTestId('local-file-name')).toHaveText('fixture text.txt')
+    const draft = panel.getByRole('textbox', { name: 'Local draft' })
+    await expect(draft).toHaveValue('fixture text\n<literal-markup>')
+    await draft.fill('edited locally')
+    await panel.getByRole('button', { name: 'Compare draft' }).click()
+    await expect(panel.getByTestId('local-file-diff')).toContainText('+ edited locally')
+    await expect(panel.locator('literal-markup')).toHaveCount(0)
+    await panel.getByRole('button', { name: 'Reset draft' }).click()
+    await expect(draft).toHaveValue('fixture text\n<literal-markup>')
+    await panel.getByRole('button', { name: 'Clear file' }).click()
+    await expect(draft).toHaveCount(0)
+    expect(await readFile(selected, 'utf8')).toBe(original)
   } finally {
     await app?.close().catch(() => {})
     await rm(fresh, { recursive: true, force: true, maxRetries: 10 })
