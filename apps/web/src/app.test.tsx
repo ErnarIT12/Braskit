@@ -105,19 +105,21 @@ test('workbench tools reach real panel types without relying on the Welcome tab'
   await user.keyboard('{Enter}')
   await user.click(nav.getByRole('button', { name: 'Review chat' }))
   await user.click(nav.getByRole('button', { name: 'Worktrees' }))
+  await user.click(nav.getByRole('button', { name: 'Local file' }))
   await user.click(nav.getByRole('button', { name: 'Sketch board' }))
   await user.click(nav.getByRole('button', { name: 'Settings' }))
-  expect(nav.getAllByRole('button')).toHaveLength(5)
+  expect(nav.getAllByRole('button')).toHaveLength(6)
   expect(shown.openPanel.mock.calls).toEqual([
     ['projects'],
     ['agent'],
     ['worktrees'],
+    ['local-file'],
     ['sketch'],
     ['settings'],
   ])
 })
 
-test('workbench tools have Russian names without fallback to English', () => {
+test('workbench tools have Russian names without fallback to English', async () => {
   setup({ status: 'connecting', attempt: 1 }, [], false, 'ru')
   const { shell, panel } = resources.ru.translation
   const nav = within(screen.getByRole('navigation', { name: shell.navigation.label }))
@@ -125,11 +127,16 @@ test('workbench tools have Russian names without fallback to English', () => {
     panel.projects.title,
     shell.navigation.review,
     panel.worktrees.title,
+    panel.localFile.title,
     panel.sketch.title,
     panel.settings.title,
   ])
   expect(shell.navigation.review).toMatch(/\p{Script=Cyrillic}/u)
   expect(screen.queryByRole('navigation', { name: 'Workbench tools' })).toBeNull()
+  expect(panel.localFile.title).toMatch(/\p{Script=Cyrillic}/u)
+  expect(nav.queryByRole('button', { name: 'Local file' })).toBeNull()
+  await userEvent.click(nav.getByRole('button', { name: panel.localFile.title }))
+  expect(shown.openPanel).toHaveBeenCalledExactlyOnceWith('local-file')
 })
 
 test('clicking the status opens the server panel', async () => {
