@@ -1,12 +1,15 @@
-import type { AgentItem, AgentSession } from '@braskit/contracts'
+import type { AgentItem, AgentSession, Project } from '@braskit/contracts'
 
 const SESSION_LIMIT = 8
 const EVENT_LIMIT = 6
+const PROJECT_LIMIT = 8
 
 export const REVIEW_SESSION_FILTERS = ['all', 'active', 'attention', 'idle'] as const
 export type ReviewSessionFilter = (typeof REVIEW_SESSION_FILTERS)[number]
 
-const STATUS_GROUP: Record<AgentSession['status'], Exclude<ReviewSessionFilter, 'all'>> = {
+export type ReviewStatusGroup = Exclude<ReviewSessionFilter, 'all'>
+
+const STATUS_GROUP: Record<AgentSession['status'], ReviewStatusGroup> = {
   idle: 'idle',
   starting: 'active',
   running: 'active',
@@ -41,6 +44,53 @@ export function reviewSessionActivity(
     })),
     limited: matching.length > SESSION_LIMIT,
   }
+}
+
+export type ReviewProjectSummary = {
+  projectKey: string
+  name: string
+  counts: Record<ReviewStatusGroup, number>
+}
+
+// The caller supplies the already-authorized project and Review session collections.
+export function summarizeReviewProjects(
+  projects: readonly Pick<Project, 'id' | 'name'>[],
+  sessions: readonly Pick<AgentSession, 'projectId' | 'provider' | 'status'>[],
+): ReviewProjectSummary[] {
+  const names = new Map(projects.map((project) => [project.id, project.name]))
+  const summaries = new Map<string, ReviewProjectSummary>()
+  for (const session of sessions) {
+    if (session.provider !== 'openai-review') continue
+    const name = names.get(session.projectId)
+    if (name === undefined) continue
+    let row = summaries.get(session.projectId)
+    if (!row) {
+      row = { projectKey: session.projectId, name, counts: { active: 0, attention: 0, idle: 0 } }
+      summaries.set(session.projectId, row)
+    }
+    row.counts[STATUS_GROUP[session.status]]++
+  }
+  return [...summaries.values()]
+}
+
+export function filterReviewProjects(
+  projects: readonly ReviewProjectSummary[],
+  filter: ReviewSessionFilter,
+) {
+  const matching = projects.filter((project) => filter === 'all' || project.counts[filter] > 0)
+  matching.sort((a, b) => {
+    if (filter !== 'all') {
+      const difference = b.counts[filter] - a.counts[filter]
+      if (difference !== 0) return difference
+    }
+    return (
+      b.counts.active - a.counts.active ||
+      b.counts.attention - a.counts.attention ||
+      a.name.localeCompare(b.name) ||
+      a.projectKey.localeCompare(b.projectKey)
+    )
+  })
+  return { rows: matching.slice(0, PROJECT_LIMIT), total: matching.length }
 }
 
 type EventLabel = 'request' | 'reply' | 'success' | 'failed' | 'interrupted'

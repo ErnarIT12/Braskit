@@ -21,7 +21,7 @@ import {
   useWorkbenchProject,
 } from '../../providers.tsx'
 import { ReviewActivity } from './ReviewActivity.tsx'
-import type { ReviewSessionFilter } from './review-activity.ts'
+import { summarizeReviewProjects, type ReviewSessionFilter } from './review-activity.ts'
 import { Transcript } from './Transcript.tsx'
 
 type FailureReason =
@@ -57,7 +57,8 @@ function AgentPanel() {
   const review = useReviewConfiguration()
   const projectStore = client.collection(projectsTopic)
   const projects = useStore(projectStore)
-  const sessions = useStore(client.collection(agentSessionsTopic))
+  const sessionStore = client.collection(agentSessionsTopic)
+  const sessions = useStore(sessionStore)
   const workbenchProject = useWorkbenchProject()
   const [selectedProjectId, setProjectId] = useState('')
   const projectId = workbenchProject ?? selectedProjectId
@@ -66,6 +67,7 @@ function AgentPanel() {
   const [failure, setFailure] = useState<Failure | null>(null)
   const [pending, setPending] = useState(false)
   const [activityExpanded, setActivityExpanded] = useState(false)
+  const [overviewOwner, setOverviewOwner] = useState<object | null>(null)
   const [activityFilter, setActivityFilter] = useState<{
     filter: ReviewSessionFilter
     projectId: string
@@ -95,6 +97,23 @@ function AgentPanel() {
   const canWrite = connection.status === 'open' && connection.session.scopes.includes('write')
   const linked = projects.status === 'ready' && sessions.status === 'ready'
   const unavailable = projects.status === 'error' || sessions.status === 'error'
+  const canViewOverview =
+    workbenchProject === null &&
+    linked &&
+    connection.status === 'open' &&
+    connection.session.scopes.includes('read')
+  const overviewAuthority = useMemo(() => ({}), [canViewOverview, client, connection, projectId])
+  const overviewActive = activityExpanded && canViewOverview && overviewOwner === overviewAuthority
+  const projectOverview = useMemo(
+    () =>
+      overviewActive
+        ? summarizeReviewProjects(
+            projects.ids.flatMap((id) => projects.byId[id] ?? []),
+            sessions.ids.flatMap((id) => sessions.byId[id] ?? []),
+          )
+        : null,
+    [overviewActive, projects.byId, projects.ids, sessions.byId, sessions.ids],
+  )
   const ready =
     canWrite &&
     review === 'configured' &&
@@ -234,6 +253,22 @@ function AgentPanel() {
         rows={choices}
         sessionId={current?.id ?? null}
         events={events}
+        projectOverview={
+          canViewOverview
+            ? {
+                summary: projectOverview,
+                onToggle: () => {
+                  if (
+                    client.connection.getState() !== connection ||
+                    projectStore.getState().status !== 'ready' ||
+                    sessionStore.getState().status !== 'ready'
+                  )
+                    return
+                  setOverviewOwner((old) => (old === overviewAuthority ? null : overviewAuthority))
+                },
+              }
+            : undefined
+        }
         expanded={activityExpanded}
         filter={
           activityFilter?.projectId === projectId && activityFilter.connection === connection
@@ -242,6 +277,7 @@ function AgentPanel() {
         }
         onFilter={(filter) => setActivityFilter({ filter, projectId, connection })}
         onToggle={() => {
+          setOverviewOwner(null)
           setActivityFilter(null)
           setActivityExpanded((open) => !open)
         }}
