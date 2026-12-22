@@ -2,7 +2,7 @@
 
 # Braskit
 
-An experimental desktop workbench with a separate, customizable layout for each project. [Русский](README.ru.md)
+An experimental desktop workbench with a separate, customizable layout for each project. [Russian](README.ru.md)
 
 ## What works today
 
