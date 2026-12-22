@@ -6,6 +6,7 @@ import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { AppProviders, WorkbenchProjectContext } from '../../providers.tsx'
 import { fakeProjectsSession } from '../projects/fake-session.ts'
+import { folderBridge } from '../projects/render.tsx'
 import { githubPanel } from './GitHubPanel.tsx'
 
 afterEach(cleanup)
@@ -28,7 +29,9 @@ function setup(language: 'en' | 'ru' = 'en', desktop = true) {
   )
   const cancel = vi.fn(async (_requestId: string) => {})
   const clear = vi.fn(async () => {})
-  const bridge = desktop ? ({ github: { readPage, cancel, clear } } as BraskitBridge) : undefined
+  const bridge: BraskitBridge | undefined = desktop
+    ? { ...folderBridge(async () => null), github: { readPage, cancel, clear } }
+    : undefined
   const Panel = githubPanel.component
   const i18n = createI18n(language)
   const listeners = new Set<(poppedOut: boolean) => void>()
@@ -138,15 +141,28 @@ test('localizes rate limits, offline and desktop-only states', async () => {
 test('a panel portalled into another document cannot invoke the opener bridge', () => {
   const h = setup()
   h.unmount()
-  const popup = document.implementation.createHTMLDocument('Fixture popout')
-  const view = render(h.inProject(null), { container: popup.body })
-  const panel = within(view.container)
-  const input = panel.getByRole('textbox', { name: 'Public repository' })
-  fireEvent.change(input, { target: { value: 'fixture-org/example' } })
-  fireEvent.submit(input.closest('form')!)
-  expect(panel.getByText('Focus the main Braskit window and try again.')).toBeTruthy()
-  expect(h.readPage).not.toHaveBeenCalled()
-  expect(h.clear).not.toHaveBeenCalled()
+  const frame = document.body.appendChild(document.createElement('iframe'))
+  try {
+    const popup = frame.contentDocument
+    if (!popup?.defaultView || popup.defaultView === window) {
+      throw new Error('Expected a separate fixture window')
+    }
+    const container = popup.body.appendChild(popup.createElement('div'))
+    const view = render(h.inProject(null), { container })
+    try {
+      const panel = within(view.container)
+      const input = panel.getByRole('textbox', { name: 'Public repository' })
+      fireEvent.change(input, { target: { value: 'fixture-org/example' } })
+      fireEvent.submit(input.closest('form')!)
+      expect(panel.getByText('Focus the main Braskit window and try again.')).toBeTruthy()
+      expect(h.readPage).not.toHaveBeenCalled()
+      expect(h.clear).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+    }
+  } finally {
+    frame.remove()
+  }
 })
 
 test('detaching and redocking clears approval and drops the pending result', async () => {
