@@ -19,6 +19,8 @@ function fakeApi(id: string): PanelApiLike & { setTitle: Mock<(title: string) =>
     close: vi.fn(),
     updateParameters: vi.fn(),
     onWillFocus: () => ({ dispose() {} }),
+    location: { type: 'grid' },
+    onDidLocationChange: () => ({ dispose() {} }),
   }
 }
 
@@ -43,7 +45,12 @@ test('renders the registered component with parsed params, the panel id and a ho
 
   expect(screen.getByText('Hello world')).toBeTruthy()
   expect(seen[0]?.panelId).toBe('p1')
-  expect(Object.keys(seen[0]?.api ?? {}).sort()).toEqual(['close', 'setTitle', 'updateParams'])
+  expect(Object.keys(seen[0]?.api ?? {}).sort()).toEqual([
+    'close',
+    'setTitle',
+    'updateParams',
+    'windowLocation',
+  ])
 })
 
 test('a panel that throws while rendering shows a fallback and leaves its neighbour alive', async () => {
@@ -189,4 +196,41 @@ test('the panel can take focus, and does when dockview moves focus to it', () =>
 
   unmount()
   expect(willFocus).toBeUndefined()
+})
+
+test('provides the Dockview popup transition sequence and disposes its listener', () => {
+  type Change = Parameters<PanelApiLike['onDidLocationChange']>[0]
+  let listener: Change | undefined
+  let location: PanelApiLike['location'] = { type: 'grid' }
+  const dock: PanelApiLike = {
+    ...fakeApi('p1'),
+    get location() {
+      return location
+    },
+    onDidLocationChange(callback) {
+      listener = callback
+      return { dispose: () => void (listener = undefined) }
+    },
+  }
+  const changes = vi.fn()
+  const def = definePanel({
+    type: 'hello',
+    title: () => 'Hello',
+    icon: () => null,
+    params: z.object({}),
+    component: ({ api }) => {
+      useEffect(() => api.windowLocation?.onChange(changes), [api])
+      return <p>Hello</p>
+    },
+  })
+  const { unmount } = render(withI18n(<PanelHost def={def} api={dock} params={{}} />))
+  act(() => {
+    location = { type: 'popout', getWindow: () => window }
+    listener?.({ location })
+    location = { type: 'grid' }
+    listener?.({ location })
+  })
+  expect(changes.mock.calls).toEqual([[true], [false]])
+  unmount()
+  expect(listener).toBeUndefined()
 })

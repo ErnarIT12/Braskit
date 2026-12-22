@@ -15,7 +15,14 @@ import type { AnyPanelDef, PanelHostApi } from '../panels.ts'
 /** The part of the dockview panel api that a hosted panel depends on. */
 export type PanelApiLike = Pick<
   DockviewPanelApi,
-  'id' | 'title' | 'setTitle' | 'close' | 'updateParameters' | 'onWillFocus'
+  | 'id'
+  | 'title'
+  | 'setTitle'
+  | 'close'
+  | 'updateParameters'
+  | 'onWillFocus'
+  | 'location'
+  | 'onDidLocationChange'
 >
 
 export type PanelHostProps = { def: AnyPanelDef; api: PanelApiLike; params: unknown }
@@ -93,6 +100,13 @@ export function PanelHost({ def, api, params }: PanelHostProps): ReactElement {
       close: () => api.close(),
       updateParams(next) {
         if (isRecord(next)) api.updateParameters(next)
+      },
+      windowLocation: {
+        isPoppedOut: () => api.location.type === 'popout',
+        onChange(listener) {
+          const sub = api.onDidLocationChange((evt) => listener(evt.location.type === 'popout'))
+          return () => sub.dispose()
+        },
       },
     }),
     [api],
