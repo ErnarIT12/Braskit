@@ -76,11 +76,23 @@
         "title": "Sample area preview",
         "mock": "Sample screen",
         "help": "Click two opposite corners. In the preview, use arrows to move the cursor, Enter to set each corner, and Esc to cancel.",
-        "localOnly": "This is a built-in sample. Nothing is captured, saved, or sent.",
+        "localOnly": "The built-in sample and any PNG you choose stay in this preview. Nothing is captured, saved, or sent.",
         "first": "First corner set. Choose the second corner.",
         "tiny": "That area is too small. Choose corners farther apart.",
         "selected": "Selected area: {{width}} × {{height}} preview units.",
-        "none": "No area selected."
+        "none": "No area selected.",
+        "png": {
+          "choose": "Choose local PNG…",
+          "reset": "Use built-in sample",
+          "title": "Local PNG preview",
+          "ready": "Local PNG loaded ({{width}} × {{height}} pixels).",
+          "loading": "Loading local PNG… Selection is paused.",
+          "kept": "The previous PNG stays visible.",
+          "invalid": "Could not preview this PNG. Choose a valid, still PNG no larger than 12 million pixels.",
+          "tooLarge": "This file is too large. Choose a PNG no larger than 8 MiB.",
+          "busy": "Another PNG is still loading. Try again in a moment.",
+          "selected": "Selected area: {{width}} × {{height}} image pixels."
+        }
       }
     },
     "unavailable": {
