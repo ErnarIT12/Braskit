@@ -350,6 +350,13 @@ export const answerAgentRequest = defineDomainCommand({
   scope: 'write',
   input: sessionRef.extend({ requestId: RequestId, response: RequestResponse }),
 })
+// Reports server configuration only; it does not check a provider account or API access.
+export const getReviewAvailability = defineMethod({
+  name: 'agent.review_availability',
+  scope: 'read',
+  params: z.strictObject({}),
+  result: z.strictObject({ configured: z.boolean() }),
+})
 // A read, not a command: it changes nothing and has no event.
 export const listAgentHistory = defineMethod({
   name: 'agent.history',
