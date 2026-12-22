@@ -1,0 +1,103 @@
+name: PR86 formatter diagnostic
+
+on:
+  pull_request:
+    branches: [dot/fmt86-base-c98a23c0]
+    types: [opened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr86-fmt-c98a23c0
+  cancel-in-progress: false
+
+jobs:
+  formatter:
+    if: >-
+      github.repository == 'ErnarIT12/Braskit' &&
+      github.event.repository.private == true &&
+      github.run_attempt == 1 &&
+      github.event.pull_request.draft == true &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'dot/fmt86-base-c98a23c0' &&
+      github.event.pull_request.base.sha == '8cc2bc805a9f8f1f372aec218538fd7bd99054f5' &&
+      github.event.pull_request.head.ref == 'dot/fmt86-preview-c98a23c0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      BASE_SHA: 8cc2bc805a9f8f1f372aec218538fd7bd99054f5
+      BASE_TREE: c98a23c080c32c5cd33fa01de3f31eb0ae34e0d2
+      INPUT_FILE: apps/desktop/src/main/public-github.ts
+      INPUT_BLOB: 8fb283bc3bcc2cc1a3b1e01444cb80d85608aa42
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Verify one workflow addition and select the fixed base
+        shell: bash
+        run: |
+          test "$(git show -s --format=%P HEAD)" = "$BASE_SHA"
+          test "$(git rev-parse "$BASE_SHA^{tree}")" = "$BASE_TREE"
+          expected="$(printf 'A\t%s' '.github/workflows/pr86-fmt-diagnostic.yml')"
+          test "$(git diff --no-renames --name-status "$BASE_SHA" HEAD)" = "$expected"
+          git checkout --detach --quiet "$BASE_SHA"
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git hash-object "$INPUT_FILE")" = "$INPUT_BLOB"
+          test -z "$(git status --porcelain --untracked-files=no)"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Reflow the single file outside the checkout
+        shell: bash
+        env:
+          DIAGNOSTIC_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          export LC_ALL=C
+          repo="$PWD"
+          work="$(mktemp -d "$RUNNER_TEMP/pr86-fmt.XXXXXXXX")"
+          output="$RUNNER_TEMP/pr86-fmt-artifact"
+          mkdir "$output" "$work/home" "$work/src"
+          mkdir -p "$work/src/$(dirname "$INPUT_FILE")"
+          cp .oxfmtrc.json "$work/src/.oxfmtrc.json"
+          cp "$INPUT_FILE" "$work/src/$INPUT_FILE"
+          clean=(env -i "PATH=$PATH" "HOME=$work/home" CI=1 GIT_CONFIG_NOSYSTEM=1 npm_config_userconfig=/dev/null)
+          test "$("${clean[@]}" pnpm --version)" = 12.23.0
+          test "$("${clean[@]}" node --version)" = v26.13.0
+          "${clean[@]}" pnpm --filter braskit install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --registry=https://registry.npmjs.org/
+          actual="$("${clean[@]}" node -p 'JSON.parse(require("node:fs").readFileSync("node_modules/oxfmt/package.json")).version')"
+          test "$actual" = 0.81.0
+          (
+            cd "$work/src"
+            "${clean[@]}" "$repo/node_modules/.bin/oxfmt" "$INPUT_FILE"
+            "${clean[@]}" "$repo/node_modules/.bin/oxfmt" --check "$INPUT_FILE"
+          )
+          test "$(git hash-object "$INPUT_FILE")" = "$INPUT_BLOB"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          cp "$work/src/$INPUT_FILE" "$output/public-github.ts"
+          {
+            printf 'base_commit=%s\nbase_tree=%s\ndiagnostic_head=%s\n' "$BASE_SHA" "$BASE_TREE" "$DIAGNOSTIC_HEAD"
+            printf 'input=%s\ninput_git_blob=%s\noxfmt=%s\nnode=v26.13.0\npnpm=12.23.0\n' "$INPUT_FILE" "$INPUT_BLOB" "$actual"
+            printf 'config_sha256=%s\n' "$(sha256sum .oxfmtrc.json | cut -d ' ' -f 1)"
+            (cd "$output"; sha256sum public-github.ts)
+          } > "$output/provenance.txt"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr86-oxfmt-c98a23c0
+          path: |
+            ${{ runner.temp }}/pr86-fmt-artifact/public-github.ts
+            ${{ runner.temp }}/pr86-fmt-artifact/provenance.txt
+          retention-days: 3
+          if-no-files-found: error
