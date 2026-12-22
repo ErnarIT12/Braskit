@@ -131,6 +131,7 @@
       "failed": "Could not send the task. Check the session before trying again.",
       "uncertain": "No confirmation yet. Check the conversation before you send the task again.",
       "unavailable": "OpenAI Review is not configured on this server.",
+      "collectionsUnavailable": "Projects or review sessions could not be loaded.",
       "readOnly": "Read-only connection",
       "busy": "Wait for this turn to finish before sending another task.",
       "independent": "Each review is independent. Only the text you submit is sent to OpenAI. No access to local files, tools, or past messages. OpenAI API usage is billed separately. Do not paste secrets.",
@@ -217,6 +218,16 @@
     },
     "settings": {
       "title": "Settings",
+      "connections": {
+        "title": "Connections",
+        "description": "Configuration only. This does not verify API access, subscriptions, or billing.",
+        "state": {
+          "checking": "Checking server configuration…",
+          "configured": "Configured on the server",
+          "notConfigured": "Not configured on this server",
+          "unavailable": "Configuration status unavailable"
+        }
+      },
       "appearance": {
         "title": "Appearance",
         "theme": "Theme",
