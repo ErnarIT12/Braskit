@@ -95,6 +95,23 @@
         }
       }
     },
+    "localFile": {
+      "title": "Local file",
+      "disclosure": "Open one file from this device. Its contents stay in this panel and are not saved or sent. Closing the panel, changing workspaces, reconnecting or moving it out clears the draft.",
+      "choose": "Choose a local text file",
+      "loading": "Reading the selected file…",
+      "draft": "Local draft",
+      "compare": "Compare draft",
+      "reset": "Reset draft",
+      "clear": "Clear file",
+      "noChanges": "No line changes. The original file was not changed.",
+      "dockedOnly": "Open Local file in the main workbench window.",
+      "error": {
+        "unsupported": "Could not read the selected file as UTF‑8 text.",
+        "tooLarge": "Choose a UTF‑8 text file up to 64 KiB, 20,000 characters and 400 lines.",
+        "draftLimit": "The draft is limited to 20,000 characters and 400 lines of text."
+      }
+    },
     "github": {
       "title": "GitHub",
       "hint": "Public repositories only. Each load sends the repository name and list filters to GitHub without signing in.",
