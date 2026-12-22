@@ -95,6 +95,43 @@
         }
       }
     },
+    "activity": {
+      "title": "Review activity",
+      "sessions": "OpenAI Review sessions",
+      "sessionId": "Session {{id}}",
+      "disconnected": "Activity is hidden while disconnected.",
+      "unavailable": "Activity could not be loaded.",
+      "noSessions": "No OpenAI Review sessions for this project.",
+      "limited": "Showing the {{shown}} most recent matching sessions.",
+      "events": "Latest recorded events",
+      "eventsForSession": "Latest recorded events · Session {{id}}",
+      "pickSession": "Choose a session to see its recent events.",
+      "noEvents": "No review events in the loaded history.",
+      "chooseProject": "Choose a project to see review activity.",
+      "eventsUnavailable": "Event history for the selected session is not ready or unavailable.",
+      "filter": {
+        "label": "Filter review sessions",
+        "all": "All statuses",
+        "active": "In progress",
+        "attention": "Needs attention",
+        "idle": "Idle",
+        "shown": "Matching review sessions shown: {{shown}}.",
+        "noMatch": "No review sessions match this filter."
+      },
+      "tokenUsage": {
+        "show": "Show measured tokens",
+        "loading": "Checking token usage…",
+        "reported": "Tokens: {{input}} in · {{output}} out",
+        "unavailable": "Token usage unavailable."
+      },
+      "event": {
+        "request": "Request recorded",
+        "reply": "Review reply recorded",
+        "success": "Review completed",
+        "failed": "Review failed",
+        "interrupted": "Review interrupted"
+      }
+    },
     "unavailable": {
       "title": "Panel unavailable",
       "unknownPanel": "This version has no panel of type “{{type}}”.",
