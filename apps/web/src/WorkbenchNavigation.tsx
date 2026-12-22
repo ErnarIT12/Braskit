@@ -1,6 +1,7 @@
 import { Button } from '@braskit/ui'
 import { useWorkbench } from '@braskit/workbench/react'
 import {
+  FileTextIcon,
   FolderOpenIcon,
   GitBranchIcon,
   GitPullRequestIcon,
@@ -17,6 +18,7 @@ const TOOLS = [
   { panel: 'agent', label: 'shell.navigation.review', Icon: MessageSquareIcon },
   { panel: 'worktrees', label: 'panel.worktrees.title', Icon: GitBranchIcon },
   { panel: 'github', label: 'panel.github.title', Icon: GitPullRequestIcon },
+  { panel: 'local-file', label: 'panel.localFile.title', Icon: FileTextIcon },
   { panel: 'sketch', label: 'panel.sketch.title', Icon: PencilIcon },
   { panel: 'settings', label: 'panel.settings.title', Icon: SettingsIcon },
 ] as const
