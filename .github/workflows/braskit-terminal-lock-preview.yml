@@ -1,0 +1,179 @@
+name: Braskit terminal lock preview (private draft only)
+
+on:
+  pull_request:
+    branches: [dot/terminal-lock-base-26d68646]
+    types: [opened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terminal-lock-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  resolve-only:
+    if: >-
+      github.repository == 'ErnarIT12/Braskit' &&
+      github.event.repository.private == true &&
+      github.event.pull_request.draft == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/terminal-lock-preview-26d68646' &&
+      github.event.pull_request.base.ref == 'dot/terminal-lock-base-26d68646' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      BASE_TREE: 26d686464ac304e17852a682c076713765639a73
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      npm_config_ignore_scripts: 'true'
+    steps:
+      - name: Check out exact protected-code base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Check out reviewed draft inputs without running them
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .terminal-lock-draft
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Verify exact base, workflow-only draft and sealed patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$BASE_TREE"
+          test "$(git -C .terminal-lock-draft rev-parse HEAD)" = "$HEAD_SHA"
+          workflow=.github/workflows/braskit-terminal-lock-preview.yml
+          patch=.github/terminal-lock-manifests.patch
+          git ls-tree -r HEAD > "$RUNNER_TEMP/braskit-terminal-base.tree"
+          git -C .terminal-lock-draft ls-tree -r HEAD > "$RUNNER_TEMP/braskit-terminal-head.tree"
+          awk -F '\t' -v w="$workflow" -v p="$patch" '$2 != w && $2 != p' \
+            "$RUNNER_TEMP/braskit-terminal-head.tree" | cmp - "$RUNNER_TEMP/braskit-terminal-base.tree"
+          for path in "$workflow" "$patch"; do
+            test -z "$(git ls-tree HEAD -- "$path")"
+            test "$(git -C .terminal-lock-draft ls-tree HEAD -- "$path" | cut -d ' ' -f 1)" = 100644
+          done
+          if grep -Eq '^(120000|160000) ' "$RUNNER_TEMP/braskit-terminal-base.tree" ||
+             git ls-tree -r --name-only HEAD | grep -Ei '(^|/)(\.npmrc|[^/]*pnpmfile[^/]*|\.gitmodules)$'; then
+            echo 'Unexpected symlinks, submodules or package-manager configuration' >&2
+            exit 1
+          fi
+          sha256sum -c <<'SHA256'
+          77838bf3f179f19f7aad91782ee63b9470c5bcf69f9a0d0db3545a148cc71b00  pnpm-lock.yaml
+          750a50cabc44d061f21f31dc3334cf1f32fa38e80a19bc87dcc8b54f6e29efd4  package.json
+          951c5c990845a6e701c6fcf83986dce4c7ed19ae50aecdf75c4a6d33aa0dcbe7  apps/desktop/package.json
+          8b1cef067d1ca0a47180a097083273cf17e13c43160fcf917887a77587b428e3  pnpm-workspace.yaml
+          6e775beae185bb3f5837d2f6d3fbe910e6f60e18fa507e661e312e84d707a92f  .node-version
+          b5a6b94ca0fcf7be35fefe59bdc37c286fbdee7d1aa541c7464ac3509497dfd1  .github/workflows/ci.yml
+          f410e05c12e4f3a976c2fa5804e64c4aacdeb027de566a9f4132068af4bf25ef  .terminal-lock-draft/.github/terminal-lock-manifests.patch
+          SHA256
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.0'
+          package-manager-cache: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '12.23.0'
+          run_install: false
+
+      - name: Resolve twice in empty manifest-only workspaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_bin=$(type -P node)
+          pnpm_bin=$(type -P pnpm)
+          test "$("$node_bin" --version)" = v26.13.0
+          test "$("$pnpm_bin" --version)" = 12.23.0
+          inputs=(
+            .node-version package.json pnpm-workspace.yaml pnpm-lock.yaml
+            apps/{desktop,server,web}/package.json
+            packages/{client-core,contracts,core,i18n,provider-core,rpc,ui,workbench}/package.json
+            scripts/package.json tests/e2e/package.json
+          )
+          root=$(mktemp -d "$RUNNER_TEMP/braskit-pty-resolution.XXXXXXXX")
+          for trial in a b; do
+            src="$root/$trial/workspace"
+            home="$root/$trial/home"
+            mkdir -p "$src" "$home/config" "$home/cache" "$home/state" "$home/data" "$home/pnpm"
+            git archive --format=tar HEAD -- "${inputs[@]}" | tar -xf - -C "$src"
+            (
+              cd "$src"
+              git apply --check "$GITHUB_WORKSPACE/.terminal-lock-draft/.github/terminal-lock-manifests.patch"
+              git apply "$GITHUB_WORKSPACE/.terminal-lock-draft/.github/terminal-lock-manifests.patch"
+              sha256sum "${inputs[@]}" | sed '/  pnpm-lock\.yaml$/d' > "$root/$trial/inputs.sha256"
+              env -i \
+                PATH="$(dirname "$node_bin"):/usr/bin:/bin" \
+                HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache" \
+                XDG_STATE_HOME="$home/state" XDG_DATA_HOME="$home/data" PNPM_HOME="$home/pnpm" \
+                npm_config_userconfig=/dev/null npm_config_globalconfig=/dev/null \
+                npm_config_registry=https://registry.npmjs.org/ \
+                CI=true LANG=C.UTF-8 COREPACK_ENABLE_NETWORK=0 \
+                "$pnpm_bin" install --lockfile-only --no-frozen-lockfile --ignore-scripts \
+                  --config.ignore-pnpmfile=true --config.registry=https://registry.npmjs.org/ \
+                  --store-dir "$home/store"
+              sha256sum -c "$root/$trial/inputs.sha256"
+              test -z "$(find . -type d -name node_modules -print -quit)"
+              sha256sum -c <<'SHA256'
+          fad19a0c9f21d8ce3e10f8e73703299fc5adedd90981e460d5b66a9537b0a654  apps/desktop/package.json
+          c50d29590cf3bc77247c56cdc436de8ec505995dfed3133a4886e681a455f1f8  pnpm-workspace.yaml
+          SHA256
+              test "$(wc -c <pnpm-lock.yaml)" -le 1048576
+            )
+          done
+          cmp "$root/a/workspace/pnpm-lock.yaml" "$root/b/workspace/pnpm-lock.yaml"
+          if cmp --silent pnpm-lock.yaml "$root/a/workspace/pnpm-lock.yaml"; then
+            echo "Expected a dependency lock change" >&2
+            exit 1
+          fi
+          out="$RUNNER_TEMP/braskit-terminal-lock-artifact"
+          mkdir -m 700 "$out"
+          cp "$root/a/workspace/pnpm-lock.yaml" "$out/pnpm-lock.yaml"
+          export OUTPUT_DIR="$out" LOCK_RUNNER='ubuntu-24.04' NODE_VERSION='26.13.0' PNPM_VERSION='12.23.0'
+          "$node_bin" --input-type=module <<'JS'
+          import { createHash } from 'node:crypto'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          import { join } from 'node:path'
+          const e = process.env
+          const digest = (path) => createHash('sha256').update(readFileSync(path)).digest('hex')
+          const proof = {
+            repository: e.GITHUB_REPOSITORY,
+            runId: e.GITHUB_RUN_ID,
+            runAttempt: e.GITHUB_RUN_ATTEMPT,
+            baseSha: e.BASE_SHA,
+            baseTree: e.BASE_TREE,
+            headSha: e.HEAD_SHA,
+            runner: e.LOCK_RUNNER,
+            node: e.NODE_VERSION,
+            pnpm: e.PNPM_VERSION,
+            baseLockSha256: digest('pnpm-lock.yaml'),
+            patchSha256: digest('.terminal-lock-draft/.github/terminal-lock-manifests.patch'),
+            workflowSha256: digest('.terminal-lock-draft/.github/workflows/braskit-terminal-lock-preview.yml'),
+            lockSha256: digest(join(e.OUTPUT_DIR, 'pnpm-lock.yaml')),
+          }
+          writeFileSync(join(e.OUTPUT_DIR, 'provenance.json'), JSON.stringify(proof, null, 2) + '\n', { flag: 'wx' })
+          JS
+
+      - name: Upload the lockfile and its provenance only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: braskit-terminal-lock-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/braskit-terminal-lock-artifact/pnpm-lock.yaml
+            ${{ runner.temp }}/braskit-terminal-lock-artifact/provenance.json
+          if-no-files-found: error
+          retention-days: 3
