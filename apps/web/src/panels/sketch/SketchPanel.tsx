@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useWorkbenchProject } from '../../providers.tsx'
 import { SketchBoardsContext } from './context.ts'
+import { SampleAreaPreview } from './SampleAreaPreview.tsx'
 import {
   appendPoint,
   boardPoint,
@@ -63,6 +64,9 @@ function Sketch() {
   const [draft, setDraft] = useState<Stroke>([])
   const [cursor, setCursor] = useState<Point | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
+  const [samplePreview, setSamplePreview] = useState(false)
+  const sampleButton = useRef<HTMLButtonElement>(null)
+  const returnToDrawing = useRef(false)
   const active = useRef<ActiveStroke | null>(null)
   const position = useRef<Point>(CENTER)
   const canvas = useRef<SVGSVGElement>(null)
@@ -79,6 +83,13 @@ function Sketch() {
       else canvas.current?.focus()
     }
   }, [confirmClear])
+
+  useEffect(() => {
+    if (!samplePreview && returnToDrawing.current) {
+      returnToDrawing.current = false
+      sampleButton.current?.focus()
+    }
+  }, [samplePreview])
 
   function closeConfirmation() {
     restoreFocus.current = true
@@ -149,6 +160,18 @@ function Sketch() {
     }
   }
 
+  if (samplePreview) {
+    return (
+      <SampleAreaPreview
+        key={scope ?? 'shared'}
+        close={() => {
+          returnToDrawing.current = true
+          setSamplePreview(false)
+        }}
+      />
+    )
+  }
+
   return (
     <section className="flex h-full min-w-0 flex-col gap-(--bk-space-2) overflow-auto p-(--bk-space-3)">
       <div className="flex flex-wrap gap-(--bk-space-2)">
@@ -168,6 +191,17 @@ function Sketch() {
           onClick={() => setConfirmClear(true)}
         >
           {t('panel.sketch.clear')}
+        </Button>
+        <Button
+          ref={sampleButton}
+          variant="secondary"
+          className={CONTROL_CLASS}
+          disabled={confirmClear || draft.length > 0}
+          onClick={() => {
+            if (!active.current && !confirmClear) setSamplePreview(true)
+          }}
+        >
+          {t('panel.sketch.sample.open')}
         </Button>
       </div>
       {confirmClear && (
