@@ -1,4 +1,4 @@
-import { createI18n } from '@braskit/i18n'
+import { createI18n, resources } from '@braskit/i18n'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
@@ -10,9 +10,9 @@ import { sketchPanel } from './SketchPanel.tsx'
 
 afterEach(cleanup)
 
-function setup() {
+function setup(language: 'en' | 'ru' = 'en') {
   const boards = createSketchBoards()
-  const i18n = createI18n('en')
+  const i18n = createI18n(language)
   const Panel = sketchPanel.component
   function view(project: string | null) {
     return (
@@ -62,12 +62,13 @@ test('draws before commit, cancels a draft, and keeps projects separate across r
   expect(canvas().querySelector('polyline')?.getAttribute('points')).toBe(alpha)
 })
 
-test('undo and confirmation only change the current board', async () => {
+test('clear confirmation discards drawing and redo only in the current board', async () => {
   const { boards } = setup()
   act(() => {
     boards.add('alpha', [{ x: 1, y: 2 }])
     boards.add('alpha', [{ x: 3, y: 4 }])
     boards.add('beta', [{ x: 5, y: 6 }])
+    boards.undo('beta')
   })
   await userEvent.click(screen.getByRole('button', { name: 'Undo stroke' }))
   expect(boards.get('alpha')).toHaveLength(1)
@@ -77,17 +78,94 @@ test('undo and confirmation only change the current board', async () => {
   await userEvent.keyboard('{Escape}')
   expect(document.activeElement).toBe(trigger)
   expect(boards.get('alpha')).toHaveLength(1)
+  expect(boards.canRedo('alpha')).toBe(true)
   await userEvent.click(trigger)
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(boards.get('alpha')).toHaveLength(1)
+  expect(boards.canRedo('alpha')).toBe(true)
   await userEvent.click(trigger)
-  await userEvent.click(screen.getByRole('button', { name: 'Clear all strokes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Clear board and history' }))
   expect(boards.get('alpha')).toEqual([])
   expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Sketch board' }))
-  expect(boards.get('beta')).toHaveLength(1)
+  expect(boards.canRedo('alpha')).toBe(false)
+  expect(boards.canRedo('beta')).toBe(true)
 })
 
-test('captures the primary pointer, shows its draft, and ignores a second pointer', () => {
+test('redo buttons and focus recover when the last available action is used', async () => {
+  const { boards, choose } = setup('ru')
+  const user = userEvent.setup()
+  const labels = resources.ru.translation.panel.sketch
+  for (const label of [labels.undo, labels.redo, labels.clear, labels.clearPrompt, labels.clearYes])
+    expect(label).toMatch(/\p{Script=Cyrillic}/u)
+  const undo = () => screen.getByRole('button', { name: labels.undo }) as HTMLButtonElement
+  const redo = () => screen.getByRole('button', { name: labels.redo }) as HTMLButtonElement
+  const clear = () => screen.getByRole('button', { name: labels.clear }) as HTMLButtonElement
+  const canvas = () => screen.getByTestId('sketch-canvas')
+  const stroke = [{ x: 10, y: 20 }]
+  expect(redo().disabled).toBe(true)
+  act(() => boards.add('alpha', stroke))
+  act(() => undo().focus())
+  await user.keyboard('{Enter}')
+  expect(undo().disabled).toBe(true)
+  expect(redo().disabled).toBe(false)
+  expect(clear().disabled).toBe(false)
+  expect(document.activeElement).toBe(canvas())
+
+  choose('beta')
+  expect(redo().disabled).toBe(true)
+  choose('alpha')
+  expect(redo().disabled).toBe(false)
+  act(() => redo().focus())
+  await user.keyboard('{Enter}')
+  expect(boards.get('alpha')).toEqual([stroke])
+  expect(redo().disabled).toBe(true)
+  expect(document.activeElement).toBe(canvas())
+
+  await user.click(undo())
+  await user.click(clear())
+  expect(screen.getByRole('group', { name: labels.clearPrompt })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: labels.clearYes }))
+  expect(redo().disabled).toBe(true)
+  expect(clear().disabled).toBe(true)
+  expect(document.activeElement).toBe(canvas())
+})
+
+test('canvas shortcuts accept Russian physical keys and leave drafts and other controls alone', () => {
+  const { boards } = setup()
+  const canvas = screen.getByTestId('sketch-canvas')
+  const tool = screen.getByRole('button', { name: 'Select a sample area' })
+  const stroke = [{ x: 10, y: 20 }]
+  act(() => boards.add('alpha', stroke))
+  const undo = { key: '\u044f', code: 'KeyZ', ctrlKey: true }
+  fireEvent.keyDown(tool, undo)
+  fireEvent.keyDown(canvas, { ...undo, isComposing: true })
+  fireEvent.keyDown(canvas, { ...undo, altKey: true })
+  fireEvent.keyDown(canvas, { ...undo, repeat: true })
+  expect(boards.get('alpha')).toEqual([stroke])
+
+  fireEvent.keyDown(canvas, undo)
+  expect(boards.get('alpha')).toEqual([])
+  expect(boards.canRedo('alpha')).toBe(true)
+  const redoOnMac = { key: '\u042f', code: 'KeyZ', shiftKey: true, metaKey: true }
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  fireEvent.keyDown(canvas, redoOnMac)
+  expect(boards.get('alpha')).toEqual([])
+  fireEvent.keyDown(canvas, { key: 'Escape' })
+  expect(boards.canRedo('alpha')).toBe(true)
+  fireEvent.keyDown(canvas, redoOnMac)
+  expect(boards.get('alpha')).toEqual([stroke])
+
+  fireEvent.keyDown(canvas, undo)
+  fireEvent.keyDown(canvas, { key: '\u043d', code: 'KeyY', ctrlKey: true })
+  expect(boards.get('alpha')).toEqual([stroke])
+  fireEvent.keyDown(canvas, undo)
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  fireEvent.keyDown(canvas, { key: 'Enter' })
+  expect(boards.get('alpha')).toEqual([[{ x: 600, y: 400 }]])
+  expect(boards.canRedo('alpha')).toBe(false)
+})
+
+test('focuses a valid primary stroke for shortcuts, shows its draft, and ignores other pointers', () => {
   const { boards } = setup()
   const canvas = screen.getByRole('group', { name: 'Sketch board' })
   let captured: number | null = null
@@ -105,6 +183,24 @@ test('captures the primary pointer, shows its draft, and ignores a second pointe
       return new DOMRect(0, 0, 600, 400)
     },
   })
+  const tool = screen.getByRole('button', { name: 'Select a sample area' })
+  act(() => tool.focus())
+  fireEvent.pointerDown(canvas, {
+    pointerId: 2,
+    isPrimary: false,
+    button: 0,
+    clientX: 10,
+    clientY: 10,
+  })
+  fireEvent.pointerDown(canvas, {
+    pointerId: 1,
+    isPrimary: true,
+    button: 0,
+    clientX: -10,
+    clientY: 10,
+  })
+  expect(document.activeElement).toBe(tool)
+  expect(captured).toBeNull()
   fireEvent.pointerDown(canvas, {
     pointerId: 1,
     isPrimary: true,
@@ -112,6 +208,7 @@ test('captures the primary pointer, shows its draft, and ignores a second pointe
     clientX: 10,
     clientY: 10,
   })
+  expect(document.activeElement).toBe(canvas)
   fireEvent.pointerMove(canvas, { pointerId: 1, isPrimary: true, clientX: 20, clientY: 15 })
   expect(canvas.querySelector('polyline')?.getAttribute('points')).toBe('20,20 40,30')
   fireEvent.pointerUp(canvas, { pointerId: 2, isPrimary: false, clientX: 500, clientY: 300 })
@@ -126,6 +223,11 @@ test('captures the primary pointer, shows its draft, and ignores a second pointe
       { x: 60, y: 40 },
     ],
   ])
+  fireEvent.keyDown(canvas, { key: 'z', code: 'KeyZ', ctrlKey: true })
+  expect(boards.get('alpha')).toEqual([])
+  expect(boards.canRedo('alpha')).toBe(true)
+  fireEvent.keyDown(canvas, { key: 'z', code: 'KeyZ', metaKey: true, shiftKey: true })
+  expect(boards.get('alpha')).toHaveLength(1)
   fireEvent.pointerDown(canvas, {
     pointerId: 1,
     isPrimary: true,

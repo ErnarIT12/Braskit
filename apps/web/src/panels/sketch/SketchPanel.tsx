@@ -1,5 +1,5 @@
 import { Button } from '@braskit/ui'
-import { definePanel } from '@braskit/workbench'
+import { chordFromEvent, definePanel } from '@braskit/workbench'
 import { PencilIcon } from 'lucide-react'
 import {
   useContext,
@@ -21,12 +21,14 @@ import {
   boardPoint,
   HEIGHT,
   MAX_POINTS,
+  MAX_STROKES,
   WIDTH,
   type Point,
   type Stroke,
 } from './model.ts'
 
 type Input = number | 'keyboard'
+type HistoryAction = 'undo' | 'redo'
 type ActiveStroke = { input: Input; points: Stroke }
 const CONTROL_CLASS = 'h-auto min-h-(--bk-row-height) max-w-full whitespace-normal wrap-anywhere'
 const CENTER: Point = { x: WIDTH / 2, y: HEIGHT / 2 }
@@ -61,6 +63,7 @@ function Sketch() {
   const keyboardHelpId = useId()
   const drawing = useSyncExternalStore(boards.subscribe, () => boards.get(scope))
   const canAdd = useSyncExternalStore(boards.subscribe, () => boards.canAdd(scope))
+  const canRedo = useSyncExternalStore(boards.subscribe, () => boards.canRedo(scope))
   const [draft, setDraft] = useState<Stroke>([])
   const [cursor, setCursor] = useState<Point | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
@@ -132,8 +135,28 @@ function Sketch() {
     )
   }
 
+  function changeHistory(action: HistoryAction, trigger?: HTMLButtonElement) {
+    if (!boards || active.current || confirmClear) return
+    const restoreFocus = trigger && trigger.ownerDocument.activeElement === trigger
+    boards[action](scope)
+    const exhausted = action === 'undo' ? boards.get(scope).length === 0 : !boards.canRedo(scope)
+    if (exhausted && restoreFocus) canvas.current?.focus()
+  }
+
   function onKeyDown(event: KeyboardEvent<SVGSVGElement>) {
-    if (event.altKey || event.ctrlKey || event.metaKey || confirmClear) return
+    if (event.defaultPrevented || event.altKey || event.nativeEvent.isComposing || confirmClear)
+      return
+    if (event.ctrlKey || event.metaKey) {
+      const chord = chordFromEvent(event.nativeEvent)
+      if (!chord || chord.ctrl === chord.meta) return
+      let action: HistoryAction
+      if (chord.key === 'z') action = chord.shift ? 'redo' : 'undo'
+      else if (chord.key === 'y' && chord.ctrl && !chord.shift) action = 'redo'
+      else return
+      event.preventDefault()
+      if (!event.repeat) changeHistory(action)
+      return
+    }
     if (active.current && active.current.input !== 'keyboard') return
     const direction = DIRECTION[event.key]
     if (direction) {
@@ -179,14 +202,22 @@ function Sketch() {
           variant="secondary"
           className={CONTROL_CLASS}
           disabled={confirmClear || drawing.length === 0 || draft.length > 0}
-          onClick={() => boards.undo(scope)}
+          onClick={(event) => changeHistory('undo', event.currentTarget)}
         >
           {t('panel.sketch.undo')}
         </Button>
         <Button
           variant="secondary"
           className={CONTROL_CLASS}
-          disabled={confirmClear || drawing.length === 0 || draft.length > 0}
+          disabled={confirmClear || !canRedo || draft.length > 0}
+          onClick={(event) => changeHistory('redo', event.currentTarget)}
+        >
+          {t('panel.sketch.redo')}
+        </Button>
+        <Button
+          variant="secondary"
+          className={CONTROL_CLASS}
+          disabled={confirmClear || (drawing.length === 0 && !canRedo) || draft.length > 0}
           ref={clearButton}
           onClick={() => setConfirmClear(true)}
         >
@@ -244,7 +275,13 @@ function Sketch() {
       </p>
       {(!canAdd || draft.length >= MAX_POINTS) && (
         <p role="status" className="wrap-anywhere text-sm text-muted">
-          {t(draft.length >= MAX_POINTS ? 'panel.sketch.strokeLimit' : 'panel.sketch.boardLimit')}
+          {t(
+            draft.length >= MAX_POINTS
+              ? 'panel.sketch.strokeLimit'
+              : drawing.length >= MAX_STROKES
+                ? 'panel.sketch.boardStrokeLimit'
+                : 'panel.sketch.boardLimit',
+          )}
         </p>
       )}
       <svg
@@ -252,6 +289,7 @@ function Sketch() {
         data-testid="sketch-canvas"
         aria-label={t('panel.sketch.title')}
         aria-describedby={keyboardHelpId}
+        aria-keyshortcuts="Control+Z Meta+Z Control+Shift+Z Meta+Shift+Z Control+Y"
         role="group"
         tabIndex={0}
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
@@ -268,6 +306,7 @@ function Sketch() {
           if (!point || !start(event.pointerId, point)) return
           event.preventDefault()
           event.currentTarget.setPointerCapture(event.pointerId)
+          event.currentTarget.focus({ preventScroll: true })
           setCursor(null)
         }}
         onPointerMove={(event) => {
