@@ -95,6 +95,53 @@
         }
       }
     },
+    "github": {
+      "title": "GitHub",
+      "hint": "Public repositories only. Each load sends the repository name and list filters to GitHub without signing in.",
+      "repository": "Public repository",
+      "list": "List",
+      "issues": "Issues",
+      "pulls": "Pull requests",
+      "filter": "Status",
+      "state": {
+        "open": "Open",
+        "closed": "Closed"
+      },
+      "all": "All",
+      "load": "Load page",
+      "refresh": "Refresh page",
+      "clear": "Clear",
+      "start": "Enter an owner and repository, then load a page.",
+      "loading": "Loading GitHub results…",
+      "page": "Page {{page}}",
+      "offline": "Connect to the local Braskit server to use GitHub.",
+      "desktopOnly": "Public GitHub browsing is available in the Braskit desktop app.",
+      "denied": "This connection cannot read GitHub results.",
+      "empty": {
+        "issues": "No matching issues on this page.",
+        "pulls": "No matching pull requests on this page."
+      },
+      "error": {
+        "invalid": "Enter a GitHub repository as owner/repo.",
+        "notPublic": "Could not verify a public repository at that name.",
+        "rateLimited": "GitHub limited anonymous requests. Try again later.",
+        "network": "Could not reach GitHub. Check your connection and try again.",
+        "unavailable": "GitHub results could not be loaded safely.",
+        "busy": "Another GitHub page is loading. Try again in a moment.",
+        "budget": "This window reached its public GitHub limit. Try again in a new window.",
+        "notApproved": "The public GitHub request was not approved.",
+        "needsMain": "Focus the main Braskit window and try again."
+      },
+      "cap": "Only the first three pages are shown. Narrow the status filter for a different set.",
+      "previous": "Previous page",
+      "next": "Next page",
+      "consent": {
+        "title": "Allow anonymous reads from this public GitHub repository?",
+        "detail": "This window can read issues and pull requests for this repository until cleared or closed. At most 12 pages can be loaded per window. No sign-in is used.",
+        "allow": "Allow public reads",
+        "cancel": "Cancel"
+      }
+    },
     "activity": {
       "title": "Review activity",
       "sessions": "OpenAI Review sessions",
