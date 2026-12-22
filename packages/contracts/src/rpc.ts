@@ -94,6 +94,8 @@ export type MethodDef<P, R> = {
   kind: 'method'
   name: string
   scope: Scope
+  /** Client-local delivery policy: never queue or repeat across a changed link. */
+  replay?: false
   params: z.ZodType<P>
   result: z.ZodType<R>
 }

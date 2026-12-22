@@ -358,6 +358,33 @@ export const getReviewAvailability = defineMethod({
   result: z.strictObject({ configured: z.boolean() }),
 })
 // A read, not a command: it changes nothing and has no event.
+export const MAX_REVIEW_USAGE_LEASE_MS = 300_000
+export const ReviewUsageScope = z.strictObject({
+  projectId: ProjectId,
+  sessionId: AgentSessionId,
+  turnId: TurnId,
+})
+export type ReviewUsageScope = z.infer<typeof ReviewUsageScope>
+const measuredTokenCount = z.int().min(0).max(10_000_000)
+export const ReviewTokenUsage = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('unavailable') }),
+  z.strictObject({
+    kind: z.literal('reported'),
+    inputTokens: measuredTokenCount,
+    outputTokens: measuredTokenCount,
+    validForMs: z.int().min(1).max(MAX_REVIEW_USAGE_LEASE_MS),
+  }),
+])
+export type ReviewTokenUsage = z.infer<typeof ReviewTokenUsage>
+
+export const getReviewTokenUsage = defineMethod({
+  name: 'agent.reviewUsage.get',
+  scope: 'read',
+  replay: false,
+  params: ReviewUsageScope,
+  result: ReviewTokenUsage,
+})
+
 export const listAgentHistory = defineMethod({
   name: 'agent.history',
   scope: 'read',
