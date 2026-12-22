@@ -9,11 +9,16 @@ import {
 import { Badge, Button } from '@braskit/ui'
 import { definePanel } from '@braskit/workbench'
 import { ArrowUpIcon, TerminalIcon } from 'lucide-react'
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useStore } from 'zustand'
-import { useConnection, useSession, useWorkbenchProject } from '../../providers.tsx'
+import {
+  useConnection,
+  useReviewConfiguration,
+  useSession,
+  useWorkbenchProject,
+} from '../../providers.tsx'
 import { Transcript } from './Transcript.tsx'
 
 type FailureReason =
@@ -46,7 +51,9 @@ function AgentPanel() {
   const { t } = useTranslation()
   const client = useSession()
   const connection = useConnection()
-  const projects = useStore(client.collection(projectsTopic))
+  const review = useReviewConfiguration()
+  const projectStore = client.collection(projectsTopic)
+  const projects = useStore(projectStore)
   const sessions = useStore(client.collection(agentSessionsTopic))
   const workbenchProject = useWorkbenchProject()
   const [selectedProjectId, setProjectId] = useState('')
@@ -58,6 +65,15 @@ function AgentPanel() {
   const [retrying, setRetrying] = useState<string | null>(null)
   const [retried, setRetried] = useState<Record<string, string>>({})
   const sending = useRef(false)
+  const panelRoot = useRef<HTMLDivElement>(null)
+  const projectAuthority = useMemo(() => Symbol(), [client, projectId])
+  const activeProject = useRef<symbol | null>(null)
+  useLayoutEffect(() => {
+    activeProject.current = projectAuthority
+    return () => {
+      activeProject.current = null
+    }
+  }, [projectAuthority])
   const disclosureId = useId()
   const project = projects.byId[projectId]
   const choices = sessions.ids
@@ -72,6 +88,7 @@ function AgentPanel() {
   const unavailable = projects.status === 'error' || sessions.status === 'error'
   const ready =
     canWrite &&
+    review === 'configured' &&
     linked &&
     project?.inspection.status === 'ok' &&
     (!sessionId || current?.status === 'idle')
@@ -79,6 +96,7 @@ function AgentPanel() {
 
   const canRetry =
     canWrite &&
+    review === 'configured' &&
     linked &&
     project?.inspection.status === 'ok' &&
     current?.status === 'idle' &&
@@ -89,8 +107,29 @@ function AgentPanel() {
     current.requested.effort === null &&
     current.queue.count === 0
 
+  function actionOwner() {
+    const root = panelRoot.current
+    const mounted = () => root !== null && panelRoot.current === root
+    const scoped = () => mounted() && activeProject.current === projectAuthority
+    const onConnection = () => scoped() && client.connection.getState() === connection
+    const canDispatch = () => {
+      if (!onConnection()) return false
+      const latest = projectStore.getState()
+      return latest.status === 'ready' && latest.byId[projectId]?.inspection.status === 'ok'
+    }
+    return { mounted, scoped, onConnection, canDispatch }
+  }
+
   async function retry(turnId: string) {
-    if (!canRetry || pending || sending.current || retried[sessionId] === turnId) return
+    const owner = actionOwner()
+    if (
+      !canRetry ||
+      pending ||
+      sending.current ||
+      retried[sessionId] === turnId ||
+      !owner.canDispatch()
+    )
+      return
     sending.current = true
     setPending(true)
     setRetrying(turnId)
@@ -99,6 +138,7 @@ function AgentPanel() {
     try {
       await client.dispatch(retryAgentTurn, { sessionId, turnId })
     } catch (error) {
+      if (!owner.scoped()) return
       // If the reply was lost, do not make a second paid attempt from the same row.
       // Definitive protocol rejections are safe to try again when their blocker clears.
       const refused =
@@ -109,47 +149,65 @@ function AgentPanel() {
       }
       setFailure(refused ? failureKey(error) : 'panel.agent.uncertain')
     } finally {
-      sending.current = false
-      setRetrying(null)
-      setPending(false)
+      if (owner.mounted()) {
+        sending.current = false
+        setRetrying(null)
+        setPending(false)
+      }
     }
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (disabled || sending.current) return
+    const owner = actionOwner()
+    if (disabled || sending.current || !owner.canDispatch()) return
     sending.current = true
     setPending(true)
     setFailure(null)
     let target = sessionId
+    let issued = false
     try {
       if (!target) {
         const created = await client.dispatch(createAgentSession, {
           projectId,
           provider: 'openai-review',
         })
+        // Do not move the draft to a stale session or send after changing workbench.
+        if (!owner.canDispatch()) return
         target = created.sessionId
         setSessionId(target)
         // A failed send should keep the text in this session, not create another one.
         setDrafts(({ [key]: _old, ...rest }) => ({ ...rest, [target]: draft }))
       }
+      if (!owner.canDispatch()) return
+      issued = true
       await client.dispatch(sendAgentMessage, {
         sessionId: target,
         messageId: crypto.randomUUID(),
         mode: 'turn',
         text: draft.trim(),
       })
-      setDrafts(({ [target]: _old, ...rest }) => rest)
+      // A definitive acknowledgment may arrive after reconnecting. Reconcile only this draft.
+      if (owner.scoped()) {
+        setDrafts((current) => {
+          if (current[target] !== draft) return current
+          const { [target]: _old, ...rest } = current
+          return rest
+        })
+      }
     } catch (error) {
-      setFailure(failureKey(error))
+      if (owner.onConnection()) setFailure(failureKey(error))
+      else if (issued && owner.scoped()) setFailure('panel.agent.uncertain')
     } finally {
-      sending.current = false
-      setPending(false)
+      if (owner.mounted()) {
+        sending.current = false
+        setPending(false)
+      }
     }
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col text-sm" data-testid="panel-agent">
+    <div ref={panelRoot} className="flex h-full min-h-0 flex-col text-sm" data-testid="panel-agent">
       <header className="flex flex-wrap items-center gap-2 border-b border-border p-3">
         <TerminalIcon className="size-4 text-accent" aria-hidden="true" />
         <span className="font-mono font-medium">{t('panel.agent.provider')}</span>
@@ -224,7 +282,7 @@ function AgentPanel() {
       >
         <div className="flex items-center gap-2 text-xs text-muted" role="status">
           {unavailable ? (
-            t('panel.agent.unavailable')
+            t('panel.agent.collectionsUnavailable')
           ) : connection.status !== 'open' ? (
             t(`connection.${connection.status}`)
           ) : !canWrite ? (
@@ -233,6 +291,8 @@ function AgentPanel() {
             t('panel.agent.loading')
           ) : pending ? (
             t('panel.agent.sending')
+          ) : review !== 'configured' ? (
+            t(`panel.settings.connections.state.${review}`)
           ) : current ? (
             <Badge tone={current.status === 'error' ? 'error' : 'accent'}>
               {t(`panel.agent.state.${current.status}`)}
