@@ -7,6 +7,8 @@ import { useStore } from 'zustand'
 import { windowTimers, type Bootstrapped } from './bootstrap.ts'
 import { Notices, type AppNotice } from './Notices.tsx'
 import { panelRegistry } from './panels/index.ts'
+import { SketchBoardsContext } from './panels/sketch/context.ts'
+import { createSketchBoards } from './panels/sketch/model.ts'
 import { appPresets, DEFAULT_PRESET } from './presets.ts'
 import { AppProviders, WorkbenchProjectContext, useSession } from './providers.tsx'
 import { projectLayoutStorage } from './project-layout-storage.ts'
@@ -59,6 +61,7 @@ function Shell(props: AppProps) {
   const { t } = useTranslation()
   const projects = useStore(session.collection(projectsTopic))
   const [choice, setChoice] = useState('')
+  const [sketchBoards] = useState(createSketchBoards)
   const projectId =
     bridge && ProjectId.safeParse(choice).success && projects.byId[choice] ? choice : null
   const storageForProject = useMemo(() => projectLayoutStorage(storage), [storage])
@@ -112,25 +115,27 @@ function Shell(props: AppProps) {
             </div>
           )}
           <div className="min-h-0 flex-1">
-            <WorkbenchProjectContext value={projectId}>
-              <Workbench
-                key={projectId ?? 'shared'}
-                onLayoutDispose={scoped.settle}
-                registry={panelRegistry}
-                commands={NO_COMMANDS}
-                presets={appPresets}
-                defaultPresetId={DEFAULT_PRESET}
-                storage={scoped.storage}
-                settings={settings}
-                services={services}
-                platform={platform}
-                timers={timers}
-                onNotice={onNotice}
-              >
-                <Notices notices={notices} onDismiss={dismiss} />
-                <WorkbenchStatusBar />
-              </Workbench>
-            </WorkbenchProjectContext>
+            <SketchBoardsContext value={sketchBoards}>
+              <WorkbenchProjectContext value={projectId}>
+                <Workbench
+                  key={projectId ?? 'shared'}
+                  onLayoutDispose={scoped.settle}
+                  registry={panelRegistry}
+                  commands={NO_COMMANDS}
+                  presets={appPresets}
+                  defaultPresetId={DEFAULT_PRESET}
+                  storage={scoped.storage}
+                  settings={settings}
+                  services={services}
+                  platform={platform}
+                  timers={timers}
+                  onNotice={onNotice}
+                >
+                  <Notices notices={notices} onDismiss={dismiss} />
+                  <WorkbenchStatusBar />
+                </Workbench>
+              </WorkbenchProjectContext>
+            </SketchBoardsContext>
           </div>
         </>
       )}
