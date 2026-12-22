@@ -184,7 +184,10 @@ function rows(value: unknown, request: GitHubReadRequest): GitHubItem[] | null {
     if (request.list === 'pulls' && !matchesAscii(row.url, repo + '/pulls/' + row.number))
       return null
     // GitHub's title is untrusted plain text and never becomes a link, HTML or Markdown.
-    const title = row.title.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().slice(0, 240)
+    const title = row.title
+      .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+      .trim()
+      .slice(0, 240)
     if (!title) return null
     numbers.add(row.number)
     items.push({ number: row.number, title, state: row.state })
