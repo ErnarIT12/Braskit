@@ -282,6 +282,10 @@
     }
   },
   "shell": {
+    "navigation": {
+      "label": "Workbench tools",
+      "review": "Review chat"
+    },
     "projectLayout": {
       "label": "Workbench project",
       "shared": "Shared workbench"
