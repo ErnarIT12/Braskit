@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@braskit/contracts": "workspace:*",
+    "@braskit/i18n": "workspace:*",
     "@braskit/server": "workspace:*",
     "@braskit/web": "workspace:*"
   },
