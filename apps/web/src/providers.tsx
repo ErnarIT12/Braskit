@@ -1,17 +1,24 @@
 import type { ClientSession, ConnectionState } from '@braskit/client-core'
-import type { BraskitBridge } from '@braskit/contracts'
+import { getReviewAvailability, type BraskitBridge } from '@braskit/contracts'
 import type { i18n } from '@braskit/i18n'
 import {
   createContext,
   useContext,
   useEffect,
   useMemo,
+  useState,
   type ReactElement,
   type ReactNode,
 } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { useStore } from 'zustand'
 import { createStore, type StoreApi } from 'zustand/vanilla'
+import {
+  observeReviewConfiguration,
+  reviewConfigurationFor,
+  type ReviewConfiguration,
+  type ReviewConfigurationResult,
+} from './review-configuration.ts'
 
 /** What the server panel shows beyond the current state: how often and why the link broke. */
 export type ConnectionDiagnostics = { reconnects: number; lastReason: string | null }
@@ -29,6 +36,7 @@ function diagnosticsOf(state: ConnectionState): ConnectionDiagnostics {
 }
 
 const SessionContext = createContext<Context | null>(null)
+const ReviewConfigurationContext = createContext<ReviewConfiguration>('unavailable')
 export const WorkbenchProjectContext = createContext<string | null>(null)
 export function useWorkbenchProject(): string | null {
   return useContext(WorkbenchProjectContext)
@@ -42,6 +50,23 @@ export function AppProviders(props: {
   children: ReactNode
 }): ReactElement {
   const { session, bridge } = props
+  const connection = useStore(session.connection)
+  const reviewGeneration = useMemo(() => ({}), [session, connection])
+  const [report, setReport] = useState<{ generation: object; result: ReviewConfigurationResult }>()
+  const review = reviewConfigurationFor(
+    connection,
+    report?.generation === reviewGeneration ? report.result : undefined,
+  )
+  useEffect(
+    () =>
+      observeReviewConfiguration(
+        connection,
+        session.connection.getState,
+        () => session.rpc.call(getReviewAvailability, {}),
+        (result) => setReport({ generation: reviewGeneration, result }),
+      ),
+    [connection, reviewGeneration, session],
+  )
   const value = useMemo<Context>(
     () => ({
       session,
@@ -68,7 +93,9 @@ export function AppProviders(props: {
   }, [session, value])
   return (
     <I18nextProvider i18n={props.i18n}>
-      <SessionContext value={value}>{props.children}</SessionContext>
+      <SessionContext value={value}>
+        <ReviewConfigurationContext value={review}>{props.children}</ReviewConfigurationContext>
+      </SessionContext>
     </I18nextProvider>
   )
 }
@@ -90,6 +117,10 @@ export function useBridge(): BraskitBridge | undefined {
 
 export function useConnection(): ConnectionState {
   return useStore(useAppContext().session.connection)
+}
+
+export function useReviewConfiguration(): ReviewConfiguration {
+  return useContext(ReviewConfigurationContext)
 }
 
 export function useDiagnostics(): ConnectionDiagnostics {
