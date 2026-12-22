@@ -1,4 +1,9 @@
-import { PROTOCOL_VERSION, type BraskitBridge, type Project } from '@braskit/contracts'
+import {
+  PROTOCOL_VERSION,
+  type BraskitBridge,
+  type GitHubBridge,
+  type Project,
+} from '@braskit/contracts'
 import type { ClientSession, CollectionState, ConnectionState } from '@braskit/client-core'
 import { createI18n, resources } from '@braskit/i18n'
 import { createSettingsStore, parseSettings } from '@braskit/workbench'
@@ -10,6 +15,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { App } from './App.tsx'
 import { project } from './panels/projects/fake-session.ts'
+import { folderBridge } from './panels/projects/render.tsx'
 
 // The real workbench needs a laid out dockview; here it only has to hold its children.
 const shown: { onNotice?: (notice: WorkbenchNotice) => void; openPanel: ReturnType<typeof vi.fn> } =
@@ -194,10 +200,13 @@ test('a removed project falls back to shared and cancellation does not silently 
 })
 
 test('opens the GitHub dock panel only when the desktop bridge supports it', async () => {
-  const readPage = vi.fn()
-  const cancel = vi.fn()
-  const clear = vi.fn()
-  const bridge = { github: { readPage, cancel, clear } } as BraskitBridge
+  const readPage = vi.fn<GitHubBridge['readPage']>()
+  const cancel = vi.fn<GitHubBridge['cancel']>()
+  const clear = vi.fn<GitHubBridge['clear']>()
+  const bridge: BraskitBridge = {
+    ...folderBridge(async () => null),
+    github: { readPage, cancel, clear },
+  }
   setup({ status: 'connecting', attempt: 1 }, [], bridge)
   const tools = within(screen.getByRole('navigation', { name: 'Workbench tools' }))
   await userEvent.click(tools.getByRole('button', { name: 'GitHub' }))
