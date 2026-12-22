@@ -54,6 +54,8 @@ export type WorkbenchProps = {
   timers: Timers
   onNotice?(notice: WorkbenchNotice): void
   onLayoutDispose?(settled: Promise<void>): void
+  /** Above the dock, inside the workbench, once the current layout has been restored. */
+  header?: ReactNode
   /**
    * Shown below the panels, inside the workbench, so that it can use `useWorkbench()`: a status
    * bar, for one.
@@ -129,6 +131,7 @@ export function Workbench(props: WorkbenchProps): ReactElement {
     null,
   )
   const controller = ready?.controller ?? null
+  const [restoredController, setRestoredController] = useState<WorkbenchController | null>(null)
   const onLayoutDispose = useRef(props.onLayoutDispose)
   const [userPresets, setUserPresets] = useState<readonly UserPreset[]>([])
   const [dialog, setDialog] = useState<'palette' | 'savePreset' | null>(null)
@@ -172,8 +175,15 @@ export function Workbench(props: WorkbenchProps): ReactElement {
     const flush = () =>
       controller.flush().catch((error: unknown) => console.error('Cannot save the layout', error))
     window.addEventListener('pagehide', flush)
-    controller.start().catch((error: unknown) => console.error('Cannot restore the layout', error))
+    let active = true
+    controller.start().then(
+      () => {
+        if (active) setRestoredController(controller)
+      },
+      (error: unknown) => console.error('Cannot restore the layout', error),
+    )
     return () => {
+      active = false
       window.removeEventListener('pagehide', flush)
       unsubscribe()
       const settled = controller.dispose()
@@ -283,6 +293,7 @@ export function Workbench(props: WorkbenchProps): ReactElement {
   return (
     <WorkbenchContext value={value}>
       <div className="flex size-full flex-col">
+        {controller && restoredController === controller ? props.header : null}
         <div className="min-h-0 flex-1" data-testid="workbench">
           <DockviewReact components={components} theme={DOCKVIEW_THEME} onReady={onReady} />
         </div>

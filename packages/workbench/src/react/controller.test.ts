@@ -631,6 +631,47 @@ test('nothing is written while the windows of a restored layout open, and the la
   controller.dispose()
 })
 
+test('a saved singleton cannot be reopened while its window is still being restored', async () => {
+  const { fake, controller } = setup(withWindow())
+  windowOpensAfter(20_000)(fake)
+  await controller.start()
+
+  controller.openPanel('server')
+  expect(types(fake)).toEqual(['welcome'])
+  controller.openPanel('side')
+  expect(types(fake)).toContain('side')
+  fake.getPanel('welcome')?.api.close()
+  controller.openPanel('welcome')
+  expect(types(fake)).toContain('welcome')
+
+  await vi.advanceTimersByTimeAsync(10_001)
+  controller.openPanel('server')
+  expect(types(fake)).not.toContain('server')
+
+  await vi.advanceTimersByTimeAsync(9_999)
+  controller.openPanel('server')
+  expect(types(fake).filter((type) => type === 'server')).toHaveLength(1)
+  expect(fake.focused.at(-1)).toBe('server')
+  controller.dispose()
+})
+
+test('replacing a layout clears the old reserved window panels', async () => {
+  const { fake, controller } = setup(withWindow())
+  windowOpensAfter(20_000)(fake)
+  await controller.start()
+
+  controller.openPanel('server')
+  expect(types(fake)).not.toContain('server')
+  controller.applyPreset('focus')
+  controller.openPanel('server')
+  expect(types(fake)).toEqual(['welcome', 'server'])
+
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(types(fake)).toEqual(['welcome', 'server'])
+  expect(fake.violations).toEqual([])
+  controller.dispose()
+})
+
 test('leaving the page while the windows open writes nothing', async () => {
   const win = stubWindow()
   const { fake, storage, controller } = setup(withWindow())
