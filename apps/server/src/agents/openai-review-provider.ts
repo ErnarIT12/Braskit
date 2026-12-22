@@ -1,5 +1,6 @@
 import type { AgentProvider } from './provider.ts'
 import { failure, maxTextUnits, readReviewStream, record } from './review-stream.ts'
+import { readReviewTokenReport } from './review-token-report.ts'
 
 const endpoint = 'https://api.openai.com/v1/responses'
 const timeoutMs = 90_000
@@ -48,7 +49,7 @@ export function createOpenAIReviewProvider(
 
   return {
     id: 'openai-review',
-    async run({ text, signal: cancelled, onTextDelta }) {
+    async run({ text, signal: cancelled, onTextDelta, onReviewTokenReport }) {
       const signal = AbortSignal.any([cancelled, AbortSignal.timeout(timeoutMs)])
       try {
         signal.throwIfAborted()
@@ -73,7 +74,17 @@ export function createOpenAIReviewProvider(
         signal.throwIfAborted()
         const final = await readReviewStream(response, signal, onTextDelta)
         signal.throwIfAborted()
-        return answer(final)
+        const reply = answer(final)
+        signal.throwIfAborted()
+        if (onReviewTokenReport) {
+          try {
+            // Observer failures must neither replace the reply nor surface diagnostics.
+            void Promise.resolve(onReviewTokenReport(readReviewTokenReport(final))).catch(() => {})
+          } catch {
+            // A synchronous observer can fail before returning a promise.
+          }
+        }
+        return reply
       } catch {
         // Do not surface fetch errors, upstream bodies, the prompt, or credentials.
         throw failure()

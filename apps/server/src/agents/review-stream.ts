@@ -147,7 +147,7 @@ export async function readReviewStream(
   response: Response,
   signal: AbortSignal,
   onTextDelta?: (text: string) => void,
-): Promise<unknown> {
+): Promise<Record<string, unknown>> {
   const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
   if (!response.ok || !response.body || mediaType !== 'text/event-stream') {
     void response.body?.cancel().catch(() => {})

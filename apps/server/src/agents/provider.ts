@@ -1,4 +1,5 @@
 import type { Capabilities, ProviderId } from '@braskit/contracts'
+import type { ReviewTokenReport } from './review-token-report.ts'
 
 export type AgentTurn = {
   sessionId: string
@@ -8,6 +9,8 @@ export type AgentTurn = {
   text: string
   signal: AbortSignal
   onTextDelta?: (text: string) => void
+  // Trusted in-process observer of a valid Review response, not a settled turn or a bill.
+  onReviewTokenReport?: (report: ReviewTokenReport) => void
 }
 
 // Trusted host injection only. Neither executable paths nor permissions come from RPC.
