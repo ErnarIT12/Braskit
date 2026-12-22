@@ -149,3 +149,74 @@ test('captures the primary pointer, shows its draft, and ignores a second pointe
   fireEvent.lostPointerCapture(canvas, { pointerId: 1, isPrimary: true })
   expect(boards.get('alpha')).toHaveLength(1)
 })
+
+async function openSample() {
+  await userEvent.click(screen.getByRole('button', { name: 'Select a sample area' }))
+  return screen.getByRole('group', { name: 'Sample area preview' })
+}
+
+test('selects and clears an area from the keyboard and returns focus to the sketch board', async () => {
+  setup()
+  const sample = await openSample()
+  expect(document.activeElement).toBe(sample)
+  fireEvent.keyDown(sample, { key: 'Enter' })
+  expect(screen.getByRole('status').textContent).toContain('First corner set')
+  fireEvent.keyDown(sample, { key: 'ArrowRight', shiftKey: true })
+  fireEvent.keyDown(sample, { key: 'ArrowDown', shiftKey: true })
+  fireEvent.keyDown(sample, { key: 'Enter' })
+  expect(screen.getByTestId('sample-region-selected').getAttribute('x')).toBe('600')
+  expect(screen.getByRole('status').textContent).toContain('32 × 32 preview units')
+
+  fireEvent.keyDown(sample, { key: 'Enter' })
+  fireEvent.keyDown(sample, { key: 'ArrowLeft', shiftKey: true })
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel selection' }))
+  expect(screen.getByTestId('sample-region-selected').getAttribute('x')).toBe('600')
+  expect(screen.queryByTestId('sample-region-draft')).toBeNull()
+
+  fireEvent.keyDown(sample, { key: 'Enter' })
+  fireEvent.keyDown(sample, { key: 'Escape' })
+  expect(screen.getByRole('status').textContent).toContain('32 × 32 preview units')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Clear area' }))
+  expect(screen.queryByTestId('sample-region-selected')).toBeNull()
+  expect(document.activeElement).toBe(sample)
+  await userEvent.click(screen.getByRole('button', { name: 'Back to drawing' }))
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Select a sample area' }))
+})
+
+test('two clicks select reversed corners; a tiny replacement and a fresh scope cannot inherit it', async () => {
+  const { choose, boards } = setup()
+  const sample = await openSample()
+  sample.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400)
+  fireEvent.click(sample, { clientX: 500, clientY: 300 })
+  fireEvent.pointerMove(sample, {
+    clientX: -10,
+    clientY: 410,
+    pointerType: 'mouse',
+    isPrimary: true,
+  })
+  const draft = screen.getByTestId('sample-region-draft')
+  expect(draft.getAttribute('x')).toBe('0')
+  expect(draft.getAttribute('height')).toBe('200')
+  fireEvent.click(sample, { clientX: 100, clientY: 50 })
+  const selected = () => screen.getByTestId('sample-region-selected')
+  expect(selected().getAttribute('x')).toBe('200')
+  expect(selected().getAttribute('y')).toBe('100')
+  expect(selected().getAttribute('width')).toBe('800')
+  expect(selected().getAttribute('height')).toBe('500')
+  fireEvent.click(sample, { clientX: 110, clientY: 55 })
+  fireEvent.click(sample, { clientX: 111, clientY: 56 })
+  expect(screen.getByRole('status').textContent).toContain('too small')
+  expect(selected().getAttribute('width')).toBe('800')
+  expect(boards.get('alpha')).toEqual([])
+
+  await userEvent.click(screen.getByRole('button', { name: 'Back to drawing' }))
+  await openSample()
+  expect(screen.queryByTestId('sample-region-selected')).toBeNull()
+  choose('beta')
+  await openSample()
+  expect(screen.getByRole('status').textContent).toBe('No area selected.')
+  choose('alpha')
+  await openSample()
+  expect(screen.queryByTestId('sample-region-selected')).toBeNull()
+})
