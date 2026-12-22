@@ -37,7 +37,8 @@ import { createSqliteStorage } from './storage/sqlite-storage.ts'
 import { agentDelivery, recoverPendingDeliveries } from './agents/delivery.ts'
 import type { AgentProvider } from './agents/provider.ts'
 import { createAgentPreviews } from './agents/preview.ts'
-import { agentMethods, agentTopics } from './agents/rpc.ts'
+import { createReviewUsage } from './agents/review-usage.ts'
+import { agentMethods, agentTopics, reviewUsageMethod } from './agents/rpc.ts'
 import { inspectProjectHandler } from './projects/inspect.ts'
 import { projectMethods, projectTopics } from './projects/rpc.ts'
 import { worktreeMethods, worktreeTopics } from './worktrees/rpc.ts'
@@ -134,12 +135,25 @@ async function serve(
   const previews = createAgentPreviews((sessionId, patch) =>
     rpc.publishLive(agentLiveTopic.name, sessionId, patch),
   )
+  const reviewUsage = createReviewUsage({
+    storage,
+    clock,
+    timers: systemTimers,
+    isCommitted: () => !state.db.isTransaction,
+  })
   const worker = createEffectWorker({
     core,
     storage,
     handlers: {
       [PROJECT_INSPECT_EFFECT]: inspectProjectHandler,
-      [AGENT_EFFECTS.deliver]: agentDelivery(core, storage, options.agentProvider, clock, previews),
+      [AGENT_EFFECTS.deliver]: agentDelivery(
+        core,
+        storage,
+        options.agentProvider,
+        clock,
+        previews,
+        reviewUsage,
+      ),
     },
     clock,
     timers: systemTimers,
@@ -149,6 +163,7 @@ async function serve(
     methods: [
       ...projectMethods(core),
       ...agentMethods(core, storage, options.agentProvider),
+      reviewUsageMethod(reviewUsage),
       ...worktreeMethods(core, storage),
     ],
     topics: [
@@ -163,10 +178,11 @@ async function serve(
     position: () => core.position(),
     ...logging,
   })
-  // Two listeners, because the core isolates them from each other: a client that cannot be
-  // served must not keep the queue from seeing the new work.
+  // Isolated listeners: a client that cannot be served must not keep the queue
+  // from seeing the new work.
   core.onCommit(({ position, ops }) => rpc.publish({ position, ops }))
   core.onCommit(({ ops }) => previews.committed(ops))
+  const stopReviewUsage = core.onCommit(reviewUsage.committed)
   core.onCommit(() => worker.wake())
 
   const listener = getRequestListener(createApp(version).fetch)
@@ -212,6 +228,8 @@ async function serve(
   })
 
   async function shutdown() {
+    reviewUsage.close()
+    stopReviewUsage()
     // Every step runs, and the first failure is the one reported.
     let failure: { error: unknown } | undefined
     try {
