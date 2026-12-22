@@ -1,6 +1,7 @@
 import { RpcCallError, type ClientSession, type CollectionState } from '@braskit/client-core'
 import {
   agentSessionsTopic,
+  getReviewAvailability,
   type AgentItem,
   type AgentLivePatch,
   type AgentLiveSnapshot,
@@ -13,6 +14,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { AppProviders } from '../../providers.tsx'
 import { fakeProjectsSession, project } from '../projects/fake-session.ts'
+import { Connections } from '../settings/Connections.tsx'
 import { agentPanel } from './AgentPanel.tsx'
 import { REVIEW_COMPARE_TEXT_LIMIT } from './compare-review.ts'
 
@@ -32,7 +34,10 @@ type LiveListener = {
   live(value: AgentLivePatch): void
 }
 
-function setup() {
+function setup(
+  readConfiguration: () => Promise<{ configured: boolean }> = async () => ({ configured: true }),
+  showConnections = false,
+) {
   const { session, store, connection } = fakeProjectsSession([
     project(first, 'Alpha', {
       inspection: { status: 'ok', isGitRepo: true, inspectedAt: null },
@@ -75,22 +80,26 @@ function setup() {
     }
     return { position: 2 }
   })
+  const call = vi.fn(readConfiguration)
   const client = {
     ...session,
     collection: (topic: { name: string }) =>
       topic.name === agentSessionsTopic.name ? sessions : store,
     dispatch,
-    rpc: { subscribe, subscribeLive },
+    rpc: { call, subscribe, subscribeLive },
   } as unknown as ClientSession
   const Panel = agentPanel.component
-  render(
+  const { unmount } = render(
     <AppProviders i18n={createI18n('en')} session={client}>
+      {showConnections && <Connections />}
       <Panel params={{}} panelId="agent" api={{ setTitle() {}, close() {}, updateParams() {} }} />
     </AppProviders>,
   )
   return {
+    call,
     dispatch,
     subscribe,
+    unmount,
     unsubscribe,
     connection,
     sessions,
@@ -102,6 +111,133 @@ function setup() {
 const selection = () => screen.getByRole('combobox', { name: 'Choose a project' })
 const task = () => screen.getByRole('textbox') as HTMLTextAreaElement
 const send = () => screen.getByRole('button', { name: 'Send task' }) as HTMLButtonElement
+
+test('shares one configuration read; an unconfigured server keeps drafts without sending', async () => {
+  const { call, dispatch, connection } = setup(async () => ({ configured: false }), true)
+  await waitFor(() => expect(call).toHaveBeenCalledExactlyOnceWith(getReviewAvailability, {}))
+  await userEvent.selectOptions(selection(), first)
+  await userEvent.type(task(), 'Keep this draft.')
+  expect(screen.getAllByText('Not configured on this server')).toHaveLength(2)
+  expect(send().disabled).toBe(true)
+  fireEvent.submit(task().form!)
+  expect(dispatch).not.toHaveBeenCalled()
+
+  const link = connection.getState()
+  call.mockResolvedValueOnce({ configured: true })
+  act(() => {
+    connection.setState({ status: 'reconnecting', attempt: 1, retryAt: 0, reason: 'test' }, true)
+  })
+  expect(send().disabled).toBe(true)
+  if (link.status !== 'open') throw new Error('Expected the fixture to be connected')
+  act(() => connection.setState({ ...link, session: { ...link.session, id: 'new' } }, true))
+  await waitFor(() => expect(send().disabled).toBe(false))
+  expect(screen.getByText('Configured on the server')).toBeTruthy()
+  expect(call).toHaveBeenCalledTimes(2)
+  expect(task().value).toBe('Keep this draft.')
+  expect(dispatch).not.toHaveBeenCalled()
+})
+
+test('does not enable send for an older server or a late reply from an old connection', async () => {
+  const old = Promise.withResolvers<{ configured: boolean }>()
+  const read = vi
+    .fn(() => old.promise)
+    .mockImplementationOnce(() => old.promise)
+    .mockRejectedValueOnce(new RpcCallError('unknown_method', 'Unknown method'))
+  const { call, connection, dispatch } = setup(read, true)
+  await waitFor(() => expect(call).toHaveBeenCalledOnce())
+  await userEvent.selectOptions(selection(), first)
+  await userEvent.type(task(), 'Do not send on stale configuration.')
+  const link = connection.getState()
+  if (link.status !== 'open') throw new Error('Expected the fixture to be connected')
+  act(() => connection.setState({ ...link, session: { ...link.session, id: 'new' } }, true))
+  await waitFor(() =>
+    expect(screen.getAllByText('Configuration status unavailable')).toHaveLength(2),
+  )
+  await act(async () => old.resolve({ configured: true }))
+  expect(send().disabled).toBe(true)
+  expect(task().value).toBe('Do not send on stale configuration.')
+  expect(dispatch).not.toHaveBeenCalled()
+  expect(call).toHaveBeenCalledTimes(2)
+})
+
+test('a new connection cannot send the draft after an older session creation finishes', async () => {
+  const { dispatch, connection } = setup()
+  const created = Promise.withResolvers<{ position: number; sessionId: string }>()
+  dispatch.mockImplementationOnce(() => created.promise)
+  await userEvent.selectOptions(selection(), first)
+  await userEvent.type(task(), 'Keep this draft after reconnect.')
+  await userEvent.click(send())
+  expect(dispatch).toHaveBeenCalledOnce()
+
+  const link = connection.getState()
+  if (link.status !== 'open') throw new Error('Expected the fixture to be connected')
+  act(() =>
+    connection.setState({ status: 'reconnecting', attempt: 1, retryAt: 0, reason: 'test' }, true),
+  )
+  await act(async () => created.resolve({ position: 1, sessionId: id }))
+  expect(dispatch).toHaveBeenCalledOnce()
+  expect(task().value).toBe('Keep this draft after reconnect.')
+  expect(send().disabled).toBe(true)
+  act(() => connection.setState({ ...link, session: { ...link.session, id: 'new' } }, true))
+  await waitFor(() => expect(send().disabled).toBe(false))
+  const sessions = screen.getByRole('combobox', { name: 'Session' }) as HTMLSelectElement
+  expect(sessions.value).toBe('')
+  expect(task().value).toBe('Keep this draft after reconnect.')
+  expect(dispatch).toHaveBeenCalledOnce()
+})
+
+test('closing the panel while creating a session does not send its draft on the same link', async () => {
+  const { dispatch, unmount } = setup()
+  const created = Promise.withResolvers<{ position: number; sessionId: string }>()
+  dispatch.mockImplementationOnce(() => created.promise)
+  await userEvent.selectOptions(selection(), first)
+  await userEvent.type(task(), 'Do not send when this panel is gone.')
+  await userEvent.click(send())
+  expect(dispatch).toHaveBeenCalledOnce()
+
+  unmount()
+  await act(async () => created.resolve({ position: 1, sessionId: id }))
+  expect(dispatch).toHaveBeenCalledOnce()
+})
+
+test.each(['acknowledged', 'uncertain'] as const)(
+  'reconciles an already issued send after reconnect when %s',
+  async (outcome) => {
+    const { connection, dispatch } = setup()
+    await userEvent.selectOptions(selection(), first)
+    await userEvent.type(task(), 'Create the session first.')
+    await userEvent.click(send())
+    await waitFor(() => expect(task().value).toBe(''))
+    expect(dispatch).toHaveBeenCalledTimes(2)
+
+    const ack = Promise.withResolvers<{ position: number }>()
+    dispatch.mockImplementationOnce(() => ack.promise)
+    const submitted = 'A draft already sent on the earlier connection.'
+    await userEvent.type(task(), submitted)
+    await userEvent.click(send())
+    expect(dispatch).toHaveBeenCalledTimes(3)
+    expect(dispatch.mock.calls[2]).toEqual([
+      expect.objectContaining({ name: 'agent.message.send' }),
+      { sessionId: id, messageId: expect.any(String), mode: 'turn', text: submitted },
+    ])
+
+    const link = connection.getState()
+    if (link.status !== 'open') throw new Error('Expected the fixture to be connected')
+    act(() => connection.setState({ ...link, session: { ...link.session, id: 'new' } }, true))
+    await act(async () => {
+      if (outcome === 'acknowledged') ack.resolve({ position: 3 })
+      else ack.reject(new RpcCallError('timeout', 'Call timed out'))
+    })
+    if (outcome === 'acknowledged') {
+      expect(task().value).toBe('')
+      expect(send().disabled).toBe(true)
+    } else {
+      expect(task().value).toBe(submitted)
+      expect(screen.getByRole('alert').textContent).toContain('No confirmation yet.')
+    }
+    expect(dispatch).toHaveBeenCalledTimes(3)
+  },
+)
 
 test('creates a session, sends one real command and shows only its transcript', async () => {
   const { dispatch, subscribe, events, unsubscribe } = setup()
