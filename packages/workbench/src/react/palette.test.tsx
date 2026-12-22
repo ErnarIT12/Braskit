@@ -217,10 +217,8 @@ test('a disposed workbench restore does not expose the current header early', as
     const pending = new Promise<StorageRead>((resolve) => {
       restore = resolve
     })
-    return {
-      storage: { ...memory, get: (key: string) => (key === 'layout.main' ? pending : memory.get(key)) },
-      restore,
-    }
+    const get = (key: string) => (key === 'layout.main' ? pending : memory.get(key))
+    return { storage: { ...memory, get }, restore }
   }
 
   const previous = setupRead()
