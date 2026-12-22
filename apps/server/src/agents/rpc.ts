@@ -10,10 +10,12 @@ import {
   createAgentSession,
   getReviewAvailability,
   listAgentHistory,
+  getReviewTokenUsage,
   isRetryableReviewFailure,
   retryAgentTurn,
   sendAgentMessage,
   type MessageDelivery,
+  type ReviewTokenUsage,
 } from '@braskit/contracts'
 import {
   AGENT_COMMANDS,
@@ -31,6 +33,7 @@ import {
   type TopicHandler,
 } from '@braskit/rpc'
 import { readOnlyCapabilities, type AgentProvider } from './provider.ts'
+import type { ReviewUsage } from './review-usage.ts'
 
 const reject = (reason: string, message: string) => new RpcFailure('rejected', message, { reason })
 const unavailable = () => reject('provider_unknown', 'Agent provider is unavailable')
@@ -152,6 +155,20 @@ export function agentMethods(
       return history(storage, sessionId, limit, beforeSeq)
     }),
   ]
+}
+
+export function reviewUsageMethod(usage: Pick<ReviewUsage, 'read'>): MethodHandler {
+  return method(getReviewTokenUsage, (scope): ReviewTokenUsage => {
+    const value = usage.read(scope)
+    return value
+      ? {
+          kind: 'reported',
+          inputTokens: value.report.inputTokens,
+          outputTokens: value.report.outputTokens,
+          validForMs: value.validForMs,
+        }
+      : { kind: 'unavailable' }
+  })
 }
 
 export function agentTopics(storage: CoreStorage): TopicHandler[] {

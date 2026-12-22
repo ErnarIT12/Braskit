@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import { createOpenAIReviewProvider } from './openai-review-provider.ts'
 import type { AgentTurn } from './provider.ts'
+import type { ReviewTokenReport } from './review-token-report.ts'
 
 const env = {
   BRASKIT_REVIEW_API_KEY: 'dedicated-key',
@@ -122,6 +123,7 @@ test('delivers provisional text before completion over split SSE frames and UTF-
   })
   const seen = Promise.withResolvers<void>()
   const preview: string[] = []
+  const reports: ReviewTokenReport[] = []
   let settled = false
   const provider = createOpenAIReviewProvider(env, async () => sse(body))!
   const running = provider
@@ -131,23 +133,32 @@ test('delivers provisional text before completion over split SSE frames and UTF-
         preview.push(text)
         seen.resolve()
       },
+      onReviewTokenReport: (report) => reports.push(report),
     })
     .finally(() => {
       settled = true
     })
-  const first = encode.encode(': heartbeat\r\n\r\n' + events([...start, delta('Ré')]))
+  const first = encode.encode(
+    ': heartbeat\r\n\r\n' +
+      events([...start, { ...delta('Ré'), usage: { input_tokens: 999, output_tokens: 999 } }]),
+  )
   // Each byte is separate, including the UTF-8 code point and CRLF boundaries.
   for (const byte of first) stream.enqueue(Uint8Array.of(byte))
   await seen.promise
   assert.deepEqual(preview, ['Ré'])
   assert.equal(settled, false)
-  const final = completed({ output: [{ ...item, content: [{ ...part, text: 'Réview' }] }] })
+  assert.deepEqual(reports, [])
+  const final = completed({
+    output: [{ ...item, content: [{ ...part, text: 'Réview' }] }],
+    usage: { input_tokens: 21, output_tokens: 7 },
+  })
   stream.enqueue(
     encode.encode(events([delta('view'), ...finished('Réview'), final], start.length + 1, '\n')),
   )
   stream.close()
   assert.equal(await running, 'Réview')
   assert.deepEqual(preview, ['Ré', 'view'])
+  assert.deepEqual(reports, [{ kind: 'reported', inputTokens: 21, outputTokens: 7 }])
 })
 
 test('reasoning can precede a review but never reaches its preview', async () => {
@@ -272,10 +283,17 @@ test('rejects redirects, malformed/truncated streams, wrong provenance, and unsu
   for (const make of replies) {
     const provider = createOpenAIReviewProvider(env, async () => make())!
     const text: string[] = []
-    await assert.rejects(provider.run({ ...turn(), onTextDelta: (value) => text.push(value) }), {
-      message: 'Review request failed.',
-    })
+    const reports: ReviewTokenReport[] = []
+    await assert.rejects(
+      provider.run({
+        ...turn(),
+        onTextDelta: (value) => text.push(value),
+        onReviewTokenReport: (report) => reports.push(report),
+      }),
+      { message: 'Review request failed.' },
+    )
     assert.ok(text.every((value) => value === 'partial'))
+    assert.deepEqual(reports, [])
   }
 })
 
@@ -313,11 +331,17 @@ test('cancels a stalled body and never finalizes already displayed text', async 
     },
   })
   const provider = createOpenAIReviewProvider(env, async () => sse(body))!
-  const running = provider.run({ ...turn(controller.signal), onTextDelta: () => emitted.resolve() })
+  const reports: ReviewTokenReport[] = []
+  const running = provider.run({
+    ...turn(controller.signal),
+    onTextDelta: () => emitted.resolve(),
+    onReviewTokenReport: (report) => reports.push(report),
+  })
   await emitted.promise
   controller.abort()
   await assert.rejects(running, { message: 'Review request failed.' })
   assert.equal(cancelled, true)
+  assert.deepEqual(reports, [])
 })
 
 test('refuses an already cancelled task and propagates cancellation to an in-flight fetch', async () => {
@@ -331,9 +355,140 @@ test('refuses an already cancelled task and propagates cancellation to an in-fli
         init?.signal?.addEventListener('abort', () => reject(new Error('private cause')))
       }),
   )!
-  const pending = provider.run(turn(controller.signal))
+  const reports: ReviewTokenReport[] = []
+  const input = {
+    ...turn(controller.signal),
+    onReviewTokenReport: (report: ReviewTokenReport) => reports.push(report),
+  }
+  const pending = provider.run(input)
   controller.abort()
   await assert.rejects(pending, { message: 'Review request failed.' })
-  await assert.rejects(provider.run(turn(controller.signal)), { message: 'Review request failed.' })
+  await assert.rejects(provider.run(input), { message: 'Review request failed.' })
   assert.equal(calls, 1)
+  assert.deepEqual(reports, [])
+})
+
+test('reports only the first canonical response counts once, without copying metadata or totals', async () => {
+  const final = completed({
+    usage: {
+      input_tokens: 0,
+      output_tokens: 9,
+      total_tokens: 999,
+      input_tokens_details: { cached_tokens: 17 },
+      response_id: 'fixture-private-id',
+    },
+  })
+  const trailing = completed({ usage: { input_tokens: 888, output_tokens: 888 } })
+  const provider = createOpenAIReviewProvider(env, async () =>
+    sse(events([...start, ...done, final, trailing])),
+  )!
+  const reports: ReviewTokenReport[] = []
+  assert.equal(
+    await provider.run({
+      ...turn(),
+      onReviewTokenReport: (report) => reports.push(report),
+    }),
+    'Review',
+  )
+  assert.deepEqual(reports, [{ kind: 'reported', inputTokens: 0, outputTokens: 9 }])
+})
+
+test.each([
+  [{}, 'missing'],
+  [{ usage: null }, 'null'],
+  [{ usage: { input_tokens: 20, output_tokens: -1 } }, 'malformed'],
+  [{ usage: { input_tokens: 20 } }, 'malformed'],
+])('keeps a valid reply when usage is %j (%s)', async (overrides, kind) => {
+  const provider = createOpenAIReviewProvider(env, async () =>
+    sse(events([...start, ...done, completed(overrides)])),
+  )!
+  const reports: ReviewTokenReport[] = []
+  assert.equal(
+    await provider.run({
+      ...turn(),
+      onReviewTokenReport: (report) => reports.push(report),
+    }),
+    'Review',
+  )
+  assert.deepEqual(reports, [{ kind }])
+})
+
+test('does not report even valid usage when the canonical answer itself is unusable', async () => {
+  const provider = createOpenAIReviewProvider(env, async () =>
+    sse(
+      events([
+        ...start,
+        ...finished(' '),
+        completed({
+          output: [{ ...item, content: [{ ...part, text: ' ' }] }],
+          usage: { input_tokens: 20, output_tokens: 1 },
+        }),
+      ]),
+    ),
+  )!
+  const reports: ReviewTokenReport[] = []
+  await assert.rejects(
+    provider.run({
+      ...turn(),
+      onReviewTokenReport: (report) => reports.push(report),
+    }),
+    { message: 'Review request failed.' },
+  )
+  assert.deepEqual(reports, [])
+})
+
+test('rechecks cancellation even when the terminal frame was valid', async () => {
+  const controller = new AbortController()
+  const final = completed({ usage: { input_tokens: 20, output_tokens: 2 } })
+  const body = new ReadableStream<Uint8Array>({
+    start(stream) {
+      stream.enqueue(encode.encode(events([...start, ...done, final])))
+    },
+    cancel() {
+      // The reader's final cleanup is the last chance to abort before the adapter uses the result.
+      controller.abort()
+    },
+  })
+  const provider = createOpenAIReviewProvider(env, async () => sse(body))!
+  const reports: ReviewTokenReport[] = []
+  await assert.rejects(
+    provider.run({
+      ...turn(controller.signal),
+      onReviewTokenReport: (report) => reports.push(report),
+    }),
+    { message: 'Review request failed.' },
+  )
+  assert.equal(controller.signal.aborted, true)
+  assert.deepEqual(reports, [])
+})
+
+test('never lets a throwing, rejecting, or pending observer change the reply', async () => {
+  const final = completed({ usage: { input_tokens: 8, output_tokens: 2 } })
+  const provider = createOpenAIReviewProvider(env, async () =>
+    sse(events([...start, ...done, final])),
+  )!
+  const pending = Promise.withResolvers<void>()
+  const reports: ReviewTokenReport[] = []
+  for (const observer of [
+    () => {
+      throw new Error('synthetic observer error')
+    },
+    async () => {
+      throw new Error('synthetic rejected observer')
+    },
+    () => pending.promise,
+  ]) {
+    assert.equal(
+      await provider.run({
+        ...turn(),
+        onReviewTokenReport(report) {
+          reports.push(report)
+          return observer()
+        },
+      }),
+      'Review',
+    )
+  }
+  pending.resolve()
+  assert.deepEqual(reports, Array(3).fill({ kind: 'reported', inputTokens: 8, outputTokens: 2 }))
 })

@@ -25,6 +25,8 @@ import {
 import { resolveProjectPath } from '../projects/paths.ts'
 import type { AgentProvider } from './provider.ts'
 import type { AgentPreviews } from './preview.ts'
+import type { ReviewTokenReport } from './review-token-report.ts'
+import { measuredReviewReport, type ReviewUsage } from './review-usage.ts'
 
 function delivery(raw: unknown): DeliverPayload {
   if (
@@ -87,6 +89,7 @@ export function agentDelivery(
   provider: AgentProvider | undefined,
   clock: Clock,
   previews: AgentPreviews,
+  usage?: ReviewUsage,
 ): EffectHandler {
   return {
     maxAttempts: 1,
@@ -124,6 +127,7 @@ export function agentDelivery(
         return [end(turn, 'Project folder is unavailable.')]
       const controller = new AbortController()
       cancel.onCancel(() => {
+        usage?.cancel(sessionId, turnId)
         controller.abort()
         previews.clear(sessionId, turnId)
       })
@@ -135,6 +139,18 @@ export function agentDelivery(
       if (started.status !== 'accepted') return [end(turn, 'Failed to start agent.')]
       const itemId = randomUUID()
       let acceptingPreview = true
+      let reportSeen = false
+      let measured: ReviewTokenReport | undefined
+      function onReviewTokenReport(report: ReviewTokenReport) {
+        if (!acceptingPreview || cancel.cancelled) return
+        // Ignore an ambiguous delivery rather than silently picking between two reports.
+        try {
+          measured = reportSeen ? undefined : measuredReviewReport(report)
+        } catch {
+          measured = undefined
+        }
+        reportSeen = true
+      }
       function onTextDelta(text: string) {
         if (!acceptingPreview || cancel.cancelled) return
         const current = AgentSession.safeParse(storage.get(AGENT_SESSIONS_COLLECTION, sessionId))
@@ -155,12 +171,18 @@ export function agentDelivery(
           text: message.text,
           signal: controller.signal,
           onTextDelta,
+          ...(usage && provider.id === 'openai-review' ? { onReviewTokenReport } : {}),
         })
         if (cancel.cancelled) return [end(turn, interrupted)]
         if (!text.trim() || text.length > 200_000) {
           previews.clear(sessionId, turnId)
           return [end(turn, 'Invalid agent reply.')]
         }
+        if (measured)
+          usage?.stage(
+            { projectId: session.projectId, sessionId, turnId, messageId, itemId, effectId },
+            measured,
+          )
         return [
           observe(sessionId, { type: 'accepted', messageIds: [messageId] }),
           observe(sessionId, {
