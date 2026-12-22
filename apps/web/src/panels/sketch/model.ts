@@ -7,6 +7,7 @@ export const MAX_BOARDS = 24
 export type Point = Readonly<{ x: number; y: number }>
 export type Stroke = readonly Point[]
 export type Drawing = readonly Stroke[]
+type Board = { drawing: Drawing; undone: Drawing }
 type Scope = string | null
 type Rect = Pick<DOMRectReadOnly, 'left' | 'top' | 'width' | 'height'>
 
@@ -35,22 +36,21 @@ export function appendPoint(stroke: Stroke, point: Point): Stroke {
 
 /** One store per app renderer, kept outside the dock's per-project remount. */
 export function createSketchBoards() {
-  const drawings = new Map<Scope, Drawing>()
+  const boards = new Map<Scope, Board>()
   const listeners = new Set<() => void>()
   function canAdd(scope: Scope) {
-    const drawing = drawings.get(scope)
-    return drawing ? drawing.length < MAX_STROKES : drawings.size < MAX_BOARDS
+    const board = boards.get(scope)
+    return board ? board.drawing.length < MAX_STROKES : boards.size < MAX_BOARDS
   }
 
-  function put(scope: Scope, drawing: Drawing) {
-    if (drawing.length === 0) drawings.delete(scope)
-    else drawings.set(scope, drawing)
+  function notify() {
     for (const listener of listeners) listener()
   }
 
   return {
-    get: (scope: Scope) => drawings.get(scope) ?? EMPTY,
+    get: (scope: Scope) => boards.get(scope)?.drawing ?? EMPTY,
     canAdd,
+    canRedo: (scope: Scope) => (boards.get(scope)?.undone.length ?? 0) > 0,
     subscribe(listener: () => void) {
       listeners.add(listener)
       return () => {
@@ -59,14 +59,32 @@ export function createSketchBoards() {
     },
     add(scope: Scope, stroke: Stroke) {
       if (!canAdd(scope) || stroke.length === 0 || stroke.length > MAX_POINTS) return
-      put(scope, [...(drawings.get(scope) ?? EMPTY), stroke])
+      const drawing = [...(boards.get(scope)?.drawing ?? EMPTY), stroke]
+      boards.set(scope, { drawing, undone: EMPTY })
+      notify()
     },
     undo(scope: Scope) {
-      const drawing = drawings.get(scope)
-      if (drawing) put(scope, drawing.slice(0, -1))
+      const board = boards.get(scope)
+      const stroke = board?.drawing.at(-1)
+      if (!board || !stroke) return
+      boards.set(scope, {
+        drawing: board.drawing.slice(0, -1),
+        undone: [...board.undone, stroke],
+      })
+      notify()
+    },
+    redo(scope: Scope) {
+      const board = boards.get(scope)
+      const stroke = board?.undone.at(-1)
+      if (!board || !stroke) return
+      boards.set(scope, {
+        drawing: [...board.drawing, stroke],
+        undone: board.undone.slice(0, -1),
+      })
+      notify()
     },
     clear(scope: Scope) {
-      if (drawings.has(scope)) put(scope, EMPTY)
+      if (boards.delete(scope)) notify()
     },
   }
 }

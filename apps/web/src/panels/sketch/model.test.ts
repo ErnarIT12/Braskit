@@ -50,3 +50,72 @@ test('deduplicates repeated samples and caps strokes and occupied boards', () =>
   store.clear('alpha')
   expect(store.canAdd(null)).toBe(true)
 })
+
+test('redoes in drawing order without moving history across projects or the shared board', () => {
+  const store = createSketchBoards()
+  const a = [{ x: 1, y: 1 }]
+  const b = [{ x: 2, y: 2 }]
+  const c = [{ x: 3, y: 3 }]
+  store.add('alpha', a)
+  store.add('alpha', b)
+  store.add('alpha', c)
+  store.add('beta', c)
+  store.add(null, b)
+  store.undo('alpha')
+  store.undo('alpha')
+  store.undo('beta')
+  store.redo('alpha')
+  expect(store.get('alpha')).toEqual([a, b])
+  expect(store.canRedo('alpha')).toBe(true)
+  store.redo('alpha')
+  store.redo('alpha')
+  expect(store.get('alpha')).toEqual([a, b, c])
+  expect(store.canRedo('alpha')).toBe(false)
+  expect(store.get('beta')).toEqual([])
+  expect(store.canRedo('beta')).toBe(true)
+  expect(store.get(null)).toEqual([b])
+})
+
+test('only a valid new stroke branches its board history', () => {
+  const store = createSketchBoards()
+  const a = [{ x: 1, y: 1 }]
+  const b = [{ x: 2, y: 2 }]
+  store.add('alpha', a)
+  store.add('beta', b)
+  store.undo('alpha')
+  store.undo('beta')
+  store.add('alpha', [])
+  store.add(
+    'alpha',
+    Array.from({ length: MAX_POINTS + 1 }, () => ({ x: 0, y: 0 })),
+  )
+  expect(store.canRedo('alpha')).toBe(true)
+  store.add('alpha', b)
+  expect(store.get('alpha')).toEqual([b])
+  expect(store.canRedo('alpha')).toBe(false)
+  expect(store.canRedo('beta')).toBe(true)
+})
+
+test('redo-only boards and visible plus redo history remain bounded', () => {
+  const store = createSketchBoards()
+  const stroke = [{ x: 1, y: 1 }]
+  for (let i = 0; i < MAX_BOARDS; i++) {
+    const scope = String(i)
+    store.add(scope, stroke)
+    store.undo(scope)
+  }
+  expect(store.canAdd(null)).toBe(false)
+  store.add(null, stroke)
+  expect(store.get(null)).toEqual([])
+  store.clear('0')
+  expect(store.canRedo('0')).toBe(false)
+  expect(store.canAdd(null)).toBe(true)
+  for (let i = 0; i < MAX_STROKES; i++) store.add(null, stroke)
+  for (let i = 0; i < MAX_STROKES; i++) store.undo(null)
+  expect(store.get(null)).toEqual([])
+  expect(store.canAdd(null)).toBe(true)
+  for (let i = 0; i <= MAX_STROKES; i++) store.redo(null)
+  expect(store.get(null)).toHaveLength(MAX_STROKES)
+  expect(store.canRedo(null)).toBe(false)
+  expect(store.canAdd(null)).toBe(false)
+})
