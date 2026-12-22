@@ -51,8 +51,7 @@ function readRequest(value: unknown): GitHubReadRequest | null {
   )
     return null
   const [owner, repo, extra] = repository.split('/')
-  if (!owner || !repo || extra !== undefined || !OWNER.test(owner) || !REPO.test(repo))
-    return null
+  if (!owner || !repo || extra !== undefined || !OWNER.test(owner) || !REPO.test(repo)) return null
   if (repo === '.' || repo === '..') return null
   return { requestId, repository: repository.toLowerCase(), list, filter, page, language }
 }
