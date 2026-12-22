@@ -8,6 +8,7 @@ import {
   agentSessionsTopic,
   agentTranscriptTopic,
   createAgentSession,
+  getReviewAvailability,
   listAgentHistory,
   isRetryableReviewFailure,
   retryAgentTurn,
@@ -61,6 +62,7 @@ export function agentMethods(
   provider: AgentProvider | undefined,
 ): MethodHandler[] {
   return [
+    method(getReviewAvailability, () => ({ configured: provider?.id === 'openai-review' })),
     method(createAgentSession, ({ commandId, input }, { session }) => {
       const type = AGENT_COMMANDS.create
       const previous = core.findOutcome(commandId, type)
