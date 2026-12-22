@@ -153,16 +153,22 @@ test('an inspected Git project can retry and retain an agent task without a prov
   const provisional = 'Deterministic reply'
   const answer = provisional + ' from the desktop test.'
 
-  async function panel(page: Page) {
+  async function panel(page: Page, restoredLayout = false) {
     const text = await texts(page)
     const agent = page.getByTestId('panel-agent')
-    if (!(await agent.isVisible())) {
-      await page
-        .getByTestId('panel-welcome')
-        .getByRole('button', { name: text('panel.agent.open') })
-        .click()
+    const tools = page.getByRole('navigation', { name: text('shell.navigation.label') })
+    const agentTab = page
+      .locator('.dv-tab')
+      .filter({ has: page.getByText(text('panel.agent.title'), { exact: true }) })
+    if (restoredLayout) {
+      // The toolbar appears only after the saved layout has settled.
+      await expect(tools).toBeVisible()
+      await expect(agentTab).toHaveCount(1)
     }
+    const review = tools.getByRole('button', { name: text('shell.navigation.review'), exact: true })
+    await review.click()
     await expect(agent).toBeVisible()
+    await expect(agentTab).toHaveCount(1)
     await agent
       .getByRole('combobox', { name: text('panel.agent.project') })
       .selectOption({ index: 1 })
@@ -259,7 +265,7 @@ test('an inspected Git project can retry and retain an agent task without a prov
     const second = await run.launch()
     app = second.app
     console.info('Agent E2E: reopening retained Agent session')
-    const restored = await panel(second.page)
+    const restored = await panel(second.page, true)
     await restored.session.selectOption({ label: firstPrompt })
     await expect(restored.transcript.getByText(firstPrompt, { exact: true })).toHaveCount(2)
     await expect(restored.transcript.getByText(answer, { exact: true })).toBeVisible()
