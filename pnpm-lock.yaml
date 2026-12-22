@@ -323,6 +323,9 @@ importers:
       '@braskit/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@braskit/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@braskit/server':
         specifier: workspace:*
         version: link:../server
