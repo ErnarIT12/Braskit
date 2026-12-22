@@ -4,10 +4,16 @@ import type { z } from 'zod'
 import type { CommandDef } from './commands.ts'
 import type { KeybindingDef } from './keybindings.ts'
 export type PanelPlacement = 'left' | 'right' | 'bottom' | 'center'
+/** Lets widgets release local resources when their dock crosses a native window boundary. */
+export type PanelWindowLocation = {
+  isPoppedOut(): boolean
+  onChange(listener: (poppedOut: boolean) => void): () => void
+}
 export type PanelHostApi = {
   setTitle(title: string): void
   close(): void
   updateParams(params: unknown): void
+  windowLocation?: PanelWindowLocation
 }
 export type PanelProps<P> = { params: P; panelId: string; api: PanelHostApi }
 export type PanelDef<P> = {
