@@ -2,13 +2,15 @@ import { RpcCallError, type ClientSession, type CollectionState } from '@braskit
 import {
   agentSessionsTopic,
   getReviewAvailability,
+  getReviewTokenUsage,
+  type ReviewTokenUsage,
   type AgentItem,
   type AgentLivePatch,
   type AgentLiveSnapshot,
   type AgentSession,
 } from '@braskit/contracts'
-import { createI18n } from '@braskit/i18n'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { createI18n, resources } from '@braskit/i18n'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
@@ -27,6 +29,7 @@ const id = '00000000-0000-4000-8000-000000000003'
 type Listener = {
   snapshot(page: { items: AgentItem[]; hasMore: boolean }): void
   delta(change: { upsert: AgentItem[]; remove: string[] }): void
+  resumed(from: number): void
 }
 
 type LiveListener = {
@@ -37,6 +40,7 @@ type LiveListener = {
 function setup(
   readConfiguration: () => Promise<{ configured: boolean }> = async () => ({ configured: true }),
   showConnections = false,
+  language: 'en' | 'ru' = 'en',
 ) {
   const { session, store, connection } = fakeProjectsSession([
     project(first, 'Alpha', {
@@ -80,28 +84,40 @@ function setup(
     }
     return { position: 2 }
   })
-  const call = vi.fn(readConfiguration)
+  const call = vi.fn((_definition: { name: string }, _params: unknown) => readConfiguration())
+  const usageCall = vi.fn(
+    async (_definition: { name: string }, _params: unknown): Promise<ReviewTokenUsage> => ({
+      kind: 'unavailable',
+    }),
+  )
+  function rpcCall(definition: { name: string }, params: unknown) {
+    if (definition.name === getReviewAvailability.name) return call(definition, params)
+    if (definition.name === getReviewTokenUsage.name) return usageCall(definition, params)
+    throw new Error('Unexpected test RPC')
+  }
   const client = {
     ...session,
     collection: (topic: { name: string }) =>
       topic.name === agentSessionsTopic.name ? sessions : store,
     dispatch,
-    rpc: { call, subscribe, subscribeLive },
+    rpc: { call: rpcCall, subscribe, subscribeLive },
   } as unknown as ClientSession
   const Panel = agentPanel.component
   const { unmount } = render(
-    <AppProviders i18n={createI18n('en')} session={client}>
+    <AppProviders i18n={createI18n(language)} session={client}>
       {showConnections && <Connections />}
       <Panel params={{}} panelId="agent" api={{ setTitle() {}, close() {}, updateParams() {} }} />
     </AppProviders>,
   )
   return {
     call,
+    usageCall,
     dispatch,
     subscribe,
     unmount,
     unsubscribe,
     connection,
+    projects: store,
     sessions,
     events: () => events,
     liveEvents: () => liveEvents,
@@ -581,4 +597,411 @@ test('compares only a successful durable reply and clears the local original', a
   expect(dispatch.mock.calls).toHaveLength(dispatchCount)
   expect(subscribe.mock.calls).toHaveLength(subscriptionCount)
   expect(connection.getState().status).toBe('open')
+})
+
+test('shows project-scoped review activity from existing subscriptions without exposing transcript text', async () => {
+  const { dispatch, subscribe, sessions, events, connection } = setup()
+  const alphaId = '11111111-0000-4000-8000-111111111111'
+  const betaId = '22222222-0000-4000-8000-222222222222'
+  const alpha = {
+    id: alphaId,
+    projectId: first,
+    title: 'Alpha review',
+    provider: 'openai-review',
+    status: 'running',
+    lastActivityAt: '2026-12-09T10:00:00.000Z',
+  } as AgentSession
+  const beta = {
+    ...alpha,
+    id: betaId,
+    projectId: second,
+    title: 'Beta review',
+    status: 'idle',
+  } as AgentSession
+  act(() =>
+    sessions.setState({ ids: [betaId, alphaId], byId: { [alphaId]: alpha, [betaId]: beta } }),
+  )
+  await userEvent.selectOptions(selection(), first)
+  await userEvent.click(screen.getByRole('button', { name: 'Review activity' }))
+  const summary = () => within(screen.getByRole('region', { name: 'Review activity' }))
+  const filter = () =>
+    summary().getByRole('combobox', { name: 'Filter review sessions' }) as HTMLSelectElement
+  await userEvent.selectOptions(filter(), 'active')
+  expect(summary().getByText('Session 11111111')).toBeTruthy()
+  expect(summary().getByText('Working')).toBeTruthy()
+  expect(summary().queryByText('Session 22222222')).toBeNull()
+  expect(subscribe).not.toHaveBeenCalled()
+  expect(dispatch).not.toHaveBeenCalled()
+
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Session' }), alphaId)
+  expect(filter().value).toBe('active')
+  expect(subscribe).toHaveBeenCalledTimes(1)
+  act(() =>
+    events().delta({
+      upsert: [
+        {
+          id: first,
+          kind: 'assistant_text',
+          text: 'Not copied to the activity summary',
+          sessionId: alphaId,
+          seq: 1,
+          createdAt: '2026-12-09T10:00:01.000Z',
+          parentToolCallItemId: null,
+          turnId: null,
+        },
+      ],
+      remove: [],
+    }),
+  )
+  expect(summary().getByText('Review reply recorded')).toBeTruthy()
+  expect(summary().queryByText('Not copied to the activity summary')).toBeNull()
+  expect(screen.getByRole('log').textContent).toContain('Not copied to the activity summary')
+  expect(
+    summary().getByRole('heading', { name: 'Latest recorded events · Session 11111111' }),
+  ).toBeTruthy()
+
+  await userEvent.selectOptions(filter(), 'attention')
+  expect(summary().getByText('No review sessions match this filter.')).toBeTruthy()
+  expect(summary().queryByText('Session 11111111')).toBeNull()
+  expect(summary().getByText('Review reply recorded')).toBeTruthy()
+
+  const open = connection.getState()
+  act(() => connection.setState({ status: 'connecting', attempt: 2 }, true))
+  expect(summary().getByText('Activity is hidden while disconnected.')).toBeTruthy()
+  expect(summary().queryByRole('combobox')).toBeNull()
+  act(() => connection.setState({ ...open }, true))
+  expect(filter().value).toBe('all')
+  // The global project and session fixtures are both already ready. Old events
+  // must wait for the transcript's own resume/snapshot/delta on this connection.
+  expect(summary().getByText('Session 11111111')).toBeTruthy()
+  expect(summary().queryByText('Review reply recorded')).toBeNull()
+  expect(
+    summary().getByText('Event history for the selected session is not ready or unavailable.'),
+  ).toBeTruthy()
+  expect(screen.getByRole('log').textContent).toContain('Not copied to the activity summary')
+  act(() => events().resumed(1))
+  expect(summary().getByText('Review reply recorded')).toBeTruthy()
+
+  await userEvent.selectOptions(filter(), 'active')
+  await userEvent.selectOptions(selection(), second)
+  expect(filter().value).toBe('all')
+  expect(summary().getByText('Session 22222222')).toBeTruthy()
+  expect(summary().queryByText('Review reply recorded')).toBeNull()
+  expect(summary().queryByText('Session 11111111')).toBeNull()
+  act(() => connection.setState({ status: 'connecting', attempt: 2 }, true))
+  expect(summary().getByText('Activity is hidden while disconnected.')).toBeTruthy()
+  expect(summary().queryByText('Session 22222222')).toBeNull()
+  expect(subscribe).toHaveBeenCalledTimes(1)
+  expect(dispatch).not.toHaveBeenCalled()
+})
+
+test('finds an older active review beyond the default eight rows and resets a closed disclosure', async () => {
+  const { dispatch, subscribe, sessions } = setup()
+  const older = {
+    id: '11111111-0000-4000-8000-111111111111',
+    projectId: first,
+    provider: 'openai-review',
+    status: 'starting',
+    lastActivityAt: '2026-12-09T10:00:00.000Z',
+  } as AgentSession
+  const rows = [
+    older,
+    ...Array.from({ length: 9 }, (_, i) => ({
+      ...older,
+      id: `3000000${i}-0000-4000-8000-111111111111`,
+      status: 'idle' as const,
+      lastActivityAt: new Date(Date.parse(older.lastActivityAt) + 1000 + i).toISOString(),
+    })),
+  ]
+  act(() =>
+    sessions.setState({
+      ids: rows.map((row) => row.id),
+      byId: Object.fromEntries(rows.map((row) => [row.id, row])),
+    }),
+  )
+  const user = userEvent.setup()
+  await user.selectOptions(selection(), first)
+  const disclosure = screen.getByRole('button', { name: 'Review activity' })
+  await user.click(disclosure)
+  const region = within(screen.getByRole('region', { name: 'Review activity' }))
+  const filter = () =>
+    region.getByRole('combobox', { name: 'Filter review sessions' }) as HTMLSelectElement
+  expect(region.getAllByRole('listitem')).toHaveLength(8)
+  expect(region.queryByText('Session 11111111')).toBeNull()
+  expect(region.getByText('Showing the 8 most recent matching sessions.')).toBeTruthy()
+
+  await user.selectOptions(filter(), 'active')
+  expect(region.getAllByRole('listitem')).toHaveLength(1)
+  expect(region.getByText('Session 11111111')).toBeTruthy()
+  expect(region.queryByText('Showing the 8 most recent matching sessions.')).toBeNull()
+  await user.click(disclosure)
+  expect(region.queryByRole('combobox')).toBeNull()
+  await user.click(disclosure)
+  expect(filter().value).toBe('all')
+  expect(region.getAllByRole('listitem')).toHaveLength(8)
+  expect(dispatch).not.toHaveBeenCalled()
+  expect(subscribe).not.toHaveBeenCalled()
+})
+
+test('keeps unavailable and loading states distinct from project choice and known empty', async () => {
+  const { projects } = setup()
+  act(() => projects.setState({ status: 'loading' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Review activity' }))
+  const region = within(screen.getByRole('region', { name: 'Review activity' }))
+  expect(region.getByText('Loading…')).toBeTruthy()
+  expect(region.queryByRole('combobox')).toBeNull()
+  act(() => projects.setState({ status: 'error' }))
+  expect(region.getByText('Activity could not be loaded.')).toBeTruthy()
+  act(() => projects.setState({ status: 'ready' }))
+  expect(region.getByText('Choose a project to see review activity.')).toBeTruthy()
+  await userEvent.selectOptions(selection(), first)
+  expect(region.getByText('No OpenAI Review sessions for this project.')).toBeTruthy()
+  expect(region.queryByRole('combobox')).toBeNull()
+})
+
+test('Russian activity filter announces an empty status without English fallback', async () => {
+  const { sessions } = setup(undefined, false, 'ru')
+  const { activity, agent } = resources.ru.translation.panel
+  const review = {
+    id,
+    projectId: first,
+    provider: 'openai-review',
+    status: 'idle',
+    lastActivityAt: '2026-12-09T10:00:00.000Z',
+  } as AgentSession
+  act(() => sessions.setState({ ids: [id], byId: { [id]: review } }))
+  const user = userEvent.setup()
+  expect(activity.filter.noMatch).toMatch(/\p{Script=Cyrillic}/u)
+  await user.selectOptions(screen.getByRole('combobox', { name: agent.project }), first)
+  await user.click(screen.getByRole('button', { name: activity.title }))
+  const region = within(screen.getByRole('region', { name: activity.title }))
+  await user.selectOptions(
+    region.getByRole('combobox', { name: activity.filter.label }),
+    'attention',
+  )
+  expect(region.getByRole('option', { name: activity.filter.attention })).toBeTruthy()
+  expect(region.getByText(activity.filter.noMatch)).toBeTruthy()
+  expect(region.queryByText('No review sessions match this filter.')).toBeNull()
+})
+
+const usageTurn = '11111111-1111-4111-8111-111111111111'
+const terminalUsage: AgentItem = {
+  id: second,
+  sessionId: id,
+  turnId: usageTurn,
+  seq: 2,
+  kind: 'turn_end',
+  createdAt: '2026-12-09T10:00:02.000Z',
+  parentToolCallItemId: null,
+  outcome: 'success',
+  durationMs: null,
+  usage: null,
+  costUsd: null,
+  error: null,
+}
+const idleUsageSession = {
+  id,
+  projectId: first,
+  provider: 'openai-review',
+  status: 'idle',
+  activeTurnId: null,
+  requested: { permissionMode: 'read-only', model: null, effort: null },
+  queue: { count: 0, paused: false },
+  nextSeq: 3,
+  lastActivityAt: terminalUsage.createdAt,
+} as AgentSession
+
+async function openUsage(h: ReturnType<typeof setup>, language: 'en' | 'ru' = 'en') {
+  const { activity, agent } = resources[language].translation.panel
+  act(() => h.sessions.setState({ ids: [id], byId: { [id]: idleUsageSession } }))
+  const user = userEvent.setup()
+  await user.selectOptions(screen.getByRole('combobox', { name: agent.project }), first)
+  await user.selectOptions(screen.getByRole('combobox', { name: agent.session }), id)
+  act(() => h.events().delta({ upsert: [terminalUsage], remove: [] }))
+  const disclosure = screen.getByRole('button', { name: activity.title })
+  expect(h.usageCall).not.toHaveBeenCalled()
+  await user.click(disclosure)
+  expect(h.usageCall).not.toHaveBeenCalled()
+  return disclosure
+}
+
+const usageButton = () => screen.getByRole('button', { name: 'Show measured tokens' })
+
+test('explicitly reads one exact scoped review and displays real zero without cost', async () => {
+  const h = setup()
+  const reply = Promise.withResolvers<ReviewTokenUsage>()
+  h.usageCall.mockReturnValueOnce(reply.promise)
+  const disclosure = await openUsage(h)
+  act(() => usageButton().focus())
+  fireEvent.click(usageButton())
+  fireEvent.click(usageButton())
+  expect(document.activeElement).toBe(usageButton())
+  expect(usageButton().getAttribute('aria-disabled')).toBe('true')
+  expect(h.usageCall).toHaveBeenCalledExactlyOnceWith(getReviewTokenUsage, {
+    projectId: first,
+    sessionId: id,
+    turnId: usageTurn,
+  })
+  expect(screen.getByText('Checking token usage…')).toBeTruthy()
+  await act(async () =>
+    reply.resolve({ kind: 'reported', inputTokens: 0, outputTokens: 7, validForMs: 60_000 }),
+  )
+  expect(screen.getByText('Tokens: 0 in · 7 out')).toBeTruthy()
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.subscribe).toHaveBeenCalledTimes(1)
+
+  await userEvent.click(disclosure)
+  expect(screen.queryByText('Tokens: 0 in · 7 out')).toBeNull()
+  await userEvent.click(disclosure)
+  expect(usageButton()).toBeTruthy()
+  expect(screen.queryByText('Tokens: 0 in · 7 out')).toBeNull()
+  expect(h.usageCall).toHaveBeenCalledTimes(1)
+})
+
+test('drops late usage on a new connection and never re-queries before or after resume', async () => {
+  const h = setup()
+  const old = Promise.withResolvers<ReviewTokenUsage>()
+  h.usageCall.mockReturnValueOnce(old.promise)
+  await openUsage(h)
+  fireEvent.click(usageButton())
+  const open = h.connection.getState()
+  act(() => h.connection.setState({ status: 'connecting', attempt: 2 }, true))
+  act(() => h.connection.setState({ ...open }, true))
+  expect(screen.queryByRole('button', { name: 'Show measured tokens' })).toBeNull()
+  await act(async () =>
+    old.resolve({ kind: 'reported', inputTokens: 91, outputTokens: 92, validForMs: 60_000 }),
+  )
+  act(() => h.events().resumed(2))
+  expect(usageButton()).toBeTruthy()
+  expect(screen.queryByText('Tokens: 91 in · 92 out')).toBeNull()
+  expect(h.usageCall).toHaveBeenCalledTimes(1)
+  if (open.status !== 'open') throw Error('Expected fixture connection to be open')
+  act(() =>
+    h.connection.setState({ ...open, session: { ...open.session, scopes: ['write'] } }, true),
+  )
+  expect(screen.queryByRole('button', { name: 'Show measured tokens' })).toBeNull()
+})
+
+test('rejects an older successful turn while the selected session and transcript catch up', async () => {
+  const h = setup()
+  await openUsage(h)
+  h.usageCall.mockResolvedValueOnce({
+    kind: 'reported',
+    inputTokens: 1,
+    outputTokens: 2,
+    validForMs: 60_000,
+  })
+  await act(async () => fireEvent.click(usageButton()))
+  expect(screen.getByText('Tokens: 1 in · 2 out')).toBeTruthy()
+  act(() =>
+    h.sessions.setState({
+      byId: { [id]: { ...idleUsageSession, nextSeq: 4 } },
+    }),
+  )
+  expect(screen.queryByText('Tokens: 1 in · 2 out')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Show measured tokens' })).toBeNull()
+  const failed = { ...terminalUsage, id: first, seq: 3, outcome: 'failed' as const }
+  act(() => h.events().delta({ upsert: [failed], remove: [] }))
+  expect(screen.queryByRole('button', { name: 'Show measured tokens' })).toBeNull()
+  expect(h.usageCall).toHaveBeenCalledTimes(1)
+})
+
+test('expires a displayed value and treats an already-expired late reply as unavailable', async () => {
+  const h = setup()
+  await openUsage(h)
+  vi.useFakeTimers()
+  try {
+    const firstReply = Promise.withResolvers<ReviewTokenUsage>()
+    h.usageCall.mockReturnValueOnce(firstReply.promise)
+    fireEvent.click(usageButton())
+    await act(async () =>
+      firstReply.resolve({ kind: 'reported', inputTokens: 3, outputTokens: 4, validForMs: 100 }),
+    )
+    expect(screen.getByText('Tokens: 3 in · 4 out')).toBeTruthy()
+    act(() => vi.advanceTimersByTime(101))
+    expect(screen.queryByText('Tokens: 3 in · 4 out')).toBeNull()
+    expect(screen.getByText('Token usage unavailable.')).toBeTruthy()
+
+    const late = Promise.withResolvers<ReviewTokenUsage>()
+    h.usageCall.mockReturnValueOnce(late.promise)
+    fireEvent.click(usageButton())
+    act(() => vi.advanceTimersByTime(101))
+    await act(async () =>
+      late.resolve({ kind: 'reported', inputTokens: 5, outputTokens: 6, validForMs: 100 }),
+    )
+    expect(screen.queryByText('Tokens: 5 in · 6 out')).toBeNull()
+    expect(screen.getByText('Token usage unavailable.')).toBeTruthy()
+    expect(h.usageCall).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('localizes a missing or rejected read without exposing RPC diagnostic text', async () => {
+  const h = setup(undefined, false, 'ru')
+  await openUsage(h, 'ru')
+  const { tokenUsage } = resources.ru.translation.panel.activity
+  expect(tokenUsage.unavailable).toMatch(/\p{Script=Cyrillic}/u)
+  const show = () => screen.getByRole('button', { name: tokenUsage.show })
+  await act(async () => fireEvent.click(show()))
+  expect(screen.getByText(tokenUsage.unavailable)).toBeTruthy()
+  h.usageCall.mockRejectedValueOnce(new Error('private test diagnostics'))
+  await act(async () => fireEvent.click(show()))
+  expect(screen.getByText(tokenUsage.unavailable)).toBeTruthy()
+  expect(screen.queryByText('private test diagnostics')).toBeNull()
+  expect(screen.queryByText('Token usage unavailable.')).toBeNull()
+})
+
+test('a refreshed authoritative session row hides old counts even with unchanged turn and sequence', async () => {
+  const h = setup()
+  await openUsage(h)
+  h.usageCall.mockResolvedValueOnce({
+    kind: 'reported',
+    inputTokens: 8,
+    outputTokens: 9,
+    validForMs: 60_000,
+  })
+  await act(async () => fireEvent.click(usageButton()))
+  expect(screen.getByText('Tokens: 8 in · 9 out')).toBeTruthy()
+  const late = Promise.withResolvers<ReviewTokenUsage>()
+  h.usageCall.mockReturnValueOnce(late.promise)
+  fireEvent.click(usageButton())
+  act(() => h.sessions.setState({ byId: { [id]: { ...idleUsageSession } } }))
+  await act(async () =>
+    late.resolve({ kind: 'reported', inputTokens: 81, outputTokens: 91, validForMs: 60_000 }),
+  )
+  expect(screen.queryByText('Tokens: 81 in · 91 out')).toBeNull()
+  expect(screen.queryByText('Tokens: 8 in · 9 out')).toBeNull()
+  expect(usageButton().getAttribute('aria-disabled')).toBe('false')
+  await act(async () => fireEvent.click(usageButton()))
+  expect(h.usageCall).toHaveBeenCalledTimes(3)
+  expect(screen.getByText('Token usage unavailable.')).toBeTruthy()
+})
+
+test('project inspection revocation immediately hides visible usage and the read control', async () => {
+  const h = setup()
+  await openUsage(h)
+  h.usageCall.mockResolvedValueOnce({
+    kind: 'reported',
+    inputTokens: 8,
+    outputTokens: 9,
+    validForMs: 60_000,
+  })
+  await act(async () => fireEvent.click(usageButton()))
+  expect(screen.getByText('Tokens: 8 in · 9 out')).toBeTruthy()
+  const { byId } = h.projects.getState()
+  act(() =>
+    h.projects.setState({
+      byId: {
+        ...byId,
+        [first]: {
+          ...byId[first]!,
+          inspection: { status: 'pending', isGitRepo: false, inspectedAt: null },
+        },
+      },
+    }),
+  )
+  expect(screen.queryByText('Tokens: 8 in · 9 out')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Show measured tokens' })).toBeNull()
+  expect(h.usageCall).toHaveBeenCalledTimes(1)
 })

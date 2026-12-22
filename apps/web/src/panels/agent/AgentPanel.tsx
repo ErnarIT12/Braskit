@@ -5,6 +5,7 @@ import {
   projectsTopic,
   retryAgentTurn,
   sendAgentMessage,
+  type AgentItem,
 } from '@braskit/contracts'
 import { Badge, Button } from '@braskit/ui'
 import { definePanel } from '@braskit/workbench'
@@ -19,6 +20,8 @@ import {
   useSession,
   useWorkbenchProject,
 } from '../../providers.tsx'
+import { ReviewActivity } from './ReviewActivity.tsx'
+import type { ReviewSessionFilter } from './review-activity.ts'
 import { Transcript } from './Transcript.tsx'
 
 type FailureReason =
@@ -62,6 +65,12 @@ function AgentPanel() {
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [failure, setFailure] = useState<Failure | null>(null)
   const [pending, setPending] = useState(false)
+  const [activityExpanded, setActivityExpanded] = useState(false)
+  const [activityFilter, setActivityFilter] = useState<{
+    filter: ReviewSessionFilter
+    projectId: string
+    connection: typeof connection
+  } | null>(null)
   const [retrying, setRetrying] = useState<string | null>(null)
   const [retried, setRetried] = useState<Record<string, string>>({})
   const sending = useRef(false)
@@ -206,6 +215,40 @@ function AgentPanel() {
     }
   }
 
+  function showActivity(events: readonly AgentItem[] | null) {
+    return (
+      <ReviewActivity
+        projectId={project ? projectId : null}
+        currentProject={project ?? null}
+        connected={connection.status === 'open'}
+        status={
+          unavailable ||
+          projects.status === 'stale' ||
+          sessions.status === 'stale' ||
+          (connection.status === 'open' && !connection.session.scopes.includes('read'))
+            ? 'unavailable'
+            : linked
+              ? 'ready'
+              : 'loading'
+        }
+        rows={choices}
+        sessionId={current?.id ?? null}
+        events={events}
+        expanded={activityExpanded}
+        filter={
+          activityFilter?.projectId === projectId && activityFilter.connection === connection
+            ? activityFilter.filter
+            : 'all'
+        }
+        onFilter={(filter) => setActivityFilter({ filter, projectId, connection })}
+        onToggle={() => {
+          setActivityFilter(null)
+          setActivityExpanded((open) => !open)
+        }}
+      />
+    )
+  }
+
   return (
     <div ref={panelRoot} className="flex h-full min-h-0 flex-col text-sm" data-testid="panel-agent">
       <header className="flex flex-wrap items-center gap-2 border-b border-border p-3">
@@ -218,6 +261,7 @@ function AgentPanel() {
           disabled={workbenchProject !== null || pending || projects.status !== 'ready'}
           onChange={(event) => {
             setProjectId(event.target.value)
+            setActivityFilter(null)
             setSessionId('')
             setFailure(null)
           }}
@@ -252,6 +296,7 @@ function AgentPanel() {
           </select>
         )}
       </header>
+      {!(project && current) && showActivity(null)}
       {project && current ? (
         <Transcript
           key={sessionId}
@@ -261,6 +306,7 @@ function AgentPanel() {
           retryEnabled={canRetry && !pending}
           retrying={retrying}
           retryLocked={retried[sessionId]}
+          renderActivity={showActivity}
         />
       ) : (
         <div className="grid flex-1 place-content-center gap-2 overflow-auto p-5 text-muted">
