@@ -39,7 +39,7 @@ afterEach(() => {
 function setup(
   initial: ConnectionState,
   startNotices: Parameters<typeof App>[0]['notices'] = [],
-  desktop = false,
+  desktop: boolean | BraskitBridge = false,
   language: 'en' | 'ru' = 'en',
 ) {
   const connection = createStore<ConnectionState>(() => initial)
@@ -58,7 +58,7 @@ function setup(
   render(
     <App
       session={session}
-      bridge={desktop ? ({} as BraskitBridge) : undefined}
+      bridge={desktop === true ? ({} as BraskitBridge) : desktop || undefined}
       storage={{ get: async () => ({ kind: 'missing' }), set: async () => {} }}
       settings={createSettingsStore(parseSettings(undefined), { schedule() {} })}
       i18n={createI18n(language)}
@@ -191,4 +191,17 @@ test('a removed project falls back to shared and cancellation does not silently 
   expect(pick.value).toBe('')
   await userEvent.selectOptions(pick, id)
   expect(pick.value).toBe(id)
+})
+
+test('opens the GitHub dock panel only when the desktop bridge supports it', async () => {
+  const readPage = vi.fn()
+  const cancel = vi.fn()
+  const clear = vi.fn()
+  const bridge = { github: { readPage, cancel, clear } } as BraskitBridge
+  setup({ status: 'connecting', attempt: 1 }, [], bridge)
+  const tools = within(screen.getByRole('navigation', { name: 'Workbench tools' }))
+  await userEvent.click(tools.getByRole('button', { name: 'GitHub' }))
+  expect(shown.openPanel).toHaveBeenCalledExactlyOnceWith('github')
+  expect(readPage).not.toHaveBeenCalled()
+  expect(cancel).not.toHaveBeenCalled()
 })
