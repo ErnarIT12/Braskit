@@ -109,7 +109,8 @@ test('staged Windows desktop opens a Git project and the Agent panel with its bu
       }
       const get = globalThis.fetch
       globalThis.fetch = async (input, init) => {
-        const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        const href =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
         const url = new URL(href)
         if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') return get(input, init)
         state.gets++
@@ -126,7 +127,8 @@ test('staged Windows desktop opens a Git project and the Agent panel with its bu
         throw new Error('Unexpected network request in GitHub smoke')
       }
     })
-    const probeGitHub = () => app!.evaluate(() => Reflect.get(globalThis, 'braskitGitHubSmokeState'))
+    const probeGitHub = () =>
+      app!.evaluate(() => Reflect.get(globalThis, 'braskitGitHubSmokeState'))
     await github.getByRole('textbox', { name: 'Public repository' }).fill('fixture-org/example')
     expect(await probeGitHub()).toEqual({ prompts: 0, gets: 0 })
     await github.getByRole('button', { name: 'Load page' }).click()
