@@ -134,8 +134,18 @@ test('an inspected Git project can open the agent task composer', async () => {
     await agent
       .getByRole('textbox', { name: text('panel.agent.task') })
       .fill('Summarize the files in this project.')
-    // Exercise the desktop entry point without invoking a provider or using an account.
-    await expect(send).toBeEnabled()
+    // The draft remains editable, but this app has no configured provider.
+    await expect(send).toBeDisabled()
+    const unconfigured = text('panel.settings.connections.state.notConfigured')
+    await expect(agent.getByRole('status')).toContainText(unconfigured)
+    await page
+      .getByRole('navigation', { name: text('shell.navigation.label') })
+      .getByRole('button', { name: text('panel.settings.title') })
+      .click()
+    const connections = page.getByTestId('panel-settings').getByRole('region', {
+      name: text('panel.settings.connections.title'),
+    })
+    await expect(connections.getByRole('status')).toHaveText(unconfigured)
     expect(run.errors).toEqual([])
   } finally {
     await run.dispose()
