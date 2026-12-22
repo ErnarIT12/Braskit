@@ -58,14 +58,14 @@ function pauseReader() {
   const reads: Array<() => void> = []
   vi.spyOn(FileReader.prototype, 'readyState', 'get').mockReturnValue(1)
   const abort = vi.spyOn(FileReader.prototype, 'abort').mockImplementation(() => {})
-  vi.spyOn(FileReader.prototype, 'readAsArrayBuffer').mockImplementation(
-    function (this: FileReader) {
-      const callback = this.onload
-      const result = new TextEncoder().encode('late private fixture').buffer
-      Object.defineProperty(this, 'result', { value: result })
-      reads.push(() => callback?.call(this, new ProgressEvent('load') as ProgressEvent<FileReader>))
-    },
-  )
+  vi.spyOn(FileReader.prototype, 'readAsArrayBuffer').mockImplementation(function (
+    this: FileReader,
+  ) {
+    const callback = this.onload
+    const result = new TextEncoder().encode('late private fixture').buffer
+    Object.defineProperty(this, 'result', { value: result })
+    reads.push(() => callback?.call(this, new ProgressEvent('load') as ProgressEvent<FileReader>))
+  })
   return { reads, abort }
 }
 
