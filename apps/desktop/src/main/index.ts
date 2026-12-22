@@ -1,8 +1,11 @@
+import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { APP_ORIGIN } from '@braskit/contracts'
+import { resources } from '@braskit/i18n'
 import { resolveHome } from '@braskit/server/home'
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, session } from 'electron'
 import iconIco from '../../resources/icon.ico?asset'
@@ -10,10 +13,12 @@ import iconPng from '../../resources/icon.png?asset'
 import { handleAppProtocol, registerAppScheme } from './app-protocol.ts'
 import { createFileStorage, type FileStorage } from './client-storage.ts'
 import { windowIcon } from './icon.ts'
-import { createFolderPicker, registerIpc } from './ipc.ts'
+import { GITHUB_DOCUMENT, GITHUB_PACKAGED_ARG } from '../shared/ipc-channels.ts'
+import { createFolderPicker, registerIpc, type GitHubDocument } from './ipc.ts'
 import { buildMenuTemplate } from './menu.ts'
 import { packagedLayout, packagedServerEnv } from './packaged.ts'
 import { popoutWindowOptions } from './popout.ts'
+import { createPublicGitHub } from './public-github.ts'
 import {
   createProbe,
   createServerManager,
@@ -42,7 +47,10 @@ const PRELOAD_PATH = fileURLToPath(new URL('../preload/index.cjs', import.meta.u
 // which development and a build share. A packaged app has to ship that folder.
 const WINDOW_ICON = windowIcon(process.platform, { ico: iconIco, png: iconPng })
 
+const publicGitHub = createPublicGitHub((url, options) => fetch(url, options))
+
 let mainWindow: BrowserWindow | undefined
+let githubDocument: GitHubDocument | undefined
 let services: { servers: ServerManager; storage: FileStorage } | undefined
 let quitting = false
 
@@ -93,9 +101,55 @@ async function openMainWindow(target: WebTarget): Promise<void> {
     icon: WINDOW_ICON,
     // The development menu stays out of sight until Alt is pressed.
     autoHideMenuBar: true,
-    webPreferences: { ...SECURE_WEB_PREFERENCES, preload: PRELOAD_PATH },
+    webPreferences: {
+      ...SECURE_WEB_PREFERENCES,
+      preload: PRELOAD_PATH,
+      ...(app.isPackaged && { additionalArguments: [GITHUB_PACKAGED_ARG] }),
+    },
   })
   mainWindow = window
+  const contents = window.webContents
+  const revokePublicReads = () => {
+    publicGitHub.detach(contents)
+    if (githubDocument?.contents === contents) githubDocument = undefined
+  }
+  contents.on('did-start-navigation', revokePublicReads)
+  contents.on('render-process-gone', revokePublicReads)
+  contents.once('destroyed', revokePublicReads)
+  window.on('blur', () => publicGitHub.blur(contents))
+  contents.on('did-finish-load', () => {
+    if (
+      !app.isPackaged ||
+      target.kind !== 'app' ||
+      mainWindow !== window ||
+      contents.getURL() !== APP_ORIGIN + '/index.html'
+    )
+      return
+    const nonce = randomUUID()
+    const epoch = {}
+    const focused = () => mainWindow === window && !window.isDestroyed() && window.isFocused()
+    publicGitHub.attach(contents, epoch, {
+      focused,
+      async confirm(repository, language, signal) {
+        if (signal.aborted || !focused()) return false
+        const copy = resources[language].translation.panel.github.consent
+        const result = await dialog.showMessageBox(window, {
+          type: 'question',
+          title: 'GitHub',
+          message: copy.title,
+          detail: repository + '\n\n' + copy.detail,
+          buttons: [copy.allow, copy.cancel],
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+          signal,
+        })
+        return result.response === 0
+      },
+    })
+    githubDocument = { contents, frame: contents.mainFrame, nonce, epoch }
+    contents.send(GITHUB_DOCUMENT, nonce)
+  })
   window.once('ready-to-show', () => window.show())
   window.on('closed', () => {
     mainWindow = undefined
@@ -150,7 +204,13 @@ async function start(): Promise<void> {
   const storage = createFileStorage(join(app.getPath('userData'), 'client-state'))
   services = { servers, storage }
   const pickFolder = createFolderPicker({ BrowserWindow, dialog })
-  registerIpc(ipcMain, { target, servers, storage, pickFolder })
+  registerIpc(ipcMain, {
+    target,
+    servers,
+    storage,
+    pickFolder,
+    github: { document: () => githubDocument, service: publicGitHub },
+  })
   // Started before the window: a server that cannot start is reported in a native dialog
   // instead of leaving the interface to retry forever.
   try {

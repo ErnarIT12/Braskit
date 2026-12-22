@@ -1,8 +1,23 @@
-import type { BrowserWindow, Dialog, IpcMain, IpcMainInvokeEvent } from 'electron'
+import type {
+  BrowserWindow,
+  Dialog,
+  IpcMain,
+  IpcMainInvokeEvent,
+  WebContents,
+  WebFrameMain,
+} from 'electron'
 import { IPC } from '../shared/ipc-channels.ts'
 import type { FileStorage } from './client-storage.ts'
+import type { PublicGitHub } from './public-github.ts'
 import type { ServerManager } from './server-discovery.ts'
 import { isAllowedNavigation, type WebTarget } from './window.ts'
+export type GitHubDocument = {
+  contents: WebContents
+  frame: WebFrameMain
+  epoch: object
+  nonce: string
+}
+
 export type SenderLike = { senderFrame: { url: string } | null; sender: { mainFrame: unknown } }
 export function isTrustedSender(event: SenderLike, target: WebTarget): boolean {
   const frame = event.senderFrame
@@ -29,6 +44,7 @@ export function registerIpc(
     servers: ServerManager
     storage: FileStorage
     pickFolder(event: IpcMainInvokeEvent): Promise<string | null>
+    github: { document(): GitHubDocument | undefined; service: PublicGitHub }
   },
 ): void {
   function handle(
@@ -56,4 +72,33 @@ export function registerIpc(
   handle(IPC.storageGet, (_event, k) => deps.storage.get(key(k)))
   handle(IPC.storageSet, (_event, k, v) => deps.storage.set(key(k), v))
   handle(IPC.pickFolder, deps.pickFolder)
+
+  function githubEpoch(event: IpcMainInvokeEvent, nonce: unknown) {
+    const scope = deps.github.document()
+    if (
+      deps.target.kind !== 'app' ||
+      !scope ||
+      event.sender !== scope.contents ||
+      event.senderFrame !== scope.frame ||
+      nonce !== scope.nonce
+    )
+      return undefined
+    const frame = URL.parse(scope.frame.url)
+    return frame?.pathname === '/index.html' && !frame.search && !frame.hash
+      ? scope.epoch
+      : undefined
+  }
+
+  handle(IPC.githubRead, async (event, nonce, input) => {
+    const epoch = githubEpoch(event, nonce)
+    return epoch ? deps.github.service.read(epoch, input) : { kind: 'unavailable' }
+  })
+  handle(IPC.githubCancel, async (event, nonce, requestId) => {
+    const epoch = githubEpoch(event, nonce)
+    if (epoch) deps.github.service.cancel(epoch, requestId)
+  })
+  handle(IPC.githubClear, async (event, nonce) => {
+    const epoch = githubEpoch(event, nonce)
+    if (epoch) deps.github.service.clear(epoch)
+  })
 }
