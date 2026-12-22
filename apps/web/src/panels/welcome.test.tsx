@@ -99,3 +99,9 @@ test('the settings button opens the settings panel', async () => {
   expect(openPanel).toHaveBeenCalledExactlyOnceWith('settings')
   expect(addRequests.getState().pending).toBe(false)
 })
+
+test('the sketch button opens the drawing board', async () => {
+  const { openPanel } = setup()
+  await userEvent.click(screen.getByRole('button', { name: 'Open sketch board' }))
+  expect(openPanel).toHaveBeenCalledExactlyOnceWith('sketch')
+})
