@@ -1,9 +1,9 @@
 import { PROTOCOL_VERSION, type BraskitBridge, type Project } from '@braskit/contracts'
 import type { ClientSession, CollectionState, ConnectionState } from '@braskit/client-core'
-import { createI18n } from '@braskit/i18n'
+import { createI18n, resources } from '@braskit/i18n'
 import { createSettingsStore, parseSettings } from '@braskit/workbench'
 import type { WorkbenchNotice } from '@braskit/workbench/react'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -15,9 +15,18 @@ import { project } from './panels/projects/fake-session.ts'
 const shown: { onNotice?: (notice: WorkbenchNotice) => void; openPanel: ReturnType<typeof vi.fn> } =
   { openPanel: vi.fn() }
 vi.mock('@braskit/workbench/react', () => ({
-  Workbench: (props: { children?: ReactNode; onNotice?: (notice: WorkbenchNotice) => void }) => {
+  Workbench: (props: {
+    header?: ReactNode
+    children?: ReactNode
+    onNotice?: (notice: WorkbenchNotice) => void
+  }) => {
     if (props.onNotice) shown.onNotice = props.onNotice
-    return <div data-testid="workbench">{props.children}</div>
+    return (
+      <div data-testid="workbench">
+        {props.header}
+        {props.children}
+      </div>
+    )
   },
   useWorkbench: () => ({ api: { openPanel: shown.openPanel } }),
 }))
@@ -31,6 +40,7 @@ function setup(
   initial: ConnectionState,
   startNotices: Parameters<typeof App>[0]['notices'] = [],
   desktop = false,
+  language: 'en' | 'ru' = 'en',
 ) {
   const connection = createStore<ConnectionState>(() => initial)
   const reconnectNow = vi.fn()
@@ -51,7 +61,7 @@ function setup(
       bridge={desktop ? ({} as BraskitBridge) : undefined}
       storage={{ get: async () => ({ kind: 'missing' }), set: async () => {} }}
       settings={createSettingsStore(parseSettings(undefined), { schedule() {} })}
-      i18n={createI18n('en')}
+      i18n={createI18n(language)}
       platform="windows"
       notices={startNotices}
       dispose={() => {}}
@@ -79,6 +89,43 @@ test('shows the workbench with the status bar while connecting and when open', (
   expect(screen.getByTestId('connection-status').dataset.status).toBe('open')
 })
 
+test('workbench tools reach real panel types without relying on the Welcome tab', async () => {
+  setup({ status: 'connecting', attempt: 1 })
+  const nav = within(screen.getByRole('navigation', { name: 'Workbench tools' }))
+  const user = userEvent.setup()
+  const projects = nav.getByRole('button', { name: 'Projects' })
+  await user.tab()
+  expect(document.activeElement).toBe(projects)
+  await user.keyboard('{Enter}')
+  await user.click(nav.getByRole('button', { name: 'Review chat' }))
+  await user.click(nav.getByRole('button', { name: 'Worktrees' }))
+  await user.click(nav.getByRole('button', { name: 'Sketch board' }))
+  await user.click(nav.getByRole('button', { name: 'Settings' }))
+  expect(nav.getAllByRole('button')).toHaveLength(5)
+  expect(shown.openPanel.mock.calls).toEqual([
+    ['projects'],
+    ['agent'],
+    ['worktrees'],
+    ['sketch'],
+    ['settings'],
+  ])
+})
+
+test('workbench tools have Russian names without fallback to English', () => {
+  setup({ status: 'connecting', attempt: 1 }, [], false, 'ru')
+  const { shell, panel } = resources.ru.translation
+  const nav = within(screen.getByRole('navigation', { name: shell.navigation.label }))
+  expect(nav.getAllByRole('button').map((button) => button.textContent)).toEqual([
+    panel.projects.title,
+    shell.navigation.review,
+    panel.worktrees.title,
+    panel.sketch.title,
+    panel.settings.title,
+  ])
+  expect(shell.navigation.review).toMatch(/\p{Script=Cyrillic}/u)
+  expect(screen.queryByRole('navigation', { name: 'Workbench tools' })).toBeNull()
+})
+
 test('clicking the status opens the server panel', async () => {
   setup({ status: 'connecting', attempt: 1 })
   await userEvent.click(screen.getByTestId('connection-status'))
@@ -92,6 +139,7 @@ test('an unauthorized client sees the hint instead of the workbench and can retr
   })
   expect(screen.queryByTestId('workbench')).toBeNull()
   expect(screen.getByTestId('connection-blocked').dataset.reason).toBe('unauthorized')
+  expect(screen.queryByRole('navigation')).toBeNull()
   expect(screen.getByRole('heading', { name: 'Access denied' })).toBeTruthy()
   await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(reconnectNow).toHaveBeenCalledTimes(1)

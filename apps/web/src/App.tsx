@@ -13,6 +13,7 @@ import { appPresets, DEFAULT_PRESET } from './presets.ts'
 import { AppProviders, WorkbenchProjectContext, useSession } from './providers.tsx'
 import { projectLayoutStorage } from './project-layout-storage.ts'
 import { StatusBar } from './StatusBar.tsx'
+import { WorkbenchNavigation } from './WorkbenchNavigation.tsx'
 
 declare global {
   interface Window {
@@ -130,6 +131,7 @@ function Shell(props: AppProps) {
                   platform={platform}
                   timers={timers}
                   onNotice={onNotice}
+                  header={<WorkbenchNavigation />}
                 >
                   <Notices notices={notices} onDismiss={dismiss} />
                   <WorkbenchStatusBar />
