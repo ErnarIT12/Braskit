@@ -118,6 +118,15 @@
         "shown": "Matching review sessions shown: {{shown}}.",
         "noMatch": "No review sessions match this filter."
       },
+      "overview": {
+        "toggle": "Across projects",
+        "title": "Review sessions across projects",
+        "hint": "Read-only summary of OpenAI Review sessions. It does not start or coordinate agents.",
+        "filter": "Filter projects by review status",
+        "empty": "No registered project has OpenAI Review sessions.",
+        "noMatch": "No projects have reviews in this status.",
+        "count": "Showing {{shown}} of {{total}} matching projects."
+      },
       "tokenUsage": {
         "show": "Show measured tokens",
         "loading": "Checking token usage…",
