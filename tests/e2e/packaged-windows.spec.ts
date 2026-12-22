@@ -53,6 +53,8 @@ test('staged Windows desktop opens a Git project and the Agent panel with its bu
     await app.evaluate(({ dialog }, selected) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] })
     }, folder)
+    const tools = page.getByRole('navigation', { name: 'Workbench tools' })
+    await tools.getByRole('button', { name: 'Projects' }).click()
     const projects = page.getByTestId('panel-projects')
     await projects.getByRole('button', { name: 'Add project…' }).first().click()
     await expect(projects.locator('[data-testid="project-row"][data-inspection="ok"]')).toHaveCount(
@@ -60,21 +62,25 @@ test('staged Windows desktop opens a Git project and the Agent panel with its bu
     )
     await expect(projects.getByTestId('project-name')).toHaveText('workspace with spaces')
 
-    const welcome = page.getByTestId('panel-welcome')
-    await welcome.getByRole('button', { name: 'Open agent' }).click()
+    await tools.getByRole('button', { name: 'Review chat' }).click()
     const agent = page.getByTestId('panel-agent')
     await expect(agent).toBeVisible()
     await agent.getByRole('combobox', { name: 'Choose a project' }).selectOption({ index: 1 })
     await agent.getByRole('textbox').fill('Review this sample.')
     await expect(agent.getByRole('button', { name: 'Send task', exact: true })).toBeEnabled()
 
+    // These destinations remain usable without returning to Welcome.
+    await tools.getByRole('button', { name: 'Settings' }).focus()
+    await page.keyboard.press('Enter')
+    const settings = page.getByTestId('panel-settings')
+    await expect(settings.getByRole('heading', { name: 'Appearance' })).toBeVisible()
+    await settings.getByRole('radio', { name: 'Compact' }).check()
+    await expect(settings.getByRole('radio', { name: 'Compact' })).toBeChecked()
+    await expect(page.locator('html')).toHaveAttribute('data-density', 'compact')
+    await tools.getByRole('button', { name: 'Sketch board' }).click()
+    await expect(page.getByTestId('sketch-canvas')).toBeVisible()
     // Packaged Windows is still not an approved Git executable/ACL boundary.
-    if (!(await page.getByTestId('panel-worktrees').isVisible())) {
-      // The Agent and Welcome panels can be tabs in the same dock.
-      if (!(await welcome.isVisible()))
-        await page.locator('.dv-tab').filter({ hasText: 'Welcome' }).click()
-      await welcome.getByRole('button', { name: 'Review worktrees' }).click()
-    }
+    await tools.getByRole('button', { name: 'Worktrees' }).click()
     await expect(page.getByTestId('worktree-unavailable')).toBeVisible()
     const log = await readFile(join(home, 'logs', 'server.log'), 'utf8')
     expect(log).toContain('Server listening')
@@ -220,10 +226,10 @@ test('staged Windows desktop retains separate project workbenches without leakin
 
     await picker.selectOption({ label: beta })
     await expect(tab('Agent')).toHaveCount(0)
-    await welcome.getByRole('button', { name: 'Settings', exact: true }).click()
+    const tools = page.getByRole('navigation', { name: 'Workbench tools' })
+    await tools.getByRole('button', { name: 'Settings' }).click()
     await expect(tab('Settings')).toBeVisible()
-    await tab('Welcome').click()
-    await welcome.getByRole('button', { name: 'Open agent' }).click()
+    await tools.getByRole('button', { name: 'Review chat' }).click()
     await expect(agentProject.locator('option:checked')).toContainText(beta)
     await expect(agent.getByRole('textbox')).toHaveValue('')
     await expect(tab('Settings')).toBeVisible()
