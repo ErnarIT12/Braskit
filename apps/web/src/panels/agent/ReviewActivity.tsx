@@ -1,12 +1,14 @@
 import type { AgentItem, AgentSession, Project } from '@braskit/contracts'
 import { Button } from '@braskit/ui'
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ReviewUsage } from './ReviewUsage.tsx'
 import {
+  filterReviewProjects,
   recentReviewEvents,
   REVIEW_SESSION_FILTERS,
   reviewSessionActivity,
+  type ReviewProjectSummary,
   type ReviewSessionFilter,
 } from './review-activity.ts'
 
@@ -28,6 +30,12 @@ export function ReviewActivity(props: {
   rows: readonly AgentSession[]
   sessionId: string | null
   events: readonly AgentItem[] | null
+  projectOverview:
+    | {
+        summary: readonly ReviewProjectSummary[] | null
+        onToggle(): void
+      }
+    | undefined
   expanded: boolean
   filter: ReviewSessionFilter
   onFilter(filter: ReviewSessionFilter): void
@@ -39,8 +47,9 @@ export function ReviewActivity(props: {
     dateStyle: 'medium',
     timeStyle: 'short',
   })
+  const overview = props.projectOverview?.summary ?? null
   const sessions =
-    props.expanded && props.connected && props.status === 'ready' && props.projectId
+    !overview && props.expanded && props.connected && props.status === 'ready' && props.projectId
       ? reviewSessionActivity(props.rows, props.projectId, props.filter)
       : null
   const selected =
@@ -91,12 +100,25 @@ export function ReviewActivity(props: {
           id={bodyId}
           className="max-h-40 space-y-2 overflow-auto px-1 py-2 text-xs wrap-anywhere"
         >
+          {props.connected && props.status === 'ready' && props.projectOverview && (
+            <Button
+              variant={overview === null ? 'ghost' : 'secondary'}
+              size="sm"
+              className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
+              aria-pressed={overview !== null}
+              onClick={props.projectOverview.onToggle}
+            >
+              {t('panel.activity.overview.toggle')}
+            </Button>
+          )}
           {!props.connected ? (
             <p>{t('panel.activity.disconnected')}</p>
           ) : props.status === 'unavailable' ? (
             <p>{t('panel.activity.unavailable')}</p>
           ) : props.status === 'loading' ? (
             <p>{t('panel.agent.loading')}</p>
+          ) : overview ? (
+            <ProjectReviewOverview projects={overview} />
           ) : !sessions ? (
             <p>{t('panel.activity.chooseProject')}</p>
           ) : !sessions.hasSessions ? (
@@ -185,6 +207,72 @@ export function ReviewActivity(props: {
             </>
           )}
         </div>
+      )}
+    </section>
+  )
+}
+
+function ProjectReviewOverview({ projects }: { projects: readonly ReviewProjectSummary[] }) {
+  const { t, i18n } = useTranslation()
+  const [filter, setFilter] = useState<ReviewSessionFilter>('all')
+  const number = new Intl.NumberFormat(i18n.resolvedLanguage)
+  const { rows, total } = filterReviewProjects(projects, filter)
+  const groups = filter === 'all' ? (['active', 'attention', 'idle'] as const) : [filter]
+  return (
+    <section aria-label={t('panel.activity.overview.title')} className="space-y-2">
+      <p className="text-muted">{t('panel.activity.overview.hint')}</p>
+      {projects.length === 0 ? (
+        <p>{t('panel.activity.overview.empty')}</p>
+      ) : (
+        <>
+          <label className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span>{t('panel.activity.overview.filter')}</span>
+            <select
+              className="min-w-0 max-w-full rounded-(--bk-radius) border border-border bg-surface p-1 focus-visible:outline-2 focus-visible:outline-accent"
+              value={filter}
+              onChange={(event) => {
+                const next = REVIEW_SESSION_FILTERS.find((option) => option === event.target.value)
+                if (next) setFilter(next)
+              }}
+            >
+              {REVIEW_SESSION_FILTERS.map((option) => (
+                <option key={option} value={option}>
+                  {t(`panel.activity.filter.${option}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p
+            aria-live="polite"
+            className={total > rows.length || total === 0 ? 'text-muted' : 'sr-only'}
+          >
+            {total === 0
+              ? t('panel.activity.overview.noMatch')
+              : t('panel.activity.overview.count', {
+                  shown: number.format(rows.length),
+                  total: number.format(total),
+                })}
+          </p>
+          {rows.length > 0 && (
+            <ul className="space-y-2">
+              {rows.map((row) => (
+                <li key={row.projectKey} className="space-y-0.5">
+                  <p className="font-medium" dir="auto">
+                    {row.name}
+                  </p>
+                  <dl className="flex flex-wrap gap-x-3 text-muted">
+                    {groups.map((group) => (
+                      <div key={group} className="flex items-baseline gap-x-1">
+                        <dt>{t(`panel.activity.filter.${group}`)}</dt>
+                        <dd className="tabular-nums">{number.format(row.counts[group])}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </section>
   )

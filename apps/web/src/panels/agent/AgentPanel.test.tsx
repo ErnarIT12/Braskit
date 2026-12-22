@@ -14,7 +14,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
-import { AppProviders } from '../../providers.tsx'
+import { AppProviders, WorkbenchProjectContext } from '../../providers.tsx'
 import { fakeProjectsSession, project } from '../projects/fake-session.ts'
 import { Connections } from '../settings/Connections.tsx'
 import { agentPanel } from './AgentPanel.tsx'
@@ -41,6 +41,7 @@ function setup(
   readConfiguration: () => Promise<{ configured: boolean }> = async () => ({ configured: true }),
   showConnections = false,
   language: 'en' | 'ru' = 'en',
+  workbenchProject: string | null = null,
 ) {
   const { session, store, connection } = fakeProjectsSession([
     project(first, 'Alpha', {
@@ -106,7 +107,9 @@ function setup(
   const { unmount } = render(
     <AppProviders i18n={createI18n(language)} session={client}>
       {showConnections && <Connections />}
-      <Panel params={{}} panelId="agent" api={{ setTitle() {}, close() {}, updateParams() {} }} />
+      <WorkbenchProjectContext value={workbenchProject}>
+        <Panel params={{}} panelId="agent" api={{ setTitle() {}, close() {}, updateParams() {} }} />
+      </WorkbenchProjectContext>
     </AppProviders>,
   )
   return {
@@ -1004,4 +1007,108 @@ test('project inspection revocation immediately hides visible usage and the read
   expect(screen.queryByText('Tokens: 8 in · 9 out')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Show measured tokens' })).toBeNull()
   expect(h.usageCall).toHaveBeenCalledTimes(1)
+})
+
+test('shows read-only project counts after opting into the shared overview', async () => {
+  const h = setup()
+  const alpha = {
+    ...idleUsageSession,
+    id: first,
+    status: 'running',
+    title: 'Do not copy review title',
+    preview: 'Do not copy review preview',
+  } as AgentSession
+  const beta: AgentSession = { ...alpha, id: second, projectId: second, status: 'awaiting_human' }
+  const removed = { ...alpha, id: usageTurn, projectId: usageTurn }
+  const rows = [alpha, beta, removed]
+  const link = h.connection.getState()
+  if (link.status !== 'open') throw new Error('Expected fixture connection to be open')
+  act(() => {
+    h.connection.setState({ ...link, session: { ...link.session, scopes: ['read'] } }, true)
+    h.sessions.setState({
+      ids: rows.map((row) => row.id),
+      byId: Object.fromEntries(rows.map((row) => [row.id, row])),
+    })
+  })
+  const user = userEvent.setup()
+  const activity = screen.getByRole('button', { name: 'Review activity' })
+  await user.click(activity)
+  const toggle = () => screen.getByRole('button', { name: 'Across projects' })
+  const overviewName = 'Review sessions across projects'
+  const overview = () => within(screen.getByRole('region', { name: overviewName }))
+  expect(toggle().getAttribute('aria-pressed')).toBe('false')
+  expect(screen.queryByRole('region', { name: overviewName })).toBeNull()
+  toggle().focus()
+  await user.keyboard('{Enter}')
+  expect(document.activeElement).toBe(toggle())
+  expect(toggle().getAttribute('aria-pressed')).toBe('true')
+  expect(overview().getByText('Alpha')).toBeTruthy()
+  expect(overview().getByText('Beta')).toBeTruthy()
+  expect(overview().getAllByRole('listitem')).toHaveLength(2)
+  const contents = screen.getByRole('region', { name: overviewName }).textContent ?? ''
+  for (const privateValue of [first, 'Do not copy', 'C:', 'Session 00000000']) {
+    expect(contents).not.toContain(privateValue)
+  }
+  await user.selectOptions(
+    overview().getByRole('combobox', { name: 'Filter projects by review status' }),
+    'attention',
+  )
+  expect(overview().queryByText('Alpha')).toBeNull()
+  expect(overview().getByText('Beta')).toBeTruthy()
+  const { byId } = h.projects.getState()
+  act(() => h.projects.setState({ ids: [first], byId: { [first]: byId[first]! } }))
+  expect(overview().queryByText('Beta')).toBeNull()
+  await user.selectOptions(
+    overview().getByRole('combobox', { name: 'Filter projects by review status' }),
+    'idle',
+  )
+  expect(overview().getByText('No projects have reviews in this status.')).toBeTruthy()
+  await user.click(activity)
+  await user.click(activity)
+  expect(toggle().getAttribute('aria-pressed')).toBe('false')
+  expect(screen.queryByRole('region', { name: overviewName })).toBeNull()
+  expect(h.usageCall).not.toHaveBeenCalled()
+  expect(h.subscribe).not.toHaveBeenCalled()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('clears the shared overview on reconnect and keeps read scope mandatory', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Review activity' }))
+  const button = { name: 'Across projects' }
+  await user.click(screen.getByRole('button', button))
+  expect(screen.getByText('No registered project has OpenAI Review sessions.')).toBeTruthy()
+  const link = h.connection.getState()
+  if (link.status !== 'open') throw new Error('Expected fixture connection to be open')
+  act(() => {
+    h.connection.setState({ status: 'reconnecting', attempt: 1, retryAt: 0, reason: 'test' }, true)
+    h.sessions.setState({ status: 'stale' })
+  })
+  expect(screen.queryByRole('button', button)).toBeNull()
+  expect(screen.queryByText('No registered project has OpenAI Review sessions.')).toBeNull()
+  act(() => h.connection.setState({ ...link, session: { ...link.session, id: 'new' } }, true))
+  expect(screen.queryByRole('button', button)).toBeNull()
+  act(() => h.sessions.setState({ status: 'ready' }))
+  expect(screen.getByRole('button', button).getAttribute('aria-pressed')).toBe('false')
+  await user.click(screen.getByRole('button', button))
+  act(() =>
+    h.connection.setState({ ...link, session: { ...link.session, scopes: ['write'] } }, true),
+  )
+  expect(screen.queryByRole('button', button)).toBeNull()
+  expect(screen.queryByText('No registered project has OpenAI Review sessions.')).toBeNull()
+  expect(screen.getByText('Activity could not be loaded.')).toBeTruthy()
+  expect(h.usageCall).not.toHaveBeenCalled()
+  expect(h.subscribe).not.toHaveBeenCalled()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('keeps cross-project activity out of project workbenches in Russian', async () => {
+  setup(undefined, false, 'ru', first)
+  const { activity } = resources.ru.translation.panel
+  expect(activity.overview.toggle).toMatch(/\p{Script=Cyrillic}/u)
+  await userEvent.click(screen.getByRole('button', { name: activity.title }))
+  expect(screen.getByText(activity.noSessions)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: activity.overview.toggle })).toBeNull()
+  expect(screen.queryByRole('region', { name: activity.overview.title })).toBeNull()
 })

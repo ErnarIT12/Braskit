@@ -1,6 +1,11 @@
 import type { AgentItem, AgentSession } from '@braskit/contracts'
 import { expect, test } from 'vitest'
-import { recentReviewEvents, reviewSessionActivity } from './review-activity.ts'
+import {
+  filterReviewProjects,
+  recentReviewEvents,
+  reviewSessionActivity,
+  summarizeReviewProjects,
+} from './review-activity.ts'
 
 const at = '2026-12-09T10:00:00.000Z'
 const base = {
@@ -98,4 +103,43 @@ test('filters exact status groups before capping and never interprets idle as co
     limited: false,
   })
   expect(reviewSessionActivity(rows, 'unknown', 'all').hasSessions).toBe(false)
+})
+
+test('aggregates only registered Review projects without copying any session information', () => {
+  const projects = [
+    { id: 'project-a', name: 'Alpha', path: '/fixture/private-path' },
+    { id: 'project-b', name: 'Beta' },
+    { id: 'project-c', name: 'No reviews' },
+  ]
+  const reviews = [
+    { ...base, preview: 'Private fixture excerpt' },
+    { ...base, projectId: 'project-b', status: 'idle' as const },
+    { ...base, projectId: 'project-b', status: 'awaiting_human' as const },
+    { ...base, projectId: 'project-b', status: 'error' as const },
+    { ...base, projectId: 'project-c', provider: 'codex' as const },
+    { ...base, projectId: 'removed-project' },
+  ]
+  expect(summarizeReviewProjects(projects, reviews)).toEqual([
+    { projectKey: 'project-a', name: 'Alpha', counts: { active: 1, attention: 0, idle: 0 } },
+    { projectKey: 'project-b', name: 'Beta', counts: { active: 0, attention: 2, idle: 1 } },
+  ])
+  expect(summarizeReviewProjects([], reviews)).toEqual([])
+})
+
+test('filters before limiting the overview and does not mutate its source rows', () => {
+  const input = [
+    { projectKey: 'idle', name: 'Idle project', counts: { active: 0, attention: 0, idle: 2 } },
+    ...Array.from({ length: 9 }, (_, index) => ({
+      projectKey: 'active-' + index,
+      name: 'Project ' + index,
+      counts: { active: index + 1, attention: 0, idle: 0 },
+    })),
+  ]
+  const all = filterReviewProjects(input, 'all')
+  expect(all.total).toBe(10)
+  expect(all.rows).toHaveLength(8)
+  expect(all.rows[0]?.projectKey).toBe('active-8')
+  expect(filterReviewProjects(input, 'idle')).toEqual({ total: 1, rows: [input[0]] })
+  expect(filterReviewProjects(input, 'attention')).toEqual({ total: 0, rows: [] })
+  expect(input[0]?.projectKey).toBe('idle')
 })
