@@ -19,7 +19,7 @@ async function settle() {
   await Promise.resolve()
 }
 
-test('defers one read off the open callback and reports only the actual configuration', async () => {
+test('defers one read and reports only the actual configuration', async () => {
   const connection = open('current')
   const read = vi.fn(async () => ({ configured: false }))
   const report = vi.fn()
@@ -49,7 +49,10 @@ test('late success after connection change cannot restore a configured result', 
   let current = old
   const answer = Promise.withResolvers<{ configured: boolean }>()
   const reports: ReviewConfigurationResult[] = []
-  observeReviewConfiguration(old, () => current, () => answer.promise, (r) => reports.push(r))
+  const getConnection = () => current
+  const read = () => answer.promise
+  const report = (result: ReviewConfigurationResult) => reports.push(result)
+  observeReviewConfiguration(old, getConnection, read, report)
   await settle()
   current = disconnected
   answer.resolve({ configured: true })
@@ -61,19 +64,12 @@ test('late success after connection change cannot restore a configured result', 
 test('an unsupported or malformed reply remains unavailable', async () => {
   const connection = open('current')
   const reports: ReviewConfigurationResult[] = []
-  const report = (r: ReviewConfigurationResult) => reports.push(r)
-  observeReviewConfiguration(
-    connection,
-    () => connection,
-    () => Promise.reject(new Error('Unknown method')),
-    report,
-  )
-  observeReviewConfiguration(
-    connection,
-    () => connection,
-    async () => ({ configured: 'yes' as unknown as boolean }),
-    report,
-  )
+  const report = (result: ReviewConfigurationResult) => reports.push(result)
+  const getConnection = () => connection
+  const unsupported = () => Promise.reject(new Error('Unknown method'))
+  const malformed = async () => ({ configured: 'yes' as unknown as boolean })
+  observeReviewConfiguration(connection, getConnection, unsupported, report)
+  observeReviewConfiguration(connection, getConnection, malformed, report)
   await settle()
   expect(reports).toEqual(['unavailable', 'unavailable'])
 })
