@@ -65,7 +65,21 @@
       "localOnly": "Drawings stay in this app until it closes. Nothing is sent to an agent.",
       "keys": "Keyboard: arrows move, Enter starts or finishes a stroke, and Esc cancels.",
       "strokeLimit": "This stroke reached its limit. Finish it before drawing again.",
-      "boardLimit": "Drawing limit reached. To make room, undo a stroke or clear a board."
+      "boardLimit": "Drawing limit reached. To make room, undo a stroke or clear a board.",
+      "sample": {
+        "open": "Select a sample area",
+        "back": "Back to drawing",
+        "cancel": "Cancel selection",
+        "clear": "Clear area",
+        "title": "Sample area preview",
+        "mock": "Sample screen",
+        "help": "Click two opposite corners. In the preview, use arrows to move the cursor, Enter to set each corner, and Esc to cancel.",
+        "localOnly": "This is a built-in sample. Nothing is captured, saved, or sent.",
+        "first": "First corner set. Choose the second corner.",
+        "tiny": "That area is too small. Choose corners farther apart.",
+        "selected": "Selected area: {{width}} × {{height}} preview units.",
+        "none": "No area selected."
+      }
     },
     "unavailable": {
       "title": "Panel unavailable",
