@@ -1,10 +1,21 @@
-import { useCallback, useContext, type ReactElement } from 'react'
+import type { PanelWindowLocation } from '@braskit/workbench'
+import { useReviewSendOrigin } from '../../review-send-origin.ts'
+import { useCallback, useContext, useId, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ConnectionsShortcutContext, useReviewConfiguration } from '../../providers.tsx'
+import {
+  ConnectionsShortcutContext,
+  useReviewConfiguration,
+  useReviewSending,
+} from '../../providers.tsx'
 
-export function Connections(): ReactElement {
+export function Connections({
+  location,
+}: { location?: PanelWindowLocation | undefined } = {}): ReactElement {
   const { t } = useTranslation()
   const review = useReviewConfiguration()
+  const { control, snapshot } = useReviewSending()
+  const helpId = useId()
+  const origin = useReviewSendOrigin(location)
   const shortcut = useContext(ConnectionsShortcutContext)
   const heading = useCallback(
     (node: HTMLHeadingElement | null) => {
@@ -27,6 +38,31 @@ export function Connections(): ReactElement {
         </dd>
       </dl>
       <p className="text-sm text-muted">{t('panel.settings.connections.description')}</p>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={snapshot.paused}
+          disabled={origin.outside}
+          aria-describedby={helpId}
+          onChange={(event) => {
+            if (
+              control.snapshot() === snapshot &&
+              event.currentTarget.isConnected &&
+              origin.permits() &&
+              event.currentTarget.ownerDocument === window.document
+            )
+              control.setPaused(event.currentTarget.checked)
+          }}
+        />
+        {t('panel.settings.connections.pause')}
+      </label>
+      {origin.outside && (
+        <p className="text-sm text-muted">{t('panel.settings.connections.dockedControl')}</p>
+      )}
+      <p id={helpId} className="text-sm text-muted">
+        {t('panel.settings.connections.scope')}
+      </p>
+      <p className="text-sm text-muted">{t('panel.settings.connections.account')}</p>
     </section>
   )
 }
