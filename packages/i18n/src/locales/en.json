@@ -63,8 +63,14 @@
       "clear": "Clear board…",
       "clearPrompt": "Clear all strokes and history on this board? This can't be undone.",
       "clearYes": "Clear board and history",
-      "localOnly": "Drawings stay in this app until it closes. Nothing is sent to an agent.",
+      "localOnly": "Freehand, rectangles and arrows draw only on this board, not on a PNG. Drawings stay in memory until the app closes. Nothing is sent to an agent.",
       "keys": "On the board: arrows move the cursor, Enter starts or finishes a stroke, and Esc cancels. Ctrl/Cmd+Z undoes a stroke. Ctrl/Cmd+Shift+Z or Ctrl+Y redoes it.",
+      "tools": {
+        "label": "Drawing tools (board only)",
+        "pen": "Freehand",
+        "rectangle": "Rectangle",
+        "arrow": "Arrow"
+      },
       "strokeLimit": "This stroke reached its limit. Finish it before drawing again.",
       "boardStrokeLimit": "This board is full. Undo a stroke or clear the board to keep drawing.",
       "boardLimit": "Too many boards have drawings or history. Clear a board to make room.",
@@ -74,6 +80,7 @@
           "open": "Preview selection",
           "back": "Back to selection",
           "title": "Selected region",
+          "original": "Source preview only. Drawing board marks are not included.",
           "pngSize": "{{width}} × {{height}} source pixels at ({{x}}, {{y}}) in a {{sourceWidth}} × {{sourceHeight}} PNG. Shown at up to 640 pixels per side.",
           "sampleSize": "{{width}} × {{height}} units at ({{x}}, {{y}}) in the {{sourceWidth}} × {{sourceHeight}} sample.",
           "loading": "Preparing the selected region…",
