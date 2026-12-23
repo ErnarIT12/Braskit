@@ -75,7 +75,8 @@ async function verifyProcesses(app: ElectronApplication, stage: string, home: st
 }
 
 test('ordinary packaged Linux workbench uses its bundled server, edits a private draft and restores project tabs', async () => {
-  const staged = process.env.BRASKIT_STAGED_LINUX
+  const staged = process.env.BRASKIT_STAGED_LINUX ?? ''
+  const display = process.env.DISPLAY ?? ''
   const uid = process.getuid?.(),
     gid = process.getgid?.()
   if (
@@ -89,7 +90,7 @@ test('ordinary packaged Linux workbench uses its bundled server, edits a private
     process.getegid?.() !== gid
   )
     throw Error('Expected the private Linux x64 stage and an ordinary user')
-  if (!process.env.DISPLAY) throw Error('Expected a headless or physical X display')
+  if (!display) throw Error('Expected a headless X display')
   const fresh = await mkdtemp(join(tmpdir(), 'braskit-linux-package-'))
   const home = join(fresh, 'braskit-home'),
     sysHome = join(fresh, 'user-home'),
@@ -97,14 +98,16 @@ test('ordinary packaged Linux workbench uses its bundled server, edits a private
   const alpha = 'Project Alpha',
     beta = 'Project Beta'
   let app: ElectronApplication | undefined
-  async function start() {
+  const checkpoint = (stage: string) => console.log('BRASKIT-LINUX-SMOKE/' + stage)
+  async function start(attempt: 'first' | 'restart') {
+    checkpoint(attempt + '-launch')
     const instance = await _electron.launch({
       executablePath: join(staged, 'Braskit'),
       cwd: fresh,
       args: ['--lang=en-US'],
       chromiumSandbox: true,
       env: {
-        DISPLAY: process.env.DISPLAY!,
+        DISPLAY: display,
         ...(process.env.XAUTHORITY ? { XAUTHORITY: process.env.XAUTHORITY } : {}),
         LANG: 'C.UTF-8',
         HOME: sysHome,
@@ -118,10 +121,12 @@ test('ordinary packaged Linux workbench uses its bundled server, edits a private
       },
     })
     app = instance
+    checkpoint(attempt + '-attached')
     const page = await instance.firstWindow()
     await expect(page).toHaveURL('braskit://app/index.html')
     await expect(page.locator(CONNECTED)).toBeVisible({ timeout: 25_000 })
     await verifyProcesses(instance, staged, home)
+    checkpoint(attempt + '-verified')
     // Packaging the ordinary workbench must not expose experimental OS capabilities.
     expect(
       await page.evaluate(() => {
@@ -152,7 +157,7 @@ test('ordinary packaged Linux workbench uses its bundled server, edits a private
   try {
     for (const path of [sysHome, run, join(fresh, 'tmp'), join(fresh, alpha), join(fresh, beta)])
       await mkdir(path, { mode: 0o700 })
-    const { instance, page, project, tools, tab } = await start()
+    const { instance, page, project, tools, tab } = await start('first')
     for (const label of [alpha, beta]) {
       await instance.evaluate(
         ({ dialog }, folder) => {
@@ -192,7 +197,7 @@ test('ordinary packaged Linux workbench uses its bundled server, edits a private
     await expect(panel.getByRole('textbox', { name: 'Local draft' })).toHaveCount(0)
     await instance.close()
     app = undefined
-    const reopened = await start()
+    const reopened = await start('restart')
     await expect(reopened.project).toHaveValue('')
     await expect(reopened.page.getByTestId('panel-welcome')).toBeVisible()
     await reopened.project.selectOption({ label: beta })
@@ -209,4 +214,5 @@ test('ordinary packaged Linux workbench uses its bundled server, edits a private
       await rm(fresh, { recursive: true, force: true, maxRetries: 10 })
     }
   }
+  checkpoint('completed')
 })
