@@ -101,9 +101,20 @@ export function registerPackagedReviewHandoffSmoke(launch: LaunchPackaged) {
       await (await chooser).setFiles(file)
       const draft = local.getByRole('textbox', { name: 'Local draft' })
       await expect(draft).toHaveValue(original.replace(/\r\n/g, '\n'))
+      async function selection() {
+        return draft.evaluate((node) => {
+          const input = node as HTMLTextAreaElement
+          const { selectionStart: start, selectionEnd: end } = input
+          return { start, end, text: input.value.slice(start, end) }
+        })
+      }
       async function select() {
+        await draft.focus()
+        await expect(draft).toBeFocused()
         await draft.press('Control+Home')
+        await expect.poll(selection).toEqual({ start: 0, end: 0, text: '' })
         for (let i = 0; i < selected.length; i++) await draft.press('Shift+ArrowRight')
+        await expect.poll(selection).toEqual({ start: 0, end: selected.length, text: selected })
       }
       const prepare = local.getByRole('button', { name: 'Prepare selected text for Review' })
       const preview = page.getByRole('alertdialog', { name: 'Selected text for a new Review' })
@@ -116,10 +127,15 @@ export function registerPackagedReviewHandoffSmoke(launch: LaunchPackaged) {
       expect(await preview.textContent()).not.toContain('not selected')
       await page.keyboard.press('Escape')
       await expect(preview).toHaveCount(0)
+      await expect(prepare).toBeFocused()
       await expect(task).toHaveValue('')
       await select()
       await prepare.click()
       await expect(preview).toBeVisible()
+      expect(await preview.getByLabel('Exact selected text').textContent()).toBe(selected)
+      expect(await preview.textContent()).not.toContain('private fixture.txt')
+      expect(await preview.textContent()).not.toContain('not selected')
+      await expect.poll(selection).toEqual({ start: 0, end: selected.length, text: selected })
       await preview.getByRole('button', { name: 'Put in Review draft' }).click()
       await expect(preview).toHaveCount(0)
       await expect(task).toHaveValue(selected)
