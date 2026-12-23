@@ -18,6 +18,8 @@ import {
   useSession,
 } from './providers.tsx'
 import { projectLayoutStorage } from './project-layout-storage.ts'
+import { createReviewHandoff, projectChoice } from './review-handoff/model.ts'
+import { ReviewHandoffContext } from './review-handoff/scope.ts'
 import { DraftMarkersContext } from './project-switch/context.ts'
 import { createDraftMarkers } from './project-switch/drafts.ts'
 import { ProjectSwitcher } from './project-switch/ProjectSwitcher.tsx'
@@ -83,6 +85,10 @@ function Shell(props: AppProps) {
     bridge && ProjectId.safeParse(choice).success && projects.byId[choice] ? choice : null
   const storageForProject = useMemo(() => projectLayoutStorage(storage), [storage])
   const markers = useMemo(createDraftMarkers, [projectId, session])
+  const handoff = useMemo(
+    () => (projectId ? createReviewHandoff(projectId, session) : null),
+    [projectId, session],
+  )
   const shortcut = useMemo(createConnectionsShortcut, [projectId, connection, session])
   const scoped = useMemo(() => storageForProject(projectId), [projectId, storageForProject])
   useEffect(() => {
@@ -114,7 +120,7 @@ function Shell(props: AppProps) {
               client={session}
               value={projectId ?? ''}
               markers={markers}
-              choose={setChoice}
+              choose={projectChoice(handoff, setChoice)}
             />
           )}
           <div className="min-h-0 flex-1">
@@ -122,24 +128,26 @@ function Shell(props: AppProps) {
               <ConnectionsShortcutContext value={shortcut}>
                 <WorkbenchProjectContext value={projectId}>
                   <DraftMarkersContext value={markers}>
-                    <Workbench
-                      key={projectId ?? 'shared'}
-                      onLayoutDispose={scoped.settle}
-                      registry={panelRegistry}
-                      commands={NO_COMMANDS}
-                      presets={appPresets}
-                      defaultPresetId={DEFAULT_PRESET}
-                      storage={scoped.storage}
-                      settings={settings}
-                      services={services}
-                      platform={platform}
-                      timers={timers}
-                      onNotice={onNotice}
-                      header={<WorkbenchNavigation />}
-                    >
-                      <Notices notices={notices} onDismiss={dismiss} />
-                      <WorkbenchStatusBar />
-                    </Workbench>
+                    <ReviewHandoffContext value={handoff}>
+                      <Workbench
+                        key={projectId ?? 'shared'}
+                        onLayoutDispose={scoped.settle}
+                        registry={panelRegistry}
+                        commands={NO_COMMANDS}
+                        presets={appPresets}
+                        defaultPresetId={DEFAULT_PRESET}
+                        storage={scoped.storage}
+                        settings={settings}
+                        services={services}
+                        platform={platform}
+                        timers={timers}
+                        onNotice={onNotice}
+                        header={<WorkbenchNavigation />}
+                      >
+                        <Notices notices={notices} onDismiss={dismiss} />
+                        <WorkbenchStatusBar />
+                      </Workbench>
+                    </ReviewHandoffContext>
                   </DraftMarkersContext>
                 </WorkbenchProjectContext>
               </ConnectionsShortcutContext>
