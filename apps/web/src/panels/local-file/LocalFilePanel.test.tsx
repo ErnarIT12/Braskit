@@ -6,7 +6,8 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { AppProviders, WorkbenchProjectContext } from '../../providers.tsx'
 import { DraftMarkersContext } from '../../project-switch/context.ts'
 import { createDraftMarkers } from '../../project-switch/drafts.ts'
-import { fakeProjectsSession } from '../projects/fake-session.ts'
+import { fakeProjectsSession, project as registeredProject } from '../projects/fake-session.ts'
+import { ProjectSwitcher } from '../../project-switch/ProjectSwitcher.tsx'
 import { stubDraftUrls } from './download-test-urls.ts'
 import { localFilePanel } from './LocalFilePanel.tsx'
 
@@ -19,9 +20,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function setup(language: 'en' | 'ru' = 'en') {
+function setup(language: 'en' | 'ru' = 'en', withSwitcher = false) {
   const markers = createDraftMarkers()
-  const fixture = fakeProjectsSession([])
+  const chosen = vi.fn()
+  const fixture = fakeProjectsSession(
+    withSwitcher ? [registeredProject(alpha, 'Alpha'), registeredProject(beta, 'Beta')] : [],
+  )
   const call = vi.fn(async () => ({ configured: false }))
   const session = { ...fixture.session, rpc: { call } } as unknown as ClientSession
   const i18n = createI18n(language)
@@ -41,6 +45,9 @@ function setup(language: 'en' | 'ru' = 'en') {
   }
   const project = (id: string) => (
     <AppProviders i18n={i18n} session={session}>
+      {withSwitcher && (
+        <ProjectSwitcher client={session} value={id} markers={markers} choose={chosen} />
+      )}
       <WorkbenchProjectContext value={id}>
         <DraftMarkersContext value={markers}>
           <Panel
@@ -53,7 +60,7 @@ function setup(language: 'en' | 'ru' = 'en') {
     </AppProviders>
   )
   const view = render(project(alpha))
-  return { ...fixture, markers, call, project, move, listeners, ...view }
+  return { ...fixture, markers, chosen, call, project, move, listeners, ...view }
 }
 
 const choose = () => screen.getByLabelText('Choose local text files')
@@ -391,6 +398,288 @@ test('a failed request leaves the text and comparison in place and can be tried 
   expect(screen.queryByRole('alert')).toBeNull()
   expect(click).toHaveBeenCalledTimes(2)
   await waitFor(() => expect(revoke).toHaveBeenCalledTimes(2))
+})
+
+const find = () => screen.getByRole('button', { name: 'Find in draft' })
+const search = () => screen.getByRole('textbox', { name: 'Find literal text' }) as HTMLInputElement
+const replacement = () => screen.getByRole('textbox', { name: 'Replace with' })
+const replaceMatch = () =>
+  screen.getByRole('button', { name: 'Replace selected match' }) as HTMLButtonElement
+const nextMatch = () => screen.getByRole('button', { name: 'Next match' })
+const prevMatch = () => screen.getByRole('button', { name: 'Previous match' })
+const selectedRange = () => [draft().selectionStart, draft().selectionEnd]
+async function openFind(query: string, text: string) {
+  await userEvent.click(find())
+  expect(document.activeElement).toBe(search())
+  expect(search().maxLength).toBe(256)
+  expect(replacement()).toHaveProperty('maxLength', 256)
+  fireEvent.change(search(), { target: { value: query } })
+  fireEvent.change(replacement(), { target: { value: text } })
+}
+
+test('find and replace navigates exact literal matches, preserves other raw line endings and downloads only the active draft', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  const raw = 'foo\r\n😀 foo\rFoo'
+  const { create } = stubDraftUrls()
+  const blobs: Blob[] = []
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:fixture'
+  })
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await user.upload(choose(), [file('same.txt', raw), file('same.txt', 'foo other')])
+  const switcher = await screen.findByRole('combobox', { name: 'Open files' })
+  const input = draft()
+  input.focus()
+  input.setSelectionRange(0, 0)
+  await user.keyboard('{Control>}f{/Control}')
+  expect(document.activeElement).toBe(search())
+  expect(
+    screen.getByText('Enter literal text (case-sensitive). Matches do not overlap.'),
+  ).toBeTruthy()
+  fireEvent.change(search(), { target: { value: 'foo' } })
+  fireEvent.change(replacement(), { target: { value: 'bar' } })
+  expect(screen.getByText('Matches: 2')).toBeTruthy()
+  expect(replaceMatch().disabled).toBe(true)
+  search().focus()
+  await user.keyboard('{Enter}')
+  expect(document.activeElement).toBe(input)
+  expect(selectedRange()).toEqual([0, 3])
+  expect(screen.getByText('Match 1 of 2')).toBeTruthy()
+  await user.click(prevMatch())
+  expect(selectedRange()).toEqual([7, 10])
+  expect(screen.getByText('Match 2 of 2')).toBeTruthy()
+  await user.click(nextMatch())
+  expect(selectedRange()).toEqual([0, 3])
+  await user.click(prevMatch())
+  await user.click(replaceMatch())
+  expect(draft().value).toBe('foo\n😀 bar\nFoo')
+  expect(h.markers.current()).not.toBeNull()
+  expect(screen.getByText('Replaced one match in this draft.')).toBeTruthy()
+  expect(replaceMatch().disabled).toBe(true)
+  expect(document.activeElement).toBe(input)
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('textbox', { name: 'Find literal text' })).toBeNull()
+  expect(document.activeElement).toBe(input)
+  await user.click(screen.getByRole('button', { name: 'Compare draft' }))
+  expect(screen.getByTestId('local-file-diff').textContent).toContain('+ 😀 bar')
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(click).toHaveBeenCalledTimes(1)
+  expect(await blobs[0]!.text()).toBe('foo\r\n😀 bar\rFoo')
+  await user.selectOptions(switcher, '1')
+  expect(draft().value).toBe('foo other')
+  expect(screen.queryByRole('textbox', { name: 'Find literal text' })).toBeNull()
+  await user.selectOptions(switcher, '0')
+  expect(draft().value).toBe('foo\n😀 bar\nFoo')
+  await user.click(screen.getByRole('button', { name: 'Reset draft' }))
+  expect(draft().value).toBe('foo\n😀 foo\nFoo')
+  expect(h.markers.current()).toBeNull()
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test.each(['selection', 'query', 'input', 'edit', 'file', 'project', 'reconnect', 'dock'] as const)(
+  'a stale replacement cannot edit the old match after %s changes',
+  async (event) => {
+    const h = setup()
+    const user = userEvent.setup()
+    await user.upload(choose(), [file('same.txt', 'foo foo'), file('same.txt', 'foo other')])
+    const switcher = await screen.findByRole('combobox', { name: 'Open files' })
+    const input = draft()
+    input.setSelectionRange(0, 0)
+    await openFind('foo', 'bar')
+    await user.click(nextMatch())
+    const stale = replaceMatch()
+    expect(stale.disabled).toBe(false)
+    const link = h.connection.getState()
+    act(() => {
+      if (event === 'selection') input.setSelectionRange(4, 7)
+      else if (event === 'query') fireEvent.change(search(), { target: { value: 'other' } })
+      else if (event === 'input')
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          replacement(),
+          'unseen',
+        )
+      else if (event === 'edit') fireEvent.change(input, { target: { value: 'manual foo' } })
+      else if (event === 'file') fireEvent.change(switcher, { target: { value: '1' } })
+      else if (event === 'project') h.rerender(h.project(beta))
+      else if (event === 'reconnect') {
+        h.connection.setState({ status: 'connecting', attempt: 1 }, true)
+        h.connection.setState(link, true)
+      } else {
+        h.move(true)
+        h.move(false)
+      }
+      stale.click()
+    })
+    if (event === 'project' || event === 'reconnect' || event === 'dock') {
+      expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+      expect(h.markers.current()).toBeNull()
+    } else if (event === 'edit') expect(draft().value).toBe('manual foo')
+    else if (event === 'file') {
+      expect(draft().value).toBe('foo other')
+      expect(screen.queryByRole('textbox', { name: 'Find literal text' })).toBeNull()
+      await user.selectOptions(switcher, '0')
+      expect(draft().value).toBe('foo foo')
+    } else expect(draft().value).toBe('foo foo')
+    expect(h.dispatch).not.toHaveBeenCalled()
+  },
+)
+
+test('empty, case-mismatched and oversized replacement have explicit bounded behavior', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  const original = 'x'.repeat(19999) + 'A'
+  await user.upload(choose(), file('limit.txt', original))
+  await screen.findByTestId('local-file-name')
+  await openFind('a', 'aa')
+  expect(screen.getByText('No matches in this draft.')).toBeTruthy()
+  expect(nextMatch()).toHaveProperty('disabled', true)
+  fireEvent.change(search(), { target: { value: 'A' } })
+  await user.click(nextMatch())
+  await user.click(replaceMatch())
+  expect(
+    screen.getByText('Replacement would exceed the local draft limits. Nothing changed.'),
+  ).toBeTruthy()
+  expect(draft().value).toBe(original)
+  expect(h.markers.current()).toBeNull()
+  fireEvent.change(replacement(), { target: { value: '' } })
+  await user.click(replaceMatch())
+  expect(draft().value).toBe('x'.repeat(19999))
+  expect(h.markers.current()).not.toBeNull()
+})
+
+test('deleting a match cannot combine two unselected line breaks or alter the raw download', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  const raw = 'A\rfoo\nB'
+  const { create } = stubDraftUrls()
+  const blobs: Blob[] = []
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:fixture'
+  })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await user.upload(choose(), file('mixed.txt', raw))
+  await screen.findByTestId('local-file-name')
+  await openFind('foo', '')
+  await user.click(nextMatch())
+  expect(selectedRange()).toEqual([2, 5])
+  await user.click(replaceMatch())
+  expect(
+    screen.getByText('Replacement would combine adjacent line breaks. Nothing changed.'),
+  ).toBeTruthy()
+  expect(draft().value).toBe('A\nfoo\nB')
+  expect(h.markers.current()).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Compare draft' }))
+  expect(screen.getByText('No line changes. The original file was not changed.')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[0]!.text()).toBe(raw)
+  fireEvent.change(replacement(), { target: { value: 'bar' } })
+  await user.click(replaceMatch())
+  expect(draft().value).toBe('A\nbar\nB')
+  expect(h.markers.current()).not.toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[1]!.text()).toBe('A\rbar\nB')
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('find and replace controls are localized and previous can be chosen by keyboard', async () => {
+  setup('ru')
+  const strings = resources.ru.translation.panel.localFile
+  const user = userEvent.setup()
+  await user.upload(screen.getByLabelText(strings.choose), file('fixture', 'a a'))
+  await screen.findByTestId('local-file-name')
+  const input = screen.getByRole('textbox', { name: strings.draft }) as HTMLTextAreaElement
+  input.setSelectionRange(0, 0)
+  fireEvent.keyDown(input, { key: '\u0430', code: 'KeyF', ctrlKey: true })
+  const query = screen.getByRole('textbox', { name: strings.find.query })
+  expect(document.activeElement).toBe(query)
+  await user.type(query, 'a')
+  await user.keyboard('{Shift>}{Enter}{/Shift}')
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 3])
+  expect(
+    screen.getByText(strings.find.position.replace('{{index}}', '2').replace('{{count}}', '2')),
+  ).toBeTruthy()
+  expect(screen.queryByText('Previous match')).toBeNull()
+})
+
+test('replacement arms the actual workbench guard before a clean same-batch project switch', async () => {
+  const h = setup('en', true)
+  const user = userEvent.setup()
+  await user.upload(choose(), file('fixture', 'foo'))
+  await screen.findByTestId('local-file-name')
+  await openFind('foo', 'bar')
+  await user.click(nextMatch())
+  const replace = replaceMatch()
+  const selector = screen.getByRole('combobox', { name: 'Workbench project' })
+  expect(h.markers.current()).toBeNull()
+  act(() => {
+    replace.click()
+    expect(h.markers.current()).not.toBeNull()
+    fireEvent.change(selector, { target: { value: beta } })
+  })
+  expect(h.chosen).not.toHaveBeenCalled()
+  expect(screen.getByRole('alertdialog')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Stay here' }))
+  expect(draft().value).toBe('bar')
+  expect(h.markers.current()).not.toBeNull()
+  expect(h.chosen).not.toHaveBeenCalled()
+})
+
+test('an accepted replacement invalidates an already-dirty pending discard before React commits', async () => {
+  const h = setup('en', true)
+  const user = userEvent.setup()
+  await user.upload(choose(), file('fixture', 'foo'))
+  await screen.findByTestId('local-file-name')
+  fireEvent.change(draft(), { target: { value: 'foo foo' } })
+  draft().setSelectionRange(0, 0)
+  await openFind('foo', 'bar')
+  await user.click(nextMatch())
+  expect(selectedRange()).toEqual([0, 3])
+  const replace = replaceMatch()
+  const selector = screen.getByRole('combobox', { name: 'Workbench project' })
+  const before = h.markers.current()
+  expect(before).not.toBeNull()
+  fireEvent.change(selector, { target: { value: beta } })
+  const discard = screen.getByRole('button', { name: 'Discard and switch' })
+  act(() => {
+    expect(replace.isConnected).toBe(true)
+    replace.click()
+    expect(h.markers.current()).not.toBe(before)
+    discard.click()
+  })
+  expect(h.chosen).not.toHaveBeenCalled()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(draft().value).toBe('bar foo')
+  expect(h.markers.current()).not.toBeNull()
+})
+
+test('same-batch stale file selection cannot overwrite the accepted local edit', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), [file('same', 'foo'), file('same', 'other')])
+  const switcher = await screen.findByRole('combobox', { name: 'Open files' })
+  await openFind('foo', 'bar')
+  await user.click(nextMatch())
+  const replace = replaceMatch()
+  act(() => {
+    replace.click()
+    fireEvent.change(switcher, { target: { value: '1' } })
+  })
+  expect(draft().value).toBe('bar')
+  expect((switcher as HTMLSelectElement).value).toBe('0')
+  expect(h.markers.current()).not.toBeNull()
+  await user.selectOptions(switcher, '1')
+  expect(draft().value).toBe('other')
+  expect(h.markers.current()).not.toBeNull()
+  await user.selectOptions(switcher, '0')
+  expect(draft().value).toBe('bar')
+  await user.click(screen.getByRole('button', { name: 'Reset draft' }))
+  expect(draft().value).toBe('foo')
+  expect(h.markers.current()).toBeNull()
 })
 
 test('stale download gestures cannot export previously selected text', async () => {
