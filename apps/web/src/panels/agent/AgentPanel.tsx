@@ -7,9 +7,9 @@ import {
   sendAgentMessage,
   type AgentItem,
 } from '@braskit/contracts'
-import { Badge, Button } from '@braskit/ui'
+import { Badge } from '@braskit/ui'
 import { definePanel, type PanelHostApi } from '@braskit/workbench'
-import { ArrowUpIcon, TerminalIcon } from 'lucide-react'
+import { TerminalIcon } from 'lucide-react'
 import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
@@ -21,7 +21,6 @@ import {
   useSession,
   useWorkbenchProject,
 } from '../../providers.tsx'
-import { useDraftHold } from '../../project-switch/context.ts'
 import { failureKey, type Failure } from './review-failure.ts'
 import { useReviewSendOrigin } from '../../review-send-origin.ts'
 import { ReviewActivity } from './ReviewActivity.tsx'
@@ -32,6 +31,8 @@ import {
   type ReviewSessionFilter,
 } from './review-activity.ts'
 import { Transcript } from './Transcript.tsx'
+import { ReviewDraftInput } from './ReviewDraftInput.tsx'
+import { useReviewDrafts } from './review-drafts.ts'
 
 function AgentPanel({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
@@ -48,7 +49,6 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
   const [selectedProjectId, setProjectId] = useState('')
   const projectId = workbenchProject ?? selectedProjectId
   const [sessionId, setSessionId] = useState('')
-  const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [failures, setFailures] = useState<{
     project: symbol
     bySession: ReadonlyMap<string, Failure>
@@ -65,7 +65,6 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
   const [retrying, setRetrying] = useState<string | null>(null)
   const [retried, setRetried] = useState<Record<string, string>>({})
   const sessionPicker = useRef<HTMLSelectElement>(null)
-  useDraftHold(pending || Object.values(drafts).some((text) => text.length !== 0), drafts, pending)
   const sending = useRef(false)
   const panelRoot = useRef<HTMLDivElement>(null)
   const projectAuthority = useMemo(() => Symbol(), [client, projectId])
@@ -86,11 +85,25 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))
   const current = choices.find((row) => row.id === sessionId)
   const key = sessionId || projectId
-  const draft = drafts[key] ?? ''
   const canRead = connection.status === 'open' && connection.session.scopes.includes('read')
   const canWrite = connection.status === 'open' && connection.session.scopes.includes('write')
   const batchConfigured = canWrite && review === 'configured' && project?.inspection.status === 'ok'
   const linked = projects.status === 'ready' && sessions.status === 'ready'
+  const { drafts, setDrafts, retire, input } = useReviewDrafts({
+    eligible:
+      workbenchProject !== null &&
+      !!project &&
+      !sessionId &&
+      !pending &&
+      !activityExpanded &&
+      !batchEditing &&
+      linked,
+    pending,
+    location: api.windowLocation,
+    busy: sending,
+    sessions: sessionStore,
+  })
+  const draft = drafts[key] ?? ''
   const unavailable = projects.status === 'error' || sessions.status === 'error'
   const canViewOverview =
     workbenchProject === null &&
@@ -165,6 +178,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
   }
 
   function chooseSession(target: string) {
+    retire()
     // Ordinary errors are transient. An unknown send outcome must still be visible on return.
     if (failure && failure !== 'panel.agent.uncertain') recordFailure(sessionId, null)
     setSessionId(target)
@@ -181,6 +195,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     )
       return
     sending.current = true
+    retire()
     setPending(true)
     setRetrying(turnId)
     setRetried((old) => ({ ...old, [sessionId]: turnId }))
@@ -211,6 +226,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     const owner = actionOwner()
     if (disabled || sending.current || !owner.canDispatch()) return
     sending.current = true
+    retire()
     setPending(true)
     recordFailure(sessionId, null)
     let target = sessionId
@@ -335,6 +351,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
         }
         onFilter={(filter) => setActivityFilter({ filter, projectId, connection })}
         onToggle={() => {
+          retire()
           setOverviewOwner(null)
           setActivityFilter(null)
           setActivityExpanded((open) => !open)
@@ -354,6 +371,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
           value={project ? projectId : ''}
           disabled={workbenchProject !== null || pending || projects.status !== 'ready'}
           onChange={(event) => {
+            retire()
             setProjectId(event.target.value)
             setActivityFilter(null)
             setSessionId('')
@@ -459,32 +477,14 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
             {t('panel.agent.retry')}
           </p>
         )}
-        <div className="flex items-end gap-2">
-          <textarea
-            rows={3}
-            maxLength={100000}
-            className="min-w-0 flex-1 resize-y rounded-(--bk-radius) border border-border bg-bg p-2 focus:border-accent"
-            aria-label={t('panel.agent.task')}
-            aria-describedby={disclosureId}
-            placeholder={t('panel.agent.task')}
-            value={draft}
-            disabled={!project || pending}
-            onChange={(event) => {
-              const text = event.target.value
-              setDrafts((old) => ({ ...old, [key]: text }))
-            }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return
-              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                event.preventDefault()
-                event.currentTarget.form?.requestSubmit()
-              }
-            }}
-          />
-          <Button type="submit" disabled={disabled} aria-label={t('panel.agent.send')} size="icon">
-            <ArrowUpIcon aria-hidden="true" />
-          </Button>
-        </div>
+        <ReviewDraftInput
+          draft={draft}
+          input={input}
+          disabled={!project || pending}
+          sendDisabled={disabled}
+          disclosureId={disclosureId}
+          change={(text) => setDrafts((old) => ({ ...old, [key]: text }))}
+        />
       </form>
     </div>
   )
