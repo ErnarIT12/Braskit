@@ -381,7 +381,13 @@
           "configured": "Configured on the server",
           "notConfigured": "Not configured on this server",
           "unavailable": "Configuration status unavailable"
-        }
+        },
+        "pause": "Pause new Review submissions in this window",
+        "scope": "Applies to all projects in this workbench window, including its detached panels, until you resume or reload the window. Requests already sent may finish. Resuming sends nothing automatically.",
+        "account": "OpenAI API usage is billed separately. No ChatGPT plan is connected here. Account spending and remaining quota are unknown.",
+        "paused": "Review sending is paused in this window. You can keep editing or resume in Settings → Connections.",
+        "dockedSend": "Open this panel in the main workbench window to send a review.",
+        "dockedControl": "Open Settings in the main workbench window to change Review sending."
       },
       "appearance": {
         "title": "Appearance",
