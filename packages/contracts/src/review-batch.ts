@@ -67,6 +67,36 @@ export const getReviewBatch = defineMethod({
   result: ReviewBatchSnapshot,
 })
 
+export const RECENT_REVIEW_BATCH_LIMIT = 8
+
+export const ReviewBatchHistoryItem = z.strictObject({
+  receipt: ReviewBatchLink,
+  acceptedAt: z.iso.datetime(),
+  phases: z.tuple([phase, phase]),
+})
+export type ReviewBatchHistoryItem = z.infer<typeof ReviewBatchHistoryItem>
+
+export const ReviewBatchHistory = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('unavailable') }),
+  z.strictObject({
+    kind: z.literal('ready'),
+    items: z
+      .array(ReviewBatchHistoryItem)
+      .max(RECENT_REVIEW_BATCH_LIMIT)
+      .refine((items) => new Set(items.map((item) => item.receipt.runId)).size === items.length),
+    more: z.boolean(),
+  }),
+])
+export type ReviewBatchHistory = z.infer<typeof ReviewBatchHistory>
+
+export const listReviewBatches = defineMethod({
+  name: 'agent.reviewBatch.list',
+  scope: 'read',
+  replay: false,
+  params: z.strictObject({ projectId: ProjectId }),
+  result: ReviewBatchHistory,
+})
+
 const support = z.enum(['configured', 'history_limit', 'unavailable'])
 export type ReviewBatchSupport = z.infer<typeof support>
 
