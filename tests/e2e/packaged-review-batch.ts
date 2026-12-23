@@ -183,7 +183,7 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
         'aria-expanded',
         'true',
       )
-      await expect(agent.getByRole('combobox', { name: 'Session' })).toHaveValue('')
+      await expect(agent.getByRole('combobox', { name: 'Session', exact: true })).toHaveValue('')
       await expect(transcript).toHaveCount(0)
       await expect(history.getByRole('button', { name: 'Load recent pairs' })).toBeVisible()
       expect(relay.historyReads).toBe(2)
