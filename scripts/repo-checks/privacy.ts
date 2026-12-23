@@ -59,7 +59,6 @@ const CONFIG_LIMIT = 64 * 1024
 const POINTER_LIMIT = 4096
 const FORBIDDEN_METADATA = [
   'commondir',
-  'config.worktree',
   'objects/info/alternates',
   'objects/info/http-alternates',
   'info/grafts',
@@ -155,7 +154,14 @@ function validateMetadata({ gitDir, common }: Metadata): void {
     }
   }
   for (const path of FORBIDDEN_METADATA) requireScan(isMissing(join(common, path)))
-  if (gitDir !== common) requireScan(isMissing(join(gitDir, 'config.worktree')))
+  const worktreeConfig = join(common, 'config.worktree')
+  if (gitDir !== common) {
+    requireScan(isMissing(worktreeConfig) && isMissing(join(gitDir, 'config.worktree')))
+  } else if (!isMissing(worktreeConfig)) {
+    // sparse-checkout disable may leave this file behind. gitReader rejects the
+    // enabling extension in the common config before any command can load it.
+    requireSmallFile(worktreeConfig, CONFIG_LIMIT)
+  }
 }
 
 function gitPath(root: string): string {
