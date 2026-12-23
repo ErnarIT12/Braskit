@@ -5,15 +5,36 @@ import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { APP_ORIGIN } from '@braskit/contracts'
-import { resources } from '@braskit/i18n'
+import { detectLanguage, resources } from '@braskit/i18n'
 import { resolveHome } from '@braskit/server/home'
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, session } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  MessageChannelMain,
+  net,
+  protocol,
+  screen,
+  session,
+} from 'electron'
 import iconIco from '../../resources/icon.ico?asset'
 import iconPng from '../../resources/icon.png?asset'
 import { handleAppProtocol, registerAppScheme } from './app-protocol.ts'
 import { createFileStorage, type FileStorage } from './client-storage.ts'
 import { windowIcon } from './icon.ts'
 import { GITHUB_DOCUMENT, GITHUB_PACKAGED_ARG } from '../shared/ipc-channels.ts'
+import { prepareLinuxTerminalPilot } from '../terminal/linux-terminal-pilot.ts'
+import { prepareLinuxTerminalResources } from '../terminal/linux-terminal-resources.ts'
+import type { WorkbenchSender } from '../terminal/terminal-ownership.ts'
+import { registerTerminalRequest } from '../terminal/terminal-electron.ts'
+import { authorizedTerminalDocument } from '../terminal/terminal-document.ts'
+import {
+  terminalDocumentChannel,
+  terminalPackagedArg,
+  terminalScheme,
+} from '../terminal/terminal-wire.ts'
 import { createFolderPicker, registerIpc, type GitHubDocument } from './ipc.ts'
 import { buildMenuTemplate } from './menu.ts'
 import { packagedLayout, packagedServerEnv } from './packaged.ts'
@@ -51,15 +72,38 @@ const publicGitHub = createPublicGitHub((url, options) => fetch(url, options))
 
 let mainWindow: BrowserWindow | undefined
 let githubDocument: GitHubDocument | undefined
+let terminalDocument: (Omit<WorkbenchSender, 'focused'> & { nonce: string }) | undefined
+const terminalWatchers = new Set<() => void>()
+const terminalFiles = prepareLinuxTerminalResources(app.isPackaged, process.resourcesPath)
+let terminalPilot: ReturnType<typeof prepareLinuxTerminalPilot> | undefined
+function clearTerminalDocument() {
+  terminalDocument = undefined
+  for (const listener of terminalWatchers) listener()
+}
+function currentTerminalWorkbench(): (WorkbenchSender & { nonce: string }) | undefined {
+  const owner = mainWindow
+  const document = terminalDocument
+  if (
+    !owner ||
+    !document ||
+    owner.isDestroyed() ||
+    owner.webContents !== document.contents ||
+    owner.webContents.mainFrame !== document.frame ||
+    owner.webContents.getURL() !== document.url
+  )
+    return undefined
+  return { ...document, focused: owner.isFocused() }
+}
 let services: { servers: ServerManager; storage: FileStorage } | undefined
 let quitting = false
 
 async function launchServer(args: string[], home: string): Promise<ServerProcess> {
   if (app.isPackaged) {
-    const { nodePath, entry } = packagedLayout(process.resourcesPath)
+    const { nodePath, entry } = packagedLayout(process.resourcesPath, process.platform)
     return startServerProcess({
       nodePath,
       entry,
+      ...(terminalFiles && { desktopProjectControl: true }),
       args,
       home,
       cwd: dirname(nodePath),
@@ -104,7 +148,12 @@ async function openMainWindow(target: WebTarget): Promise<void> {
     webPreferences: {
       ...SECURE_WEB_PREFERENCES,
       preload: PRELOAD_PATH,
-      ...(app.isPackaged && { additionalArguments: [GITHUB_PACKAGED_ARG] }),
+      ...(app.isPackaged && {
+        additionalArguments: [
+          GITHUB_PACKAGED_ARG,
+          ...(terminalPilot?.intent ? [terminalPackagedArg] : []),
+        ],
+      }),
     },
   })
   mainWindow = window
@@ -114,6 +163,11 @@ async function openMainWindow(target: WebTarget): Promise<void> {
     if (githubDocument?.contents === contents) githubDocument = undefined
   }
   contents.on('did-start-navigation', revokePublicReads)
+  contents.on('did-start-navigation', clearTerminalDocument)
+  contents.on('will-navigate', clearTerminalDocument)
+  contents.on('did-navigate-in-page', clearTerminalDocument)
+  contents.on('render-process-gone', clearTerminalDocument)
+  contents.once('destroyed', clearTerminalDocument)
   contents.on('render-process-gone', revokePublicReads)
   contents.once('destroyed', revokePublicReads)
   window.on('blur', () => publicGitHub.blur(contents))
@@ -125,6 +179,18 @@ async function openMainWindow(target: WebTarget): Promise<void> {
       contents.getURL() !== APP_ORIGIN + '/index.html'
     )
       return
+    if (terminalPilot?.intent) {
+      const frame = contents.mainFrame
+      terminalDocument = {
+        contents,
+        frame,
+        mainFrame: frame,
+        documentEpoch: {},
+        url: APP_ORIGIN + '/index.html',
+        nonce: randomUUID(),
+      }
+      frame.send(terminalDocumentChannel, terminalDocument.nonce)
+    }
     const nonce = randomUUID()
     const epoch = {}
     const focused = () => mainWindow === window && !window.isDestroyed() && window.isFocused()
@@ -152,6 +218,7 @@ async function openMainWindow(target: WebTarget): Promise<void> {
   })
   window.once('ready-to-show', () => window.show())
   window.on('closed', () => {
+    clearTerminalDocument()
     mainWindow = undefined
   })
   // Replaces the deny-all handler that every web contents starts with.
@@ -220,6 +287,47 @@ async function start(): Promise<void> {
     return
   }
   if (quitting) return
+  if (terminalFiles && target.kind === 'app') {
+    try {
+      const language = detectLanguage(app.getPreferredSystemLanguages())
+      terminalPilot = prepareLinuxTerminalPilot({
+        files: terminalFiles,
+        language,
+        Window: BrowserWindow,
+        MessageChannel: MessageChannelMain,
+        dialog,
+        partition: session.fromPartition('braskit-terminal-isolated-v1', { cache: false }),
+        trustedWorkbenchUrl: rendererUrl(target),
+        currentWorkbench: currentTerminalWorkbench,
+        watchWorkbench(listener) {
+          terminalWatchers.add(listener)
+          return () => {
+            terminalWatchers.delete(listener)
+          }
+        },
+        projects: () => servers.ownedDesktopProjects?.(),
+        reportUncertainCleanup(pilotLanguage) {
+          const copy = resources[pilotLanguage].translation.shell.terminalWindow
+          dialog.showErrorBox(copy.title, copy.uncertain)
+        },
+        nativeOwner: (owner) =>
+          mainWindow?.webContents === owner.contents ? mainWindow : undefined,
+      })
+      registerTerminalRequest(
+        ipcMain,
+        (event, nonce) =>
+          authorizedTerminalDocument(
+            currentTerminalWorkbench(),
+            event.sender,
+            event.senderFrame,
+            nonce,
+          ),
+        terminalPilot.intent,
+      )
+    } catch {
+      terminalPilot = undefined
+    }
+  }
   try {
     await openMainWindow(target)
   } catch (error) {
@@ -240,7 +348,7 @@ if (userDataDir) {
 }
 
 // Electron accepts scheme privileges only before it is ready.
-registerAppScheme(protocol)
+registerAppScheme(protocol, terminalFiles ? terminalScheme : undefined)
 
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', () => {
@@ -250,13 +358,16 @@ if (app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => app.quit())
   app.on('before-quit', () => {
     quitting = true
+    clearTerminalDocument()
   })
   // The client state goes to disk and the server started by this app exits before it does.
   holdQuit(app, () => {
     if (!services) return undefined
     const { servers, storage } = services
     // The server is stopped even if the last writes failed.
-    return storage.flush().finally(() => servers.stopOwned())
+    return (terminalPilot?.shutdown() ?? Promise.resolve())
+      .finally(() => storage.flush())
+      .finally(() => servers.stopOwned())
   })
   // Not awaited: Electron emits "ready" only after this module has finished loading.
   void start()

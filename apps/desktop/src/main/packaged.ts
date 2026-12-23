@@ -1,8 +1,8 @@
 import { join } from 'node:path'
 
-export function packagedLayout(resources: string) {
+export function packagedLayout(resources: string, platform: NodeJS.Platform = 'win32') {
   return {
-    nodePath: join(resources, 'runtime', 'node.exe'),
+    nodePath: join(resources, 'runtime', platform === 'win32' ? 'node.exe' : 'node'),
     entry: join(resources, 'server', 'main.mjs'),
     web: join(resources, 'web'),
   }

@@ -19,9 +19,15 @@ export function isAppUrl(url: URL): boolean {
 }
 
 /** Must run before the app is ready. */
-export function registerAppScheme(protocol: Pick<Protocol, 'registerSchemesAsPrivileged'>): void {
+export function registerAppScheme(
+  protocol: Pick<Protocol, 'registerSchemesAsPrivileged'>,
+  terminalScheme?: string,
+): void {
   protocol.registerSchemesAsPrivileged([
     { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+    ...(terminalScheme
+      ? [{ scheme: terminalScheme, privileges: { standard: true, secure: true } }]
+      : []),
   ])
 }
 

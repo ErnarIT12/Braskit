@@ -1,8 +1,14 @@
+import { Readable, Writable } from 'node:stream'
+import {
+  createOwnedDesktopProjects,
+  type OwnedDesktopProjects,
+} from '@braskit/server/desktop-project-control'
 import { homedir } from 'node:os'
 import { resolveHome } from '@braskit/server/home'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { parseReadyLine, type ServerReady } from '@braskit/contracts'
+import { protectOwnedProjectStartup } from './owned-project-startup.ts'
 
 const READY_TIMEOUT_MS = 15_000
 const STOP_GRACE_MS = 5_000
@@ -10,6 +16,7 @@ const STDERR_TAIL_BYTES = 2048
 const STDERR_DRAIN_MS = 500
 
 export type ServerProcess = {
+  desktopProjects?: OwnedDesktopProjects
   ready: ServerReady
   pid: number
   stop(): Promise<void>
@@ -35,11 +42,14 @@ function spawnServer(
   args: string[],
   env: NodeJS.ProcessEnv | undefined,
   cwd: string | undefined,
+  desktopProjectControl: boolean,
 ) {
   return spawn(nodePath, args, {
     shell: false,
     windowsHide: true,
-    stdio: ['pipe', 'pipe', 'pipe'],
+    stdio: desktopProjectControl
+      ? ['pipe', 'pipe', 'pipe', 'pipe', 'pipe']
+      : ['pipe', 'pipe', 'pipe'],
     env,
     cwd,
   })
@@ -48,6 +58,7 @@ function spawnServer(
 export function startServerProcess(options: {
   nodePath: string
   entry: string
+  desktopProjectControl?: true
   args?: readonly string[]
   // Tests can extend the drain beyond the readiness deadline.
   stderrDrainMs?: number
@@ -64,20 +75,45 @@ export function startServerProcess(options: {
       reject(new ServerStartError(`Could not start the server process: ${reason}`))
     }
     let child: ReturnType<typeof spawnServer>
+    let desktopProjects: OwnedDesktopProjects | undefined
     try {
       const home =
         options.home ??
         resolveHome({ env: env ?? process.env, cwd: process.cwd(), homedir: homedir() })
       child = spawnServer(
         nodePath,
-        [entry, 'serve', '--port', '0', ...args, '--lifeline', 'stdin', '--home', home],
+        [
+          entry,
+          'serve',
+          '--port',
+          '0',
+          ...args,
+          '--lifeline',
+          'stdin',
+          '--home',
+          home,
+          ...(options.desktopProjectControl ? ['--desktop-project-control'] : []),
+        ],
         env,
         options.cwd,
+        options.desktopProjectControl === true,
       )
     } catch (error) {
       failToSpawn(error)
       return
     }
+
+    const outputControl = child.stdio[3]
+    const inputControl = child.stdio[4]
+    const projectStartup =
+      options.desktopProjectControl &&
+      inputControl instanceof Readable &&
+      outputControl instanceof Writable
+        ? protectOwnedProjectStartup(
+            { input: inputControl, output: outputControl },
+            createOwnedDesktopProjects,
+          )
+        : undefined
 
     let stderr = Buffer.alloc(0)
     const captureStderr = (chunk: Buffer) => {
@@ -102,6 +138,9 @@ export function startServerProcess(options: {
       child.stderr.off('data', captureStderr)
     }
     function destroyPipes() {
+      projectStartup?.close()
+      child.stdio[3]?.destroy()
+      child.stdio[4]?.destroy()
       child.stdin.destroy()
       child.stdout.destroy()
       child.stderr.destroy()
@@ -141,7 +180,12 @@ export function startServerProcess(options: {
     // the pipes open and delay it indefinitely, so "exit" only allows a short wait for it.
     child.once('close', failExited)
     child.once('exit', onExit)
-    const exited = new Promise<void>((done) => child.once('exit', () => done()))
+    const exited = new Promise<void>((done) =>
+      child.once('exit', () => {
+        projectStartup?.close()
+        done()
+      }),
+    )
 
     let stopping: Promise<void> | undefined
     function stop(): Promise<void> {
@@ -163,6 +207,7 @@ export function startServerProcess(options: {
           destroyPipes()
           done()
         })
+        projectStartup?.close()
         child.stdin.end()
       }))
     }
@@ -171,10 +216,16 @@ export function startServerProcess(options: {
       if (settled || child.pid === undefined) return
       const ready = parseReadyLine(line)
       if (!ready) return
+      if (hasExited()) {
+        failExited()
+        return
+      }
+      // Activation is exception-safe and cannot strand the startup Promise or child.
+      desktopProjects = projectStartup?.activate()
       cleanup()
       child.stdout.resume()
       child.stderr.resume()
-      resolve({ ready, pid: child.pid, stop, exited })
+      resolve({ ready, pid: child.pid, stop, exited, ...(desktopProjects && { desktopProjects }) })
     })
   })
 }

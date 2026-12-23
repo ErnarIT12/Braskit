@@ -1,3 +1,4 @@
+import type { OwnedDesktopProjects } from '@braskit/server/desktop-project-control'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -36,6 +37,8 @@ export function isLoopbackWsUrl(value: string): boolean {
 }
 
 export type ServerManager = {
+  /** Only an actually owned and explicitly prepared bundled child can supply this. */
+  ownedDesktopProjects?(): OwnedDesktopProjects | undefined
   /** The address of a server that can be used, starting one if there is none. */
   ensure(options?: { refresh?: boolean }): Promise<Endpoint>
   /** Stops the server this manager started. A server found running is left alone. */
@@ -78,6 +81,10 @@ export function createServerManager(deps: {
   }
 
   return {
+    ownedDesktopProjects() {
+      const projects = stopping ? undefined : owned?.desktopProjects
+      return projects?.ready() ? projects : undefined
+    },
     async ensure({ refresh = false } = {}) {
       // Neither the address of a server on its way out nor a replacement for it.
       if (stopping) throw new Error(STOPPING)
