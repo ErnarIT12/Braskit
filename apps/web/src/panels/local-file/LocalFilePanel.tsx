@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useDraftHold } from '../../project-switch/context.ts'
 import { useConnection, useSession, useWorkbenchProject } from '../../providers.tsx'
+import { textareaDisplayValue } from '../../review-handoff/model.ts'
 import {
   diffReview as diffText,
   reviewComparisonFits as textFits,
@@ -323,7 +324,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                   key={file.id}
                   id={draftId}
                   ref={draftRef}
-                  value={file.draft}
+                  value={textareaDisplayValue(file.draft)}
                   onChange={(event) => edit(event.target.value)}
                   onSelect={selectionChanged}
                   rows={10}
