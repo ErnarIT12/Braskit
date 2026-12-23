@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+/// <reference types="vite/client" />
 import { resources } from '@braskit/i18n'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
