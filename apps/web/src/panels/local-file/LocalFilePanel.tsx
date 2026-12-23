@@ -12,6 +12,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
+import { useDraftHold } from '../../project-switch/context.ts'
 import { useConnection, useSession, useWorkbenchProject } from '../../providers.tsx'
 import {
   diffReview as diffText,
@@ -66,6 +67,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const view = available && state?.owner === owner ? state : null
   const file = view?.files[view.index] ?? null
   const loading = view?.status === 'loading'
+  useDraftHold(view?.files.some((f) => f.draft !== f.original) ?? false, view?.files)
 
   const cancel = useCallback(() => {
     const read = active.current
