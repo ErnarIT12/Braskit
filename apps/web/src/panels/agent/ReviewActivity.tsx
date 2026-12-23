@@ -1,6 +1,6 @@
 import type { AgentItem, AgentSession, Project } from '@braskit/contracts'
 import { Button } from '@braskit/ui'
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ReviewUsage } from './ReviewUsage.tsx'
 import {
@@ -36,6 +36,7 @@ export function ReviewActivity(props: {
         onToggle(): void
       }
     | undefined
+  batch?: ReactNode
   expanded: boolean
   filter: ReviewSessionFilter
   onFilter(filter: ReviewSessionFilter): void
@@ -208,6 +209,7 @@ export function ReviewActivity(props: {
           )}
         </div>
       )}
+      {props.expanded && props.batch}
     </section>
   )
 }

@@ -8,7 +8,7 @@ import {
   type AgentItem,
 } from '@braskit/contracts'
 import { Badge, Button } from '@braskit/ui'
-import { definePanel } from '@braskit/workbench'
+import { definePanel, type PanelHostApi } from '@braskit/workbench'
 import { ArrowUpIcon, TerminalIcon } from 'lucide-react'
 import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -21,6 +21,7 @@ import {
   useWorkbenchProject,
 } from '../../providers.tsx'
 import { ReviewActivity } from './ReviewActivity.tsx'
+import { ReviewBatch } from './ReviewBatch.tsx'
 import { summarizeReviewProjects, type ReviewSessionFilter } from './review-activity.ts'
 import { Transcript } from './Transcript.tsx'
 
@@ -50,7 +51,7 @@ function failureKey(error: unknown): Failure {
   return 'panel.agent.failed'
 }
 
-function AgentPanel() {
+function AgentPanel({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
   const client = useSession()
   const connection = useConnection()
@@ -94,7 +95,9 @@ function AgentPanel() {
   const current = choices.find((row) => row.id === sessionId)
   const key = sessionId || projectId
   const draft = drafts[key] ?? ''
+  const canRead = connection.status === 'open' && connection.session.scopes.includes('read')
   const canWrite = connection.status === 'open' && connection.session.scopes.includes('write')
+  const batchConfigured = canWrite && review === 'configured' && project?.inspection.status === 'ok'
   const linked = projects.status === 'ready' && sessions.status === 'ready'
   const unavailable = projects.status === 'error' || sessions.status === 'error'
   const canViewOverview =
@@ -268,6 +271,25 @@ function AgentPanel() {
                 },
               }
             : undefined
+        }
+        batch={
+          project && !overviewActive ? (
+            <ReviewBatch
+              key={project.id}
+              projectId={project.id}
+              location={api.windowLocation}
+              canRead={linked && canRead}
+              canStart={linked && batchConfigured}
+              maySendNow={() => actionOwner().canDispatch()}
+              sessions={choices}
+              openSession={(id) => {
+                const selected = choices.some((session) => session.id === id)
+                if (!selected || !actionOwner().onConnection()) return
+                setSessionId(id)
+                setFailure(null)
+              }}
+            />
+          ) : undefined
         }
         expanded={activityExpanded}
         filter={
