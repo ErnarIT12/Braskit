@@ -8,8 +8,9 @@ import {
   MessageSquareIcon,
   PencilIcon,
   SettingsIcon,
+  TerminalIcon,
 } from 'lucide-react'
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useBridge } from './providers.tsx'
 
@@ -25,9 +26,22 @@ const TOOLS = [
 
 /** Launches the same registered dock panels as Welcome and the command palette. */
 export function WorkbenchNavigation(): ReactElement {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { api } = useWorkbench()
-  const tools = useBridge()?.github ? TOOLS : TOOLS.filter((tool) => tool.panel !== 'github')
+  const bridge = useBridge()
+  const tools = bridge?.github ? TOOLS : TOOLS.filter((tool) => tool.panel !== 'github')
+  const terminal = bridge?.terminal
+  const [status, setStatus] = useState<'idle' | 'starting' | 'busy' | 'unavailable'>('idle')
+  async function requestTerminal() {
+    if (!terminal || status === 'starting') return
+    setStatus('starting')
+    try {
+      const response = await terminal.request(i18n.resolvedLanguage === 'ru' ? 'ru' : 'en')
+      setStatus(response === 'unavailable' || response === 'busy' ? response : 'idle')
+    } catch {
+      setStatus('unavailable')
+    }
+  }
   return (
     <nav
       aria-label={t('shell.navigation.label')}
@@ -45,6 +59,21 @@ export function WorkbenchNavigation(): ReactElement {
           {t(label)}
         </Button>
       ))}
+      {terminal && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={status === 'starting'}
+          aria-busy={status === 'starting'}
+          onClick={() => void requestTerminal()}
+        >
+          <TerminalIcon aria-hidden="true" />
+          {t('shell.navigation.terminal')}
+        </Button>
+      )}
+      <span className="text-xs text-muted" role="status">
+        {status === 'idle' ? '' : t(`shell.navigation.terminalStatus.${status}`)}
+      </span>
     </nav>
   )
 }
