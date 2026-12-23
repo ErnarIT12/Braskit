@@ -183,10 +183,11 @@ function BatchContent({
   // Only expose a boolean. The texts and consent retain their original lifetime and scope.
   const editing = submitting || (!runId && (texts.some((text) => text.length > 0) || acknowledged))
   useDraftHold(editing, texts, acknowledged)
+  // Report input events before React commits, then reconcile the actual editing state.
   useLayoutEffect(() => {
     onEditingChange?.(editing)
-    return () => onEditingChange?.(false)
-  }, [editing, onEditingChange])
+  })
+  useLayoutEffect(() => () => onEditingChange?.(false), [onEditingChange])
 
   const snapshot =
     current &&
@@ -265,6 +266,7 @@ function BatchContent({
     }
     const id = crypto.randomUUID()
     pending.current = true
+    onEditingChange?.(true)
     setSubmitting(true)
     setRefused(false)
     remember(client, projectId, id)
@@ -379,6 +381,7 @@ function BatchContent({
             value={texts[index]}
             onChange={(event) => {
               const text = event.target.value
+              onEditingChange?.(true)
               setTexts((previous) => (index === 0 ? [text, previous[1]] : [previous[0], text]))
             }}
           />
@@ -388,7 +391,11 @@ function BatchContent({
         <input
           type="checkbox"
           checked={acknowledged}
-          onChange={(event) => setAcknowledged(event.target.checked)}
+          onChange={(event) => {
+            if (event.target.checked === acknowledged) return
+            onEditingChange?.(true)
+            setAcknowledged(event.target.checked)
+          }}
         />
         {t('panel.reviewBatch.accept')}
       </label>

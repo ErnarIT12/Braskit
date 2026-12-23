@@ -39,7 +39,10 @@ export function ReviewActivity(props: {
   projectOverview:
     | {
         summary: readonly ReviewProjectSummary[] | null
-        onToggle(): void
+        blocked: boolean
+        onToggle(source: HTMLButtonElement): void
+        canInspect(id: string): boolean
+        onInspect(id: string, source: HTMLButtonElement): void
       }
     | undefined
   batch?: ReactNode
@@ -53,6 +56,7 @@ export function ReviewActivity(props: {
   const { t, i18n } = useTranslation()
   const bodyId = useId()
   const sessionHintId = useId()
+  const overviewHintId = useId()
   const time = new Intl.DateTimeFormat(i18n.resolvedLanguage, {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -111,15 +115,24 @@ export function ReviewActivity(props: {
           className="max-h-40 space-y-2 overflow-auto px-1 py-2 text-xs wrap-anywhere"
         >
           {props.connected && props.status === 'ready' && props.projectOverview && (
-            <Button
-              variant={overview === null ? 'ghost' : 'secondary'}
-              size="sm"
-              className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
-              aria-pressed={overview !== null}
-              onClick={props.projectOverview.onToggle}
-            >
-              {t('panel.activity.overview.toggle')}
-            </Button>
+            <>
+              <Button
+                variant={overview === null ? 'ghost' : 'secondary'}
+                size="sm"
+                className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
+                aria-pressed={overview !== null}
+                aria-disabled={props.projectOverview.blocked || undefined}
+                aria-describedby={props.projectOverview.blocked ? overviewHintId : undefined}
+                onClick={(event) => props.projectOverview?.onToggle(event.currentTarget)}
+              >
+                {t('panel.activity.overview.toggle')}
+              </Button>
+              {props.projectOverview.blocked && (
+                <p id={overviewHintId} role="status" className="text-muted">
+                  {t('panel.activity.overview.hold')}
+                </p>
+              )}
+            </>
           )}
           {!props.connected ? (
             <p>{t('panel.activity.disconnected')}</p>
@@ -127,8 +140,12 @@ export function ReviewActivity(props: {
             <p>{t('panel.activity.unavailable')}</p>
           ) : props.status === 'loading' ? (
             <p>{t('panel.agent.loading')}</p>
-          ) : overview ? (
-            <ProjectReviewOverview projects={overview} />
+          ) : overview && props.projectOverview ? (
+            <ProjectReviewOverview
+              projects={overview}
+              canInspect={props.projectOverview.canInspect}
+              inspect={props.projectOverview.onInspect}
+            />
           ) : !sessions ? (
             <p>{t('panel.activity.chooseProject')}</p>
           ) : !sessions.hasSessions ? (
@@ -239,6 +256,7 @@ export function ReviewActivity(props: {
         </div>
       )}
       {props.expanded &&
+        !overview &&
         props.connected &&
         props.status === 'ready' &&
         props.currentProject &&
@@ -257,12 +275,33 @@ export function ReviewActivity(props: {
   )
 }
 
-function ProjectReviewOverview({ projects }: { projects: readonly ReviewProjectSummary[] }) {
+function ProjectReviewOverview({
+  projects,
+  canInspect,
+  inspect,
+}: {
+  projects: readonly ReviewProjectSummary[]
+  canInspect(id: string): boolean
+  inspect(id: string, source: HTMLButtonElement): void
+}) {
   const { t, i18n } = useTranslation()
   const [filter, setFilter] = useState<ReviewSessionFilter>('all')
   const number = new Intl.NumberFormat(i18n.resolvedLanguage)
   const { rows, total } = filterReviewProjects(projects, filter)
   const groups = filter === 'all' ? (['active', 'attention', 'idle'] as const) : [filter]
+  function label(row: ReviewProjectSummary) {
+    const keys = projects
+      .filter((project) => project.name === row.name)
+      .map((project) => project.projectKey)
+      .sort()
+    return keys.length > 1
+      ? t('panel.activity.overview.duplicate', {
+          name: row.name,
+          index: keys.indexOf(row.projectKey) + 1,
+          count: keys.length,
+        })
+      : row.name
+  }
   return (
     <section aria-label={t('panel.activity.overview.title')} className="space-y-2">
       <p className="text-muted">{t('panel.activity.overview.hint')}</p>
@@ -303,7 +342,7 @@ function ProjectReviewOverview({ projects }: { projects: readonly ReviewProjectS
               {rows.map((row) => (
                 <li key={row.projectKey} className="space-y-0.5">
                   <p className="font-medium" dir="auto">
-                    {row.name}
+                    {label(row)}
                   </p>
                   <dl className="flex flex-wrap gap-x-3 text-muted">
                     {groups.map((group) => (
@@ -313,6 +352,17 @@ function ProjectReviewOverview({ projects }: { projects: readonly ReviewProjectS
                       </div>
                     ))}
                   </dl>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
+                    disabled={!canInspect(row.projectKey)}
+                    aria-label={t('panel.activity.overview.inspectNamed', { name: label(row) })}
+                    onClick={(event) => inspect(row.projectKey, event.currentTarget)}
+                  >
+                    {t('panel.activity.overview.inspect')}
+                  </Button>
                 </li>
               ))}
             </ul>
