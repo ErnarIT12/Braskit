@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { AppProviders, WorkbenchProjectContext } from '../../providers.tsx'
+import { DraftMarkersContext } from '../../project-switch/context.ts'
+import { createDraftMarkers } from '../../project-switch/drafts.ts'
 import { fakeProjectsSession } from '../projects/fake-session.ts'
 import { stubDraftUrls } from './download-test-urls.ts'
 import { localFilePanel } from './LocalFilePanel.tsx'
@@ -18,6 +20,7 @@ afterEach(() => {
 })
 
 function setup(language: 'en' | 'ru' = 'en') {
+  const markers = createDraftMarkers()
   const fixture = fakeProjectsSession([])
   const call = vi.fn(async () => ({ configured: false }))
   const session = { ...fixture.session, rpc: { call } } as unknown as ClientSession
@@ -39,16 +42,18 @@ function setup(language: 'en' | 'ru' = 'en') {
   const project = (id: string) => (
     <AppProviders i18n={i18n} session={session}>
       <WorkbenchProjectContext value={id}>
-        <Panel
-          params={{}}
-          panelId="local-file"
-          api={{ setTitle() {}, close() {}, updateParams() {}, windowLocation }}
-        />
+        <DraftMarkersContext value={markers}>
+          <Panel
+            params={{}}
+            panelId="local-file"
+            api={{ setTitle() {}, close() {}, updateParams() {}, windowLocation }}
+          />
+        </DraftMarkersContext>
       </WorkbenchProjectContext>
     </AppProviders>
   )
   const view = render(project(alpha))
-  return { ...fixture, call, project, move, listeners, ...view }
+  return { ...fixture, markers, call, project, move, listeners, ...view }
 }
 
 const choose = () => screen.getByLabelText('Choose local text files')
@@ -212,10 +217,12 @@ test('keeps independent drafts for duplicate filenames across picks, compare, re
   await user.upload(choose(), [file('same.txt', 'first'), file('same.txt', 'second')])
   const opened = () => screen.getByRole('combobox', { name: 'Open files' })
   await screen.findByRole('combobox', { name: 'Open files' })
+  expect(h.markers.current()).toBeNull()
   expect(draft().value).toBe('first')
   fireEvent.change(draft(), { target: { value: 'draft one' } })
   await user.selectOptions(opened(), '1')
   expect(draft().value).toBe('second')
+  expect(h.markers.current()).not.toBeNull()
   fireEvent.change(draft(), { target: { value: 'draft two' } })
   await user.click(screen.getByRole('button', { name: 'Compare draft' }))
   expect(screen.getByTestId('local-file-diff').textContent).toContain('− second')
@@ -232,7 +239,9 @@ test('keeps independent drafts for duplicate filenames across picks, compare, re
   expect(document.activeElement).toBe(draft())
   await user.selectOptions(opened(), '0')
   expect(draft().value).toBe('draft one')
+  expect(h.markers.current()).not.toBeNull()
   await user.click(clear())
+  expect(h.markers.current()).toBeNull()
   expect(screen.queryByRole('combobox')).toBeNull()
   expect(document.activeElement).toBe(choose())
   expect(h.call).toHaveBeenCalledTimes(1)
