@@ -225,7 +225,7 @@ test('reviews two separate local staged worktrees and retains attachments withou
     await expect(snapshot).toHaveValue(/\+STAGED_ALPHA/)
     await expect(snapshot).toHaveJSProperty('readOnly', true)
     const literal = '+STAGED_ALPHA'
-    async function selection() {
+    async function readDiffSelection() {
       // The alert dialog hides background roles; inspect only the scoped snapshot textarea.
       return scoped.locator('textarea').evaluate((node) => {
         const area = node as unknown as {
@@ -250,7 +250,7 @@ test('reviews two separate local staged worktrees and retains attachments withou
         area.setSelectionRange(start, start + text.length)
         return { start, end: start + text.length, text }
       }, literal)
-      await expect.poll(selection).toEqual(expected)
+      await expect.poll(readDiffSelection).toEqual(expected)
       return expected
     }
     const prepare = scoped.getByRole('button', { name: 'Prepare selected diff for Review' })
@@ -258,7 +258,7 @@ test('reviews two separate local staged worktrees and retains attachments withou
     const firstSelection = await selectDiff()
     await prepare.press('Enter')
     await expect(preview.getByRole('button', { name: 'Cancel' })).toBeFocused()
-    await expect.poll(selection).toEqual(firstSelection)
+    await expect.poll(readDiffSelection).toEqual(firstSelection)
     expect(await preview.getByLabel('Exact selected diff').textContent()).toBe(literal)
     await second.page.keyboard.press('Escape')
     await expect(preview).toHaveCount(0)
@@ -268,7 +268,7 @@ test('reviews two separate local staged worktrees and retains attachments withou
     await prepare.press('Enter')
     await expect(preview).toBeVisible()
     expect(await preview.getByLabel('Exact selected diff').textContent()).toBe(literal)
-    await expect.poll(selection).toEqual(secondSelection)
+    await expect.poll(readDiffSelection).toEqual(secondSelection)
     await preview.getByRole('button', { name: 'Put in Review draft' }).click()
     await expect(task).toHaveValue(literal)
     await expect(agent.getByRole('combobox', { name: 'Session' }).getByRole('option')).toHaveCount(
