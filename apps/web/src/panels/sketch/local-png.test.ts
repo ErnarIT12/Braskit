@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { MAX_PNG_BYTES, readLocalPng, validateLocalPng } from './local-png.ts'
+import { MAX_PNG_BYTES, readLocalCrop, readLocalPng, validateLocalPng } from './local-png.ts'
 
 const header = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10])
 const headerData = (width: number, height: number) => {
@@ -105,4 +105,39 @@ test('serializes native decode, disposes stale bitmap, and rejects a dimension m
   decode.mockResolvedValueOnce(bitmap)
   expect(await readLocalPng(file, () => true)).toMatchObject({ state: 'ready', bitmap })
   expect(bitmap.close).not.toHaveBeenCalled()
+})
+
+test('shares the bounded decode slot, rejects out-of-bounds crops, and closes stale or wrong-sized results', async () => {
+  const source = { width: 8192, height: 100, blob: new Blob([fixture()], { type: 'image/png' }) }
+  const rect = { x: 0, y: 0, width: 8192, height: 100 }
+  const decode = vi.fn()
+  vi.stubGlobal('createImageBitmap', decode)
+  expect(await readLocalCrop(source, { ...rect, x: 1 }, () => true)).toEqual({ state: 'invalid' })
+  expect(await readLocalCrop(source, rect, () => false)).toEqual({ state: 'cancelled' })
+  expect(decode).not.toHaveBeenCalled()
+  let done: (image: object) => void = () => {}
+  let live = true
+  decode.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        done = resolve
+      }),
+  )
+  const task = readLocalCrop(source, rect, () => live)
+  expect(decode).toHaveBeenCalledWith(source.blob, 0, 0, 8192, 100, {
+    resizeWidth: 640,
+    resizeHeight: 8,
+    resizeQuality: 'high',
+  })
+  expect(await readLocalPng(source.blob, () => true)).toEqual({ state: 'busy' })
+  expect(await readLocalCrop(source, rect, () => true)).toEqual({ state: 'busy' })
+  live = false
+  const late = { width: 640, height: 8, close: vi.fn() }
+  done(late)
+  expect(await task).toEqual({ state: 'cancelled' })
+  expect(late.close).toHaveBeenCalledTimes(1)
+  const wrong = { width: 641, height: 8, close: vi.fn() }
+  decode.mockResolvedValueOnce(wrong)
+  expect(await readLocalCrop(source, rect, () => true)).toEqual({ state: 'invalid' })
+  expect(wrong.close).toHaveBeenCalledTimes(1)
 })

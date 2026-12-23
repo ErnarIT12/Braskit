@@ -57,10 +57,44 @@ export function acceptedSampleRegion(
   return region
 }
 
+/** Map both edges into original pixel space; the right and bottom edges are exclusive. */
+export function sourceRect(
+  region: SampleRegion,
+  bounds: SampleRegion,
+  source: Size,
+): SampleRegion | null {
+  if (
+    ![...Object.values(region), ...Object.values(bounds), source.width, source.height].every(
+      Number.isSafeInteger,
+    ) ||
+    bounds.width <= 0 ||
+    bounds.height <= 0 ||
+    source.width <= 0 ||
+    source.height <= 0 ||
+    region.width <= 0 ||
+    region.height <= 0
+  )
+    return null
+  const edge = (value: number, start: number, span: number, pixels: number) =>
+    (Math.max(0, Math.min(span, value - start)) * pixels) / span
+  const x = Math.floor(edge(region.x, bounds.x, bounds.width, source.width))
+  const y = Math.floor(edge(region.y, bounds.y, bounds.height, source.height))
+  const right = Math.ceil(edge(region.x + region.width, bounds.x, bounds.width, source.width))
+  const bottom = Math.ceil(edge(region.y + region.height, bounds.y, bounds.height, source.height))
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null
+}
+
 export function sourceRegionSize(region: SampleRegion, bounds: SampleRegion, source: Size): Size {
-  const x = ((region.x - bounds.x) * source.width) / bounds.width
-  const y = ((region.y - bounds.y) * source.height) / bounds.height
-  const right = ((region.x + region.width - bounds.x) * source.width) / bounds.width
-  const bottom = ((region.y + region.height - bounds.y) * source.height) / bounds.height
-  return { width: Math.ceil(right) - Math.floor(x), height: Math.ceil(bottom) - Math.floor(y) }
+  const rect = sourceRect(region, bounds, source)
+  return { width: rect?.width ?? 0, height: rect?.height ?? 0 }
+}
+
+export const MAX_THUMBNAIL_SIDE = 640
+
+export function thumbnailSize(region: Size): Size {
+  const scale = Math.min(1, MAX_THUMBNAIL_SIDE / Math.max(region.width, region.height))
+  return {
+    width: Math.max(1, Math.round(region.width * scale)),
+    height: Math.max(1, Math.round(region.height * scale)),
+  }
 }

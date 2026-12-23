@@ -1,3 +1,5 @@
+import { thumbnailSize, type SampleRegion } from './sample-region.ts'
+
 export const MAX_PNG_BYTES = 8 * 1024 * 1024
 const MAX_SIDE = 8192
 const MAX_PIXELS = 12_000_000
@@ -117,7 +119,7 @@ export function validateLocalPng(buffer: ArrayBuffer): (PngSize & { blob: Blob }
 }
 
 type LoadResult =
-  | { state: 'ready'; size: PngSize; bitmap: ImageBitmap }
+  | { state: 'ready'; size: PngSize; blob: Blob; bitmap: ImageBitmap }
   | { state: 'invalid' | 'tooLarge' | 'busy' | 'cancelled' }
 
 // Limit transient decoder allocation across dock/popout instances in this renderer.
@@ -141,7 +143,63 @@ export async function readLocalPng(file: Blob, isCurrent: () => boolean): Promis
       bitmap.close()
       return { state: 'invalid' }
     }
-    return { state: 'ready', size: { width: png.width, height: png.height }, bitmap }
+    return {
+      state: 'ready',
+      size: { width: png.width, height: png.height },
+      blob: png.blob,
+      bitmap,
+    }
+  } catch {
+    return { state: isCurrent() ? 'invalid' : 'cancelled' }
+  } finally {
+    importing = false
+  }
+}
+
+/** Crop the validated original, not the contain-fitted selection canvas. Shares its decode slot. */
+export async function readLocalCrop(
+  source: PngSize & { blob: Blob },
+  rect: SampleRegion,
+  isCurrent: () => boolean,
+): Promise<{ state: 'ready'; bitmap: ImageBitmap } | { state: 'invalid' | 'cancelled' | 'busy' }> {
+  if (!isCurrent()) return { state: 'cancelled' }
+  if (importing) return { state: 'busy' }
+  if (
+    source.blob.type !== 'image/png' ||
+    source.blob.size > MAX_PNG_BYTES ||
+    ![source.width, source.height, rect.x, rect.y, rect.width, rect.height].every(
+      Number.isSafeInteger,
+    ) ||
+    source.width < 1 ||
+    source.height < 1 ||
+    source.width > MAX_SIDE ||
+    source.height > MAX_SIDE ||
+    source.width * source.height > MAX_PIXELS ||
+    rect.x < 0 ||
+    rect.y < 0 ||
+    rect.width < 1 ||
+    rect.height < 1 ||
+    rect.x + rect.width > source.width ||
+    rect.y + rect.height > source.height
+  )
+    return { state: 'invalid' }
+  importing = true
+  try {
+    const size = thumbnailSize(rect)
+    const bitmap = await createImageBitmap(source.blob, rect.x, rect.y, rect.width, rect.height, {
+      resizeWidth: size.width,
+      resizeHeight: size.height,
+      resizeQuality: 'high',
+    })
+    if (!isCurrent()) {
+      bitmap.close()
+      return { state: 'cancelled' }
+    }
+    if (bitmap.width !== size.width || bitmap.height !== size.height) {
+      bitmap.close()
+      return { state: 'invalid' }
+    }
+    return { state: 'ready', bitmap }
   } catch {
     return { state: isCurrent() ? 'invalid' : 'cancelled' }
   } finally {

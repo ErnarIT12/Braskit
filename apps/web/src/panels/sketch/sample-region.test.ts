@@ -8,6 +8,8 @@ import {
   pointInSample,
   sampleRegion,
   sourceRegionSize,
+  sourceRect,
+  thumbnailSize,
 } from './sample-region.ts'
 
 test('normalizes reversed corners, rounds and clamps at the preview bounds', () => {
@@ -56,4 +58,37 @@ test('allows a full thin axis instead of making extreme aspect images unselectab
     bounds,
   )
   expect(region && sourceRegionSize(region, bounds, size)).toEqual(size)
+})
+
+test('maps original pixel edges and clips letterboxes without ever enlarging a thumbnail', () => {
+  const size = { width: 100, height: 200 },
+    b = fitSampleImage(size)
+  expect(sourceRect({ x: 430, y: 50, width: 60, height: 100 }, b, size)).toEqual({
+    x: 7,
+    y: 12,
+    width: 16,
+    height: 26,
+  })
+  expect(sourceRect({ x: 0, y: 0, width: 1200, height: 800 }, b, size)).toEqual({
+    x: 0,
+    y: 0,
+    ...size,
+  })
+  expect(sourceRect({ x: 1, y: 0, width: 100, height: 800 }, b, size)).toBeNull()
+  expect(sourceRect({ x: 1, y: 0, width: Infinity, height: 16 }, b, size)).toBeNull()
+  for (const [size, expected] of [
+    [
+      { width: 1, height: 8192 },
+      { width: 1, height: 640 },
+    ],
+    [
+      { width: 4800, height: 3200 },
+      { width: 640, height: 427 },
+    ],
+    [
+      { width: 50, height: 1 },
+      { width: 50, height: 1 },
+    ],
+  ] as const)
+    expect(thumbnailSize(size)).toEqual(expected)
 })
