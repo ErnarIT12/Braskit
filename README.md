@@ -11,12 +11,12 @@ Braskit is a desktop workbench for local Git projects. Keep a separate layout fo
 - **Project workbenches.** Open tools from the toolbar and arrange them as tabs or splits. Each project keeps its own layout. Theme, density, language, keyboard shortcuts, and saved layout presets are shared.
 - **Review chat.** Optional OpenAI Review sends text only on explicit submission. It does not read project files, run commands, or edit code. Compare a saved reply with text you paste. Settings shows whether the server is configured, not whether your API account is authenticated.
 - **Review activity.** Filter sessions and see recent events. In the shared workbench, opt in to a read-only status summary across projects. When the selected session's latest turn succeeded, you can check its measured input and output tokens if reported. These counts are not costs, subscription usage, or session totals.
-- **Local file drafts.** Choose one local text file, edit a temporary draft, and compare it with the original. Braskit does not write to the file or send it to an agent.
+- **Local file drafts.** Open up to six text files you choose, switch between temporary drafts, and compare each with its original. Braskit does not write to the files or send them to an agent.
 - **Sketch board.** Draw locally with undo and redo. Select a rectangle on a built-in sample or an explicitly chosen PNG. Braskit does not capture a live browser, export the region, or send it to an agent.
 - **Public GitHub.** After you approve a repository in the packaged desktop app, browse a limited set of its public issues and pull requests without signing in. No private repositories, writes, or project boards.
 - **Staged worktree diffs.** On supported Linux setups, inspect the staged changes of an existing linked Git worktree without modifying it. This preview is unavailable on Windows and macOS.
 
-This build does not run background coding agents or coordinate multiple agents.
+In **Review chat → Review activity → Parallel text review**, you can submit two texts for the same project. After you confirm, each gets its own tool-free Review session, status, and transcript. Each API request may be billed separately. Braskit does not run or coordinate background coding agents.
 
 ## Run from source
 
