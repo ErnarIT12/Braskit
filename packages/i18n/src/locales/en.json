@@ -69,6 +69,17 @@
       "boardStrokeLimit": "This board is full. Undo a stroke or clear the board to keep drawing.",
       "boardLimit": "Too many boards have drawings or history. Clear a board to make room.",
       "sample": {
+        "mainOnly": "Open Sketch in the main workbench window to preview a selection.",
+        "crop": {
+          "open": "Preview selection",
+          "back": "Back to selection",
+          "title": "Selected region",
+          "pngSize": "{{width}} × {{height}} source pixels at ({{x}}, {{y}}) in a {{sourceWidth}} × {{sourceHeight}} PNG. Shown at up to 640 pixels per side.",
+          "sampleSize": "{{width}} × {{height}} units at ({{x}}, {{y}}) in the {{sourceWidth}} × {{sourceHeight}} sample.",
+          "loading": "Preparing the selected region…",
+          "busy": "Another image is being decoded. Go back and try again.",
+          "invalid": "Could not preview this region. Go back to adjust the selection or choose another PNG."
+        },
         "open": "Select a sample area",
         "back": "Back to drawing",
         "cancel": "Cancel selection",
