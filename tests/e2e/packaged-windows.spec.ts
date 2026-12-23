@@ -6,6 +6,7 @@ import { _electron, expect, test } from '@playwright/test'
 import type { WebContents } from 'electron'
 import { launchAgentFixture } from './agent-server.ts'
 import { registerPackagedReviewBatchSmoke } from './packaged-review-batch.ts'
+import { registerPackagedSketchCropSmoke } from './packaged-sketch-crop.ts'
 import { CONNECTED, launchDesktop } from './support.ts'
 
 function launchPackaged(staged: string, fresh: string, home: string, profile: string) {
@@ -32,6 +33,7 @@ function launchPackaged(staged: string, fresh: string, home: string, profile: st
 }
 
 registerPackagedReviewBatchSmoke(launchPackaged)
+registerPackagedSketchCropSmoke(launchPackaged)
 
 test('staged Windows desktop opens a Git project and the Agent panel with its bundled server', async () => {
   const staged = process.env.BRASKIT_STAGED_WINDOWS
