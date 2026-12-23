@@ -106,6 +106,38 @@ function Shell(props: AppProps) {
     (notice: AppNotice) => setNotices((current) => current.filter((item) => item !== notice)),
     [],
   )
+  const workbench = (
+    <div className="min-h-0 flex-1">
+      <SketchBoardsContext value={sketchBoards}>
+        <ConnectionsShortcutContext value={shortcut}>
+          <WorkbenchProjectContext value={projectId}>
+            <DraftMarkersContext value={markers}>
+              <ReviewHandoffContext value={handoff}>
+                <Workbench
+                  key={projectId ?? 'shared'}
+                  onLayoutDispose={scoped.settle}
+                  registry={panelRegistry}
+                  commands={NO_COMMANDS}
+                  presets={appPresets}
+                  defaultPresetId={DEFAULT_PRESET}
+                  storage={scoped.storage}
+                  settings={settings}
+                  services={services}
+                  platform={platform}
+                  timers={timers}
+                  onNotice={onNotice}
+                  header={<WorkbenchNavigation />}
+                >
+                  <Notices notices={notices} onDismiss={dismiss} />
+                  <WorkbenchStatusBar />
+                </Workbench>
+              </ReviewHandoffContext>
+            </DraftMarkersContext>
+          </WorkbenchProjectContext>
+        </ConnectionsShortcutContext>
+      </SketchBoardsContext>
+    </div>
+  )
   return (
     <div className="flex h-dvh flex-col bg-bg text-fg">
       {connection.status === 'unauthorized' || connection.status === 'incompatible' ? (
@@ -115,44 +147,18 @@ function Shell(props: AppProps) {
         />
       ) : (
         <>
-          {bridge && (
+          {bridge ? (
             <ProjectSwitcher
               client={session}
               value={projectId ?? ''}
               markers={markers}
               choose={projectChoice(handoff, setChoice)}
-            />
+            >
+              {workbench}
+            </ProjectSwitcher>
+          ) : (
+            workbench
           )}
-          <div className="min-h-0 flex-1">
-            <SketchBoardsContext value={sketchBoards}>
-              <ConnectionsShortcutContext value={shortcut}>
-                <WorkbenchProjectContext value={projectId}>
-                  <DraftMarkersContext value={markers}>
-                    <ReviewHandoffContext value={handoff}>
-                      <Workbench
-                        key={projectId ?? 'shared'}
-                        onLayoutDispose={scoped.settle}
-                        registry={panelRegistry}
-                        commands={NO_COMMANDS}
-                        presets={appPresets}
-                        defaultPresetId={DEFAULT_PRESET}
-                        storage={scoped.storage}
-                        settings={settings}
-                        services={services}
-                        platform={platform}
-                        timers={timers}
-                        onNotice={onNotice}
-                        header={<WorkbenchNavigation />}
-                      >
-                        <Notices notices={notices} onDismiss={dismiss} />
-                        <WorkbenchStatusBar />
-                      </Workbench>
-                    </ReviewHandoffContext>
-                  </DraftMarkersContext>
-                </WorkbenchProjectContext>
-              </ConnectionsShortcutContext>
-            </SketchBoardsContext>
-          </div>
         </>
       )}
     </div>
