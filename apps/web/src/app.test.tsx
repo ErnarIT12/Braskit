@@ -34,7 +34,7 @@ vi.mock('@braskit/workbench/react', () => ({
       </div>
     )
   },
-  useWorkbench: () => ({ api: { openPanel: shown.openPanel } }),
+  useWorkbench: () => ({ api: { openPanel: shown.openPanel }, navigationReady: true }),
 }))
 
 afterEach(() => {
@@ -143,6 +143,13 @@ test('clicking the status opens the server panel', async () => {
   setup({ status: 'connecting', attempt: 1 })
   await userEvent.click(screen.getByTestId('connection-status'))
   expect(shown.openPanel).toHaveBeenCalledExactlyOnceWith('server')
+})
+
+test('the Review status shortcut asks the workbench to focus Settings, not create a review', async () => {
+  setup({ status: 'connecting', attempt: 1 })
+  const footer = within(screen.getByRole('contentinfo', { name: 'Workbench status' }))
+  await userEvent.click(footer.getByRole('button', { name: /Open connection settings/ }))
+  expect(shown.openPanel).toHaveBeenCalledExactlyOnceWith('settings')
 })
 
 test('an unauthorized client sees the hint instead of the workbench and can retry', async () => {

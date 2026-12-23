@@ -13,6 +13,7 @@ import {
 import { I18nextProvider } from 'react-i18next'
 import { useStore } from 'zustand'
 import { createStore, type StoreApi } from 'zustand/vanilla'
+import type { createConnectionsShortcut } from './panels/settings/connections-shortcut.ts'
 import {
   observeReviewConfiguration,
   reviewConfigurationFor,
@@ -37,6 +38,9 @@ function diagnosticsOf(state: ConnectionState): ConnectionDiagnostics {
 
 const SessionContext = createContext<Context | null>(null)
 const ReviewConfigurationContext = createContext<ReviewConfiguration>('unavailable')
+export const ConnectionsShortcutContext = createContext<ReturnType<
+  typeof createConnectionsShortcut
+> | null>(null)
 export const WorkbenchProjectContext = createContext<string | null>(null)
 export function useWorkbenchProject(): string | null {
   return useContext(WorkbenchProjectContext)
