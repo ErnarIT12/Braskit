@@ -414,6 +414,9 @@
       "empty": "Проектов пока нет.",
       "offline": "Нет связи",
       "git": "Git",
+      "openWorkbench": "Открыть рабочую область",
+      "openWorkbenchNamed": "Открыть рабочую область: {{name}} ({{path}})",
+      "currentWorkbench": "Текущая рабочая область",
       "inspection": {
         "pending": "Проверка…",
         "ok": "Готов",
