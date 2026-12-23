@@ -16,7 +16,7 @@ Braskit is a desktop workbench for local Git projects. Keep a separate layout fo
 - **Public GitHub.** After you approve a repository in the packaged desktop app, browse a limited set of its public issues and pull requests without signing in, and keep a temporary local shortlist. No private repositories, writes, or project boards.
 - **Staged worktree diffs.** On supported Linux setups, inspect the staged changes of an existing linked Git worktree without modifying it. This preview is unavailable on Windows and macOS.
 
-In **Review chat → Review activity → Parallel text review**, you can submit two texts for the same project. After you confirm, each gets its own tool-free Review session, status, and transcript. Each API request may be billed separately. Braskit does not run or coordinate background coding agents.
+In **Review chat → Review activity → Parallel text review**, you can submit two texts for the same project. After you confirm, each gets its own tool-free Review session, status, and transcript. Each API request may be billed separately. For the selected project, **Recent paired reviews** shows up to eight actual accepted pairs from the local database on explicit load, including earlier launches. Braskit does not run or coordinate background coding agents.
 
 ## Run from source
 
