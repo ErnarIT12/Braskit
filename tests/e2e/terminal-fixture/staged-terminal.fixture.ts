@@ -185,23 +185,20 @@ test('real bundled fixture xterm grid, theme, manual keys, blocked input and enf
       for (const theme of ['light', 'dark'] as const) await checkStyles(view, theme)
     }
     await zoom(app, 1)
+    // Both constructor requests are checked in fixture Main; a separate test requires
+    // kernel evidence from these two renderer processes, not just their option values.
     const fields = await app.evaluate(({ BrowserWindow }) => {
       return BrowserWindow.getAllWindows().map((window) => ({
         url: window.webContents.getURL(),
         title: window.getTitle(),
-        sandbox: window.webContents.getLastWebPreferences().sandbox,
-        contextIsolation: window.webContents.getLastWebPreferences().contextIsolation,
-        pid: window.webContents.getOSProcessId(),
       }))
     })
     expect(fields).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ url: workbench, sandbox: true, contextIsolation: true }),
+        expect.objectContaining({ url: workbench }),
         expect.objectContaining({
           url: terminalPage,
           title: 'Braskit Terminal',
-          sandbox: true,
-          contextIsolation: true,
         }),
       ]),
     )

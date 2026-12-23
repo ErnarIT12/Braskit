@@ -90,7 +90,18 @@ function current() {
   return { ...document, focused: window.isFocused() }
 }
 
-class FixtureTerminalWindow extends BrowserWindow {
+// Assert the actual constructor arguments for each fixture window, including those
+// supplied by the production terminal surface. These are requests, not kernel proof.
+class CheckedFixtureWindow extends BrowserWindow {
+  constructor(options: ConstructorParameters<typeof BrowserWindow>[0]) {
+    const prefs = options?.webPreferences
+    if (prefs?.sandbox !== true || prefs.contextIsolation !== true)
+      throw new Error('Fixture window requires sandbox and context isolation')
+    super(options)
+  }
+}
+
+class FixtureTerminalWindow extends CheckedFixtureWindow {
   constructor(options: ConstructorParameters<typeof BrowserWindow>[0]) {
     super(options)
     observed.terminalCreates++
@@ -220,7 +231,7 @@ void app.whenReady().then(async () => {
     (event, nonce) => authorizedTerminalDocument(current(), event.sender, event.senderFrame, nonce),
     pilot.intent,
   )
-  const main = new BrowserWindow({
+  const main = new CheckedFixtureWindow({
     show: true,
     webPreferences: {
       ...SECURE_WEB_PREFERENCES,
