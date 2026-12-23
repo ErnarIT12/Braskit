@@ -114,7 +114,10 @@ jobs:
         run: xvfb-run -a pnpm --filter @braskit/e2e exec playwright test worktrees.spec.ts --grep 'reviews two separate'
       - name: Check the offline Linux package planner
         if: github.repository == 'ErnarIT12/Braskit' && github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
-        run: node --test apps/desktop/scripts/stage-linux.test.mjs && python3 -I -B apps/desktop/scripts/test-linux-inputs.py
+        run: |
+          node --test apps/desktop/scripts/stage-linux.test.mjs
+          python3 -I -B apps/desktop/scripts/test-linux-inputs.py
+          python3 -I -B tests/e2e/test-packaged-linux-diagnostics.py
       - name: Fetch the two pinned normal desktop runtime archives
         if: github.repository == 'ErnarIT12/Braskit' && github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
         shell: bash
@@ -137,4 +140,8 @@ jobs:
         if: github.repository == 'ErnarIT12/Braskit' && github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           BRASKIT_STAGED_LINUX: ${{ runner.temp }}/Braskit Linux
-        run: xvfb-run -a pnpm --filter @braskit/e2e exec playwright test --config playwright.packaged-linux.config.ts
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Browser diagnostics can contain private paths and debugger URLs. Never echo or save raw output.
+          DEBUG=pw:browser DEBUG_FILE= xvfb-run -a pnpm --filter @braskit/e2e exec playwright test --config playwright.packaged-linux.config.ts 2>&1 | python3 -I -B tests/e2e/packaged-linux-diagnostics.py
