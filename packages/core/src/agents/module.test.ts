@@ -9,6 +9,7 @@ import {
 import {
   AGENT_COMMANDS,
   AGENT_EFFECTS,
+  REVIEW_BATCH_COMMAND,
   agentsModule,
   createEventCore,
   createMemoryStorage,
@@ -82,7 +83,7 @@ function setup() {
 test('registers the commands of agent sessions', () => {
   const { recover, ...externalAndObservationCommands } = AGENT_COMMANDS
   expect(Object.keys(agentsModule.commands).sort()).toEqual(
-    Object.values(externalAndObservationCommands).sort(),
+    [...Object.values(externalAndObservationCommands), REVIEW_BATCH_COMMAND].sort(),
   )
   expect(agentsModule.commands[recover]).toBeUndefined()
 })
