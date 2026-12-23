@@ -110,5 +110,28 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @braskit/e2e exec install-electron
       - run: pnpm --filter @braskit/web build && pnpm --filter @braskit/desktop build
+      - name: Build private fixed-reporter Terminal QA components without launching them
+        if: >-
+          github.repository == 'ErnarIT12/Braskit' && github.event.repository.private == true &&
+          (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(node --version)" = v26.13.0
+          test "$(pnpm --version)" = 12.23.0
+          pnpm --filter @braskit/e2e typecheck
+          pnpm --filter @braskit/desktop typecheck
+          for config in terminal-preload.vite.config.ts terminal.vite.config.ts terminal-worker.vite.config.ts terminal-fixture.vite.config.ts; do
+            pnpm --filter @braskit/desktop exec vite build --config "$config"
+          done
+          pnpm --filter @braskit/desktop exec node scripts/verify-terminal-preloads.ts
+          out=apps/desktop/out/terminal
+          for file in fixture/fixture-main.mjs worker/terminal-worker.mjs renderer/terminal.js renderer/terminal.css renderer/.vite/license.md; do
+            test -s "$out/$file"
+          done
+          qa=$(mktemp -d "$RUNNER_TEMP/braskit-terminal-build.XXXXXXXX")
+          /usr/bin/cc -std=c11 -Wall -Wextra -Wpedantic -Werror -O2 -D_FORTIFY_SOURCE=3 -fstack-protector-strong -Wl,-z,relro,-z,now tests/e2e/terminal-fixture/staged-pty-reporter.c -o "$qa/braskit-pty-reporter"
+          test -s "$qa/braskit-pty-reporter"
       - name: Review staged worktrees in Electron
         run: xvfb-run -a pnpm --filter @braskit/e2e exec playwright test worktrees.spec.ts --grep 'reviews two separate'
