@@ -95,6 +95,31 @@
         }
       }
     },
+    "reviewBatch": {
+      "title": "Parallel text review",
+      "disclosure": "Only the two texts below go to OpenAI. Each is an independent text review, not a code run. Both may incur separate API charges. Closing this view does not stop an accepted request. These requests are recorded in their normal local Review transcripts.",
+      "accept": "I agree to send exactly two separate, potentially billable API requests.",
+      "task": "Review {{number}}",
+      "open": "Open Review {{number}} transcript",
+      "historyLimit": "Parallel review history has reached its limit for this local database. Ordinary Review chat is still available.",
+      "dockedOnly": "Open parallel text review in the main workbench window.",
+      "checkingSupport": "Checking whether parallel text review is available.",
+      "checking": "Checking the two review requests.",
+      "unknown": "Group status is unknown. This group will not resend or start another pair before its status is confirmed or the Braskit server is restarted. You can look for the sessions in Review chat. This does not confirm what the provider billed.",
+      "refresh": "Check status",
+      "clear": "Dismiss finished group",
+      "refused": "This pair was not accepted. Check the project, API configuration, and any existing group.",
+      "send": "Send two text reviews",
+      "unavailable": "Parallel text review is unavailable here.",
+      "phase": {
+        "queued": "Queued",
+        "running": "Running",
+        "completed": "Completed",
+        "failed": "Failed",
+        "interrupted": "Interrupted",
+        "unavailable": "Unavailable"
+      }
+    },
     "localFile": {
       "title": "Local file",
       "disclosure": "Open one file from this device. Its contents stay in this panel and are not saved or sent. Closing the panel, changing workspaces, reconnecting or moving it out clears the draft.",
