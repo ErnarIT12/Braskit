@@ -275,6 +275,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
       <ReviewActivity
         projectId={project ? projectId : null}
         currentProject={project ?? null}
+        location={api.windowLocation}
         connected={connection.status === 'open'}
         status={
           unavailable ||

@@ -3,6 +3,8 @@ import {
   agentSessionsTopic,
   getReviewAvailability,
   getReviewBatchSupport,
+  listReviewBatches,
+  type ReviewBatchHistory,
   getReviewTokenUsage,
   startReviewBatch,
   type ReviewTokenUsage,
@@ -101,10 +103,16 @@ function setup(
   const startBatch = vi.fn(async (_params: unknown) => {
     throw new Error('Unexpected paired review start')
   })
+  const historyCall = vi.fn(async (_params: unknown): Promise<ReviewBatchHistory> => ({
+    kind: 'ready',
+    items: [],
+    more: false,
+  }))
   function rpcCall(definition: { name: string }, params: unknown) {
     if (definition.name === getReviewBatchSupport.name)
       return Promise.resolve({ status: 'configured' })
     if (definition.name === startReviewBatch.name) return startBatch(params)
+    if (definition.name === listReviewBatches.name) return historyCall(params)
     if (definition.name === getReviewAvailability.name) return call(definition, params)
     if (definition.name === getReviewTokenUsage.name) return usageCall(definition, params)
     throw new Error('Unexpected test RPC')
@@ -140,6 +148,7 @@ function setup(
     markers,
     call,
     startBatch,
+    historyCall,
     usageCall,
     dispatch,
     subscribe,
@@ -1635,4 +1644,204 @@ test('missing dock authority keeps Settings and all new sends disabled while all
   expect(h.startBatch).not.toHaveBeenCalled()
   expect(h.usageCall).not.toHaveBeenCalled()
   expect(h.subscribe.mock.calls.map(([, params]) => params)).toEqual([{ sessionId: row.id }])
+})
+
+function historyPair(projectId: string): ReviewBatchHistory {
+  return {
+    kind: 'ready',
+    items: [
+      {
+        receipt: { projectId, runId: id, sessionIds: [activityA, activityB] },
+        acceptedAt: NOW,
+        phases: ['completed', 'failed'],
+      },
+    ],
+    more: false,
+  }
+}
+const runHistory = () => within(screen.getByRole('region', { name: 'Recent paired reviews' }))
+
+test('recent pair history is explicitly read for the selected project and opens only its real session, preserving drafts', async () => {
+  const h = setup(undefined, false, 'en', first)
+  const user = userEvent.setup()
+  const a = activityRow(activityA, first)
+  const b = activityRow(activityB, first)
+  act(() => h.sessions.setState({ ids: [a.id, b.id], byId: { [a.id]: a, [b.id]: b } }))
+  h.historyCall.mockResolvedValueOnce(historyPair(first))
+  expect(h.historyCall).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Review activity' }))
+  expect(runHistory().getByText('Alpha')).toBeTruthy()
+  expect(h.historyCall).not.toHaveBeenCalled()
+  await user.type(task(), 'Keep separate draft')
+  const load = runHistory().getByRole('button', { name: 'Load recent pairs' })
+  load.focus()
+  await user.keyboard('{Enter}')
+  expect(await runHistory().findByText('Completed')).toBeTruthy()
+  expect(runHistory().getByText('Failed')).toBeTruthy()
+  expect(runHistory().getByText('Pair ' + id.slice(0, 8))).toBeTruthy()
+  expect(runHistory().getByText('Session ' + a.id.slice(0, 8))).toBeTruthy()
+  expect(runHistory().getByText('Session ' + b.id.slice(0, 8))).toBeTruthy()
+  expect(runHistory().getByText('Accepted:', { exact: false })).toBeTruthy()
+  expect(h.historyCall).toHaveBeenCalledExactlyOnceWith({ projectId: first })
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.startBatch).not.toHaveBeenCalled()
+  expect(h.usageCall).not.toHaveBeenCalled()
+  await user.click(
+    runHistory().getByRole('button', {
+      name: 'Open Review 2 transcript: Session ' + b.id.slice(0, 8),
+    }),
+  )
+  const picker = screen.getByRole('combobox', { name: 'Session' }) as HTMLSelectElement
+  expect(picker.value).toBe(b.id)
+  expect(document.activeElement).toBe(picker)
+  expect(task().value).toBe('')
+  await user.selectOptions(picker, '')
+  expect(task().value).toBe('Keep separate draft')
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.historyCall).toHaveBeenCalledTimes(1)
+})
+
+test('history transcript navigation is blocked while the existing pair has an unsent draft and consent', async () => {
+  const h = setup(undefined, false, 'en', first)
+  const user = userEvent.setup()
+  const a = activityRow(activityA, first)
+  act(() => h.sessions.setState({ ids: [a.id], byId: { [a.id]: a } }))
+  h.historyCall.mockResolvedValueOnce(historyPair(first))
+  await user.click(screen.getByRole('button', { name: 'Review activity' }))
+  await user.click(runHistory().getByRole('button', { name: 'Load recent pairs' }))
+  const open = await runHistory().findByRole('button', {
+    name: 'Open Review 1 transcript: Session ' + a.id.slice(0, 8),
+  })
+  expect(runHistory().queryByRole('button', { name: /Open Review 2 transcript/ })).toBeNull()
+  const pair = within(screen.getByRole('region', { name: 'Parallel text review' }))
+  await user.click(pair.getByRole('button', { name: 'Parallel text review' }))
+  const draft = await pair.findByRole('textbox', { name: 'Review 1' })
+  await user.type(draft, 'Keep this paired draft')
+  await user.click(pair.getByRole('checkbox'))
+  expect(open).toHaveProperty('disabled', true)
+  await user.click(open)
+  expect(screen.getByRole('combobox', { name: 'Session' })).toHaveProperty('value', '')
+  expect(draft).toHaveProperty('value', 'Keep this paired draft')
+  expect(pair.getByRole('checkbox')).toHaveProperty('checked', true)
+  expect(h.historyCall).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.startBatch).not.toHaveBeenCalled()
+})
+
+test('a pending history reply is dropped on project change, and another project is read only on explicit action', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.selectOptions(selection(), first)
+  await user.click(screen.getByRole('button', { name: 'Review activity' }))
+  const late = Promise.withResolvers<ReviewBatchHistory>()
+  h.historyCall.mockReturnValueOnce(late.promise)
+  await user.click(runHistory().getByRole('button', { name: 'Load recent pairs' }))
+  expect(runHistory().getByText('Loading local pair history…')).toBeTruthy()
+  await user.selectOptions(selection(), second)
+  await act(async () => late.resolve(historyPair(first)))
+  expect(runHistory().getByText('Beta')).toBeTruthy()
+  expect(runHistory().queryByText('Completed')).toBeNull()
+  expect(h.historyCall).toHaveBeenCalledTimes(1)
+  h.historyCall.mockResolvedValueOnce(historyPair(second))
+  await user.click(runHistory().getByRole('button', { name: 'Load recent pairs' }))
+  expect(await runHistory().findByText('Completed')).toBeTruthy()
+  expect(h.historyCall.mock.calls).toEqual([[{ projectId: first }], [{ projectId: second }]])
+  expect(runHistory().queryByRole('button', { name: /Open Review [12] transcript/ })).toBeNull()
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.startBatch).not.toHaveBeenCalled()
+})
+
+test('connection churn invalidates a pending history and the old load handler without replaying it', async () => {
+  const h = setup(undefined, false, 'en', first)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Review activity' }))
+  const stale = runHistory().getByRole('button', { name: 'Load recent pairs' })
+  const connector = h.connection.getState()
+  act(() => {
+    h.connection.setState({ status: 'connecting', attempt: 1 }, true)
+    h.connection.setState(connector, true)
+    fireEvent.click(stale)
+  })
+  expect(h.historyCall).not.toHaveBeenCalled()
+  const late = Promise.withResolvers<ReviewBatchHistory>()
+  h.historyCall.mockReturnValueOnce(late.promise)
+  await user.click(runHistory().getByRole('button', { name: 'Load recent pairs' }))
+  expect(h.historyCall).toHaveBeenCalledTimes(1)
+  act(() => {
+    h.connection.setState({ status: 'connecting', attempt: 2 }, true)
+    h.connection.setState(connector, true)
+  })
+  await act(async () => late.resolve(historyPair(first)))
+  expect(runHistory().queryByText('Completed')).toBeNull()
+  expect(h.historyCall).toHaveBeenCalledTimes(1)
+  h.historyCall.mockResolvedValueOnce(historyPair(first))
+  await user.click(runHistory().getByRole('button', { name: 'Load recent pairs' }))
+  expect(await runHistory().findByText('Completed')).toBeTruthy()
+  h.historyCall.mockResolvedValueOnce(historyPair(second))
+  await user.click(runHistory().getByRole('button', { name: 'Refresh recent pairs' }))
+  expect(
+    await runHistory().findByText(resources.en.translation.panel.reviewHistory.unavailable),
+  ).toBeTruthy()
+  expect(runHistory().queryByText('Completed')).toBeNull()
+  expect(h.historyCall.mock.calls).toEqual([
+    [{ projectId: first }],
+    [{ projectId: first }],
+    [{ projectId: first }],
+  ])
+})
+
+test('same-batch undock and return rejects the previous history load and drops a late result', async () => {
+  let popped = false
+  const watchers = new Set<(outside: boolean) => void>()
+  const host: PanelWindowLocation = {
+    isPoppedOut: () => popped,
+    onChange(fn) {
+      watchers.add(fn)
+      return () => void watchers.delete(fn)
+    },
+  }
+  const h = setup(undefined, false, 'en', first, host)
+  const user = userEvent.setup()
+  function move() {
+    for (const next of [true, false]) {
+      popped = next
+      for (const notify of watchers) notify(next)
+    }
+  }
+  await user.click(screen.getByRole('button', { name: 'Review activity' }))
+  const old = runHistory().getByRole('button', { name: 'Load recent pairs' })
+  act(() => {
+    move()
+    fireEvent.click(old)
+  })
+  expect(h.historyCall).not.toHaveBeenCalled()
+  const late = Promise.withResolvers<ReviewBatchHistory>()
+  h.historyCall.mockReturnValueOnce(late.promise)
+  await user.click(runHistory().getByRole('button', { name: 'Load recent pairs' }))
+  act(move)
+  await act(async () => late.resolve(historyPair(first)))
+  expect(runHistory().queryByText('Completed')).toBeNull()
+  expect(h.historyCall).toHaveBeenCalledTimes(1)
+  await user.click(runHistory().getByRole('button', { name: 'Load recent pairs' }))
+  expect(
+    await runHistory().findByText(resources.en.translation.panel.reviewHistory.empty),
+  ).toBeTruthy()
+  expect(h.historyCall).toHaveBeenCalledTimes(2)
+})
+
+test('an older server shows honest Russian unavailable history and never dispatches an agent command', async () => {
+  const h = setup(undefined, false, 'ru', first)
+  const user = userEvent.setup()
+  const { activity, reviewHistory } = resources.ru.translation.panel
+  h.historyCall.mockRejectedValueOnce(new RpcCallError('unknown_method', 'Synthetic older server'))
+  await user.click(screen.getByRole('button', { name: activity.title }))
+  const history = within(screen.getByRole('region', { name: reviewHistory.title }))
+  const load = history.getByRole('button', { name: reviewHistory.load })
+  load.focus()
+  await user.keyboard('{Enter}')
+  expect(await history.findByText(reviewHistory.unavailable)).toBeTruthy()
+  expect(history.queryByText('Synthetic older server')).toBeNull()
+  expect(h.historyCall).toHaveBeenCalledExactlyOnceWith({ projectId: first })
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.startBatch).not.toHaveBeenCalled()
 })
