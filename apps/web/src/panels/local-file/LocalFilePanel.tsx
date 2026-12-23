@@ -22,7 +22,7 @@ import {
 } from '../agent/compare-review.ts'
 import { requestDraftDownload } from './download-draft.ts'
 import { readLocalBatch, type LocalFileBatch } from './read-text.ts'
-import { useLocalReviewHandoff } from './review-handoff.tsx'
+import { useReviewHandoffPreview } from '../../review-handoff/preview.tsx'
 
 type LocalFile = { id: number; name: string; size: number; original: string; draft: string }
 type State = {
@@ -74,7 +74,8 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     selectionChanged,
     action: handoffAction,
     details: handoffDetails,
-  } = useLocalReviewHandoff({
+  } = useReviewHandoffPreview({
+    origin: 'localFile',
     location,
     draftRef,
     source: !loading ? file : null,
