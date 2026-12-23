@@ -1,9 +1,12 @@
 import { projectsTopic, type Project } from '@braskit/contracts'
 import { Button, cn } from '@braskit/ui'
-import { useMemo, useState, type ReactElement } from 'react'
+import type { PanelHostApi } from '@braskit/workbench'
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from 'zustand'
 import { useSession } from '../../providers.tsx'
+import { ProjectSwitchContext } from '../../project-switch/use-project-switch.ts'
+import { useReviewSendOrigin } from '../../review-send-origin.ts'
 import { AddProject } from './AddProject.tsx'
 import { requestAddProject } from './add-request.ts'
 import { ProjectRow, type RowError } from './ProjectRow.tsx'
@@ -19,9 +22,22 @@ function sortProjects(projects: Project[], language: string): Project[] {
   )
 }
 
-export function ProjectsPanel(): ReactElement {
+export function ProjectsPanel({ api }: { api: PanelHostApi }): ReactElement {
   const { t, i18n } = useTranslation()
-  const collection = useStore(useSession().collection(projectsTopic))
+  const client = useSession()
+  const collection = useStore(client.collection(projectsTopic))
+  const context = useContext(ProjectSwitchContext)
+  const route = context?.client === client ? context : null
+  const root = useRef<HTMLDivElement>(null)
+  const location = api.windowLocation
+  const origin = useReviewSendOrigin(location)
+  const cancelFrom = route?.cancelFrom
+  useLayoutEffect(() => {
+    const element = root.current
+    return () => {
+      if (element) cancelFrom?.(element)
+    }
+  }, [cancelFrom])
   const projects = useMemo(
     () =>
       sortProjects(
@@ -37,7 +53,7 @@ export function ProjectsPanel(): ReactElement {
   const [pending, setPending] = useState(0)
   const stale = collection.status === 'stale'
   return (
-    <div className="flex h-full flex-col overflow-auto" data-testid="panel-projects">
+    <div ref={root} className="flex h-full flex-col overflow-auto" data-testid="panel-projects">
       <AddProject />
       {stale && (
         <p
@@ -74,6 +90,31 @@ export function ProjectsPanel(): ReactElement {
           <ProjectRow
             key={project.id}
             project={project}
+            workbench={
+              route
+                ? {
+                    current: route.value === project.id,
+                    disabled: !route.available || origin.outside,
+                    open: (source) => {
+                      const element = root.current
+                      if (!location || !element) return
+                      route.requestRow(
+                        project,
+                        source,
+                        location,
+                        () =>
+                          origin.permits() &&
+                          root.current === element &&
+                          element.isConnected &&
+                          element.ownerDocument === window.document &&
+                          element.contains(source) &&
+                          source.closest('[data-project-id]')?.getAttribute('data-project-id') ===
+                            project.id,
+                      )
+                    },
+                  }
+                : undefined
+            }
             error={errors[project.id] ?? null}
             onError={(error) => setError(project.id, error)}
             onPending={(change) => setPending((count) => count + change)}

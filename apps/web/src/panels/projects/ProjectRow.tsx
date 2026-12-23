@@ -40,6 +40,9 @@ export type RowError = ProjectErrorKey
  */
 export function ProjectRow(props: {
   project: Project
+  workbench:
+    | { current: boolean; disabled: boolean; open(source: HTMLButtonElement): void }
+    | undefined
   error: RowError | null
   onError(error: RowError | null): void
   /** One more command waits for the server, or one less. */
@@ -198,6 +201,29 @@ export function ProjectRow(props: {
       <p className="font-mono text-xs break-all text-muted" data-testid="project-path">
         {project.path}
       </p>
+      {props.workbench &&
+        (props.workbench.current ? (
+          <div>
+            <Badge tone="accent">{t('panel.projects.currentWorkbench')}</Badge>
+          </div>
+        ) : (
+          <div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
+              aria-label={t('panel.projects.openWorkbenchNamed', {
+                name: project.name,
+                path: project.path,
+              })}
+              disabled={props.workbench.disabled}
+              onClick={(event) => props.workbench?.open(event.currentTarget)}
+            >
+              {t('panel.projects.openWorkbench')}
+            </Button>
+          </div>
+        ))}
       {error !== null && (
         <p role="alert" className="text-sm text-error" data-testid="project-error">
           {t(error)}
