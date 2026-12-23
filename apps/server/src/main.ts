@@ -1,3 +1,4 @@
+import { Socket } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { resolveHome, ensurePrivateDir } from './home.ts'
@@ -8,6 +9,7 @@ import { createLaunchToken } from './auth/token.ts'
 import { createLogger, redactToken } from './logger.ts'
 import { startServer, type RunningServer } from './server.ts'
 import { createOpenAIReviewProvider } from './agents/openai-review-provider.ts'
+import type { ProjectControlPipes } from './projects/desktop-control-wire.ts'
 import { StateLockedError } from './storage/database.ts'
 
 async function main(): Promise<void> {
@@ -32,9 +34,39 @@ async function main(): Promise<void> {
   const token = createLaunchToken()
   const log = redactToken(logger, token)
   let server: RunningServer
+  let desktopProjectControl: ProjectControlPipes | undefined
   try {
     const agentProvider = createOpenAIReviewProvider(process.env)
+    if (options.desktopProjectControl) {
+      // These are private inherited handles, not TCP endpoints or the ready/lifeline streams.
+      let input: Socket | undefined
+      let output: Socket | undefined
+      const closeControl = () => {
+        desktopProjectControl = undefined
+        try {
+          input?.destroy()
+        } catch {
+          /* Still close the other inherited handle. */
+        }
+        try {
+          output?.destroy()
+        } catch {
+          /* Normal server can run with no authority. */
+        }
+      }
+      try {
+        input = new Socket({ fd: 3, readable: true, writable: false })
+        input.on('error', closeControl)
+        output = new Socket({ fd: 4, readable: false, writable: true })
+        output.on('error', closeControl)
+        if (input.destroyed || output.destroyed) closeControl()
+        else desktopProjectControl = { input, output }
+      } catch {
+        closeControl()
+      }
+    }
     server = await startServer({
+      ...(desktopProjectControl && { desktopProjectControl }),
       ...(agentProvider && { agentProvider }),
       host: options.host,
       port: options.port,
@@ -45,6 +77,8 @@ async function main(): Promise<void> {
       logger: log,
     })
   } catch (error) {
+    desktopProjectControl?.input.destroy()
+    desktopProjectControl?.output.destroy()
     // Nothing is logged for a directory in use: the log file belongs to the other server.
     if (error instanceof StateLockedError) {
       console.error(error.message)

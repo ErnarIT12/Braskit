@@ -1,5 +1,5 @@
 import { writeServerInfo, removeServerInfo } from './server-info.ts'
-import { agentLiveTopic, PROTOCOL_VERSION } from '@braskit/contracts'
+import { agentLiveTopic, PROJECTS_COLLECTION, Project, PROTOCOL_VERSION } from '@braskit/contracts'
 import { isAllowedHost, isAllowedOrigin } from './auth/origin.ts'
 import { APP_ORIGIN } from '@braskit/contracts'
 import { randomUUID } from 'node:crypto'
@@ -42,6 +42,9 @@ import { createReviewUsage } from './agents/review-usage.ts'
 import { agentMethods, agentTopics, reviewUsageMethod } from './agents/rpc.ts'
 import { inspectProjectHandler } from './projects/inspect.ts'
 import { projectMethods, projectTopics } from './projects/rpc.ts'
+import { acceptOwnedProjectControl } from './projects/desktop-control-server.ts'
+import type { ProjectControlPipes } from './projects/desktop-control-wire.ts'
+import { nativeOwnedProjectResolver } from './projects/desktop-project-resolver.ts'
 import { worktreeMethods, worktreeTopics } from './worktrees/rpc.ts'
 
 // How long a client has to answer the close frame before its connection is dropped.
@@ -70,6 +73,7 @@ function toConnection(socket: WebSocket): RpcConnection {
 }
 
 export type StartServerOptions = {
+  desktopProjectControl?: ProjectControlPipes
   agentProvider?: AgentProvider
   allowedOrigins?: string[]
   home: string
@@ -187,6 +191,37 @@ async function serve(
   const stopReviewUsage = core.onCommit(reviewUsage.committed)
   core.onCommit(() => worker.wake())
 
+  const stopProjectControl =
+    options.desktopProjectControl &&
+    acceptOwnedProjectControl(
+      options.desktopProjectControl,
+      nativeOwnedProjectResolver({
+        lookupByKey(pathKey) {
+          const found = Project.safeParse(storage.findOne(PROJECTS_COLLECTION, 'pathKey', pathKey))
+          if (!found.success) return undefined
+          const { id, name, path, inspection } = found.data
+          return {
+            id,
+            name,
+            canonicalRoot: path,
+            pathKey: found.data.pathKey,
+            inspectionOk: inspection.status === 'ok',
+          }
+        },
+        watch(id, revoke) {
+          return core.onCommit(({ ops }) => {
+            if (
+              ops.some(
+                (op) =>
+                  op.collection === PROJECTS_COLLECTION &&
+                  (op.op === 'remove' ? op.id : op.entity.id) === id,
+              )
+            )
+              revoke()
+          })
+        },
+      }),
+    )
   const listener = getRequestListener(createApp(version).fetch)
   let boundPort = 0
   let closing: Promise<void> | undefined
@@ -230,6 +265,7 @@ async function serve(
   })
 
   async function shutdown() {
+    stopProjectControl?.()
     reviewUsage.close()
     stopReviewUsage()
     // Every step runs, and the first failure is the one reported.
