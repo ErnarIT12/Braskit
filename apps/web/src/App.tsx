@@ -18,6 +18,9 @@ import {
   useSession,
 } from './providers.tsx'
 import { projectLayoutStorage } from './project-layout-storage.ts'
+import { DraftMarkersContext } from './project-switch/context.ts'
+import { createDraftMarkers } from './project-switch/drafts.ts'
+import { ProjectSwitcher } from './project-switch/ProjectSwitcher.tsx'
 import { StatusBar } from './StatusBar.tsx'
 import { WorkbenchNavigation } from './WorkbenchNavigation.tsx'
 
@@ -73,13 +76,13 @@ function WorkbenchStatusBar() {
 function Shell(props: AppProps) {
   const { session, storage, settings, platform, bridge } = props
   const connection = useStore(session.connection)
-  const { t } = useTranslation()
   const projects = useStore(session.collection(projectsTopic))
   const [choice, setChoice] = useState('')
   const [sketchBoards] = useState(createSketchBoards)
   const projectId =
     bridge && ProjectId.safeParse(choice).success && projects.byId[choice] ? choice : null
   const storageForProject = useMemo(() => projectLayoutStorage(storage), [storage])
+  const markers = useMemo(createDraftMarkers, [projectId, session])
   const shortcut = useMemo(createConnectionsShortcut, [projectId, connection, session])
   const scoped = useMemo(() => storageForProject(projectId), [projectId, storageForProject])
   useEffect(() => {
@@ -107,51 +110,37 @@ function Shell(props: AppProps) {
       ) : (
         <>
           {bridge && (
-            <div className="flex items-center gap-2 border-b border-border px-3 py-1">
-              <label htmlFor="workbench-project">{t('shell.projectLayout.label')}</label>
-              <select
-                id="workbench-project"
-                className="min-w-0 rounded-(--bk-radius) border border-border bg-surface px-2"
-                value={projectId ?? ''}
-                disabled={projects.status !== 'ready'}
-                onChange={(event) => setChoice(event.target.value)}
-              >
-                <option value="">{t('shell.projectLayout.shared')}</option>
-                {projects.ids.flatMap((id) => {
-                  const project = projects.byId[id]
-                  return project && ProjectId.safeParse(id).success
-                    ? [
-                        <option key={id} value={id}>
-                          {project.name}
-                        </option>,
-                      ]
-                    : []
-                })}
-              </select>
-            </div>
+            <ProjectSwitcher
+              client={session}
+              value={projectId ?? ''}
+              markers={markers}
+              choose={setChoice}
+            />
           )}
           <div className="min-h-0 flex-1">
             <SketchBoardsContext value={sketchBoards}>
               <ConnectionsShortcutContext value={shortcut}>
                 <WorkbenchProjectContext value={projectId}>
-                  <Workbench
-                    key={projectId ?? 'shared'}
-                    onLayoutDispose={scoped.settle}
-                    registry={panelRegistry}
-                    commands={NO_COMMANDS}
-                    presets={appPresets}
-                    defaultPresetId={DEFAULT_PRESET}
-                    storage={scoped.storage}
-                    settings={settings}
-                    services={services}
-                    platform={platform}
-                    timers={timers}
-                    onNotice={onNotice}
-                    header={<WorkbenchNavigation />}
-                  >
-                    <Notices notices={notices} onDismiss={dismiss} />
-                    <WorkbenchStatusBar />
-                  </Workbench>
+                  <DraftMarkersContext value={markers}>
+                    <Workbench
+                      key={projectId ?? 'shared'}
+                      onLayoutDispose={scoped.settle}
+                      registry={panelRegistry}
+                      commands={NO_COMMANDS}
+                      presets={appPresets}
+                      defaultPresetId={DEFAULT_PRESET}
+                      storage={scoped.storage}
+                      settings={settings}
+                      services={services}
+                      platform={platform}
+                      timers={timers}
+                      onNotice={onNotice}
+                      header={<WorkbenchNavigation />}
+                    >
+                      <Notices notices={notices} onDismiss={dismiss} />
+                      <WorkbenchStatusBar />
+                    </Workbench>
+                  </DraftMarkersContext>
                 </WorkbenchProjectContext>
               </ConnectionsShortcutContext>
             </SketchBoardsContext>
