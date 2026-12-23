@@ -9,12 +9,8 @@ const panel = (page: Page) => page.getByTestId('panel-worktrees')
 
 async function openPanel(page: Page) {
   const target = panel(page)
-  if (!(await target.isVisible())) {
-    await page
-      .getByTestId('panel-welcome')
-      .getByRole('button', { name: 'Review worktrees' })
-      .click()
-  }
+  const tools = page.getByRole('navigation', { name: 'Workbench tools' })
+  await tools.getByRole('button', { name: 'Worktrees', exact: true }).click()
   await expect(target).toBeVisible()
   return target
 }
