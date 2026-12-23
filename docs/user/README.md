@@ -18,11 +18,15 @@ Expand **Review activity** to filter sessions and inspect recent events. Select 
 
 In **Shared workbench**, choose **Review activity → Across projects** for a read-only summary of recorded session statuses. It does not start or coordinate agents.
 
+To review two texts in parallel, select a project and open **Review chat → Review activity → Parallel text review** in the main window. Enter one text in each field, confirm that each of the two API requests may incur a charge, then choose **Send two text reviews**. Each review has its own status and local transcript. Closing the panel does not cancel accepted requests. If the group status is unknown after reconnecting, choose **Check status**. This checks the existing pair without resending either text; Braskit does not retry the pair automatically.
+
 ## Edit a local file draft
 
-In the main workbench window, open **Local file** and use **Choose a local text file** to select one UTF-8 file. The limit is 64 KiB, 20,000 UTF-16 code units, and 400 lines. Edit the **Local draft**, then choose **Compare draft** to see line changes. **Reset draft** restores the original text in the editor; **Clear file** removes the file and draft from the panel.
+In the main workbench window, open **Local file**, then **Choose local text files**. Pick one or more UTF-8 files. You can add more later, up to six open files and 128 KiB in total. Each file must fit within 64 KiB, 20,000 UTF-16 code units and 400 lines. If any file in a selection cannot be read, none of that selection is added; existing drafts stay open.
 
-The original file is never changed. The panel keeps its contents and draft in memory; they are not saved or sent to an agent. Closing the panel, switching workbenches, reconnecting, or moving the panel into a separate window clears the draft.
+Use **Open files** to switch between drafts. **Compare draft** compares the current draft with its own original; **Reset draft** restores that original. With several files open, **Close current file** drops only the current draft and **Clear all files** drops all of them.
+
+This is a list of files you picked, not a project directory. Originals are never changed and drafts are not saved or sent to an agent. Closing the panel, switching workbenches, reconnecting, or moving the panel into a separate window clears every draft.
 
 ## Draw or mark a sample area
 
