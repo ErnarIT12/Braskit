@@ -64,6 +64,7 @@ export type WorkbenchProps = {
 }
 
 export type WorkbenchContextValue = {
+  navigationReady: boolean
   api: WorkbenchApi
   platform: Platform
   settings: WorkbenchProps['settings']
@@ -270,6 +271,7 @@ export function Workbench(props: WorkbenchProps): ReactElement {
   const value = useMemo<WorkbenchContextValue>(
     () => ({
       api: controller ?? INERT_API,
+      navigationReady: controller !== null && restoredController === controller,
       platform,
       settings: props.settings,
       commands,
@@ -280,6 +282,7 @@ export function Workbench(props: WorkbenchProps): ReactElement {
     }),
     [
       controller,
+      restoredController,
       platform,
       props.settings,
       commands,
