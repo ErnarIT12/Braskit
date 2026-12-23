@@ -275,7 +275,20 @@ test('staged Windows desktop retains separate project workbenches without leakin
       await expect(picker.getByRole('option', { name, exact: true })).toBeEnabled()
     }
 
-    await picker.selectOption({ label: alpha })
+    const projectRow = (name: string) =>
+      page
+        .getByTestId('panel-projects')
+        .getByTestId('project-row')
+        .filter({
+          has: page.getByText(name, { exact: true }),
+        })
+    const openAlpha = projectRow(alpha).getByRole('button', {
+      name: /^Open workbench: Alpha layout \(/,
+    })
+    await expect(openAlpha).toBeEnabled()
+    await openAlpha.press('Enter')
+    await expect(picker.locator('option:checked')).toHaveText(alpha)
+    await expect(projectRow(alpha).getByText('Current workbench', { exact: true })).toBeVisible()
     await welcome.getByRole('button', { name: 'Open agent' }).click()
     const agentProject = agent.getByRole('combobox', { name: 'Choose a project' })
     await expect(agentProject.locator('option:checked')).toContainText(alpha)
@@ -292,7 +305,13 @@ test('staged Windows desktop retains separate project workbenches without leakin
     await expect(picker).toBeFocused()
     await expect(picker.locator('option:checked')).toHaveText(alpha)
     await expect(agent.getByRole('textbox')).toHaveValue(draft)
-    await picker.selectOption({ label: beta })
+    const openBeta = projectRow(beta).getByRole('button', {
+      name: /^Open workbench: Beta layout \(/,
+    })
+    await expect(openBeta).toBeVisible()
+    await openBeta.press('Enter')
+    await expect(warning).toBeVisible()
+    await expect(warning.getByRole('button', { name: 'Stay here' })).toBeFocused()
     await warning.getByRole('button', { name: 'Discard and switch' }).click()
     await expect(tab('Agent')).toHaveCount(0)
     const tools = page.getByRole('navigation', { name: 'Workbench tools' })
