@@ -340,6 +340,16 @@ test('staged Windows desktop retains separate project workbenches without leakin
     await expect(tab('Settings')).toHaveCount(0)
 
     await picker.selectOption({ label: beta })
+    const warning = page.getByRole('alertdialog', { name: 'Switch workbench?' })
+    await expect(warning).toContainText(beta)
+    await expect(warning.getByRole('button', { name: 'Stay here' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(warning).toHaveCount(0)
+    await expect(picker).toBeFocused()
+    await expect(picker.locator('option:checked')).toHaveText(alpha)
+    await expect(agent.getByRole('textbox')).toHaveValue(draft)
+    await picker.selectOption({ label: beta })
+    await warning.getByRole('button', { name: 'Discard and switch' }).click()
     await expect(tab('Agent')).toHaveCount(0)
     const tools = page.getByRole('navigation', { name: 'Workbench tools' })
     await tools.getByRole('button', { name: 'Settings' }).click()
@@ -355,6 +365,7 @@ test('staged Windows desktop retains separate project workbenches without leakin
     await expect(tab('Agent')).toBeVisible()
     await expect(tab('Settings')).toHaveCount(0)
     await expect(agentProject.locator('option:checked')).toContainText(alpha)
+    await expect(agent.getByRole('textbox')).toHaveValue('')
     await desktop.close()
     app = undefined
 
