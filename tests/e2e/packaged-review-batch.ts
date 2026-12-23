@@ -173,6 +173,23 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
       await history.getByRole('button', { name: 'Load recent pairs' }).click()
       await expect(history.getByText('No accepted review pairs for this project.')).toBeVisible()
       expect(relay.historyReads).toBe(2)
+      // Return to a real, previously recorded project without fetching its pair history
+      // or opening a transcript. Inspect changes only the shared panel's selected project.
+      await agent.getByRole('button', { name: 'Across projects', exact: true }).click()
+      const inspect = agent.getByRole('button', { name: 'Inspect reviews: ' + alpha, exact: true })
+      await inspect.press('Enter')
+      await expect(project.locator('option:checked')).toContainText(alpha)
+      await expect(agent.getByRole('button', { name: 'Review activity' })).toHaveAttribute(
+        'aria-expanded',
+        'true',
+      )
+      await expect(agent.getByRole('combobox', { name: 'Session' })).toHaveValue('')
+      await expect(transcript).toHaveCount(0)
+      await expect(history.getByRole('button', { name: 'Load recent pairs' })).toBeVisible()
+      expect(relay.historyReads).toBe(2)
+      expect(relay.originalCalls).toBe(1)
+      expect(fixture.observedCalls).toHaveLength(2)
+      await pick(beta)
       if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
       const betaDraft = group.getByRole('textbox', { name: 'Review 1' })
       await expect(betaDraft).toHaveValue('')
