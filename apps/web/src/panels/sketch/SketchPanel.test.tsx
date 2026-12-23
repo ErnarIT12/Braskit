@@ -1,42 +1,14 @@
-import { createI18n, resources } from '@braskit/i18n'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { resources } from '@braskit/i18n'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
-import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, test, vi } from 'vitest'
-import { WorkbenchProjectContext } from '../../providers.tsx'
-import { SketchBoardsContext } from './context.ts'
-import { createSketchBoards } from './model.ts'
-import { sketchPanel } from './SketchPanel.tsx'
+import { setup, openSample, pickPng } from './sketch-test-host.tsx'
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
-
-function setup(language: 'en' | 'ru' = 'en') {
-  const boards = createSketchBoards()
-  const i18n = createI18n(language)
-  const Panel = sketchPanel.component
-  function view(project: string | null) {
-    return (
-      <I18nextProvider i18n={i18n}>
-        <SketchBoardsContext value={boards}>
-          <WorkbenchProjectContext value={project}>
-            <Panel
-              key={project}
-              panelId="sketch"
-              params={{}}
-              api={{ setTitle() {}, close() {}, updateParams() {} }}
-            />
-          </WorkbenchProjectContext>
-        </SketchBoardsContext>
-      </I18nextProvider>
-    )
-  }
-  const { rerender } = render(view('alpha'))
-  return { boards, choose: (project: string | null) => rerender(view(project)) }
-}
 
 test('draws before commit, cancels a draft, and keeps projects separate across remounts', () => {
   const { boards, choose } = setup()
@@ -256,11 +228,6 @@ test('focuses a valid primary stroke for shortcuts, shows its draft, and ignores
   expect(boards.get('alpha')).toHaveLength(1)
 })
 
-async function openSample() {
-  await userEvent.click(screen.getByRole('button', { name: 'Select a sample area' }))
-  return screen.getByRole('group', { name: 'Sample area preview' })
-}
-
 test('selects and clears an area from the keyboard and returns focus to the sketch board', async () => {
   setup()
   const sample = await openSample()
@@ -326,21 +293,6 @@ test('two clicks select reversed corners; a tiny replacement and a fresh scope c
   await openSample()
   expect(screen.queryByTestId('sample-region-selected')).toBeNull()
 })
-
-// Offline generated 200×100 still PNG with solid RGB pixels; no user file or filename.
-const SOLID_PNG =
-  'iVBORw0KGgoAAAANSUhEUgAAAMgAAABkCAIAAABM5OhcAAABG0lEQVR4nO3SQQkAIADAQLsZ0nw2sYRDkIMLsMfGXhOuG88L+JKxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLxAH6YDlK7VHCmAAAAABJRU5ErkJggg=='
-
-function pickPng(valid = true) {
-  const input = screen.getByLabelText('Choose local PNG…')
-  const bytes = valid
-    ? Uint8Array.from(atob(SOLID_PNG), (c) => c.charCodeAt(0))
-    : new Uint8Array(24)
-  const file = new File([bytes], 'should-not-be-displayed.png', { type: 'image/png' })
-  // jsdom has no Blob.arrayBuffer in some versions. The offline fixture supplies exact bytes.
-  Object.defineProperty(file, 'arrayBuffer', { value: () => Promise.resolve(bytes.buffer) })
-  fireEvent.change(input, { target: { files: [file] } })
-}
 
 test('loads only the chosen PNG, fits it inside the preview, and discards it on reset', async () => {
   const { boards } = setup()
