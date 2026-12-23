@@ -49,9 +49,13 @@ function setup(language: 'en' | 'ru' = 'en') {
   return { ...fixture, call, project, move, listeners, ...view }
 }
 
-const choose = () => screen.getByLabelText('Choose a local text file')
+const choose = () => screen.getByLabelText('Choose local text files')
 const draft = () => screen.getByRole('textbox', { name: 'Local draft' }) as HTMLTextAreaElement
-const clear = () => screen.getByRole('button', { name: 'Clear file' })
+const clear = () => screen.getByRole('button', { name: /^Clear (file|all files)$/ })
+function pick(...files: File[]) {
+  fireEvent.click(choose())
+  fireEvent.change(choose(), { target: { files } })
+}
 const file = (name: string, text: string) => new File([text], name)
 
 function pauseReader() {
@@ -120,8 +124,7 @@ test('refuses invalid replacements and rejects oversized edits', async () => {
 test('clear, project changes, reconnect and close abort pending reads', async () => {
   const h = setup()
   const f = pauseReader()
-  const upload = () =>
-    fireEvent.change(choose(), { target: { files: [file('late.txt', 'fixture')] } })
+  const upload = () => pick(file('late.txt', 'fixture'))
 
   upload()
   fireEvent.click(clear())
@@ -152,12 +155,12 @@ test('clear, project changes, reconnect and close abort pending reads', async ()
 test('a same-cycle popout and return cannot restore a pending file', async () => {
   const h = setup()
   const f = pauseReader()
-  fireEvent.change(choose(), { target: { files: [file('late.txt', 'fixture')] } })
+  pick(file('late.txt', 'fixture'))
   act(() => h.move(true))
-  expect(screen.queryByLabelText('Choose a local text file')).toBeNull()
+  expect(screen.queryByLabelText('Choose local text files')).toBeNull()
   expect(screen.getByText('Open Local file in the main workbench window.')).toBeTruthy()
   act(() => h.move(false))
-  fireEvent.change(choose(), { target: { files: [file('late.txt', 'fixture')] } })
+  pick(file('late.txt', 'fixture'))
   act(() => {
     h.move(true)
     h.move(false)
@@ -196,4 +199,114 @@ test('localizes empty file editing without English fallback', async () => {
   expect(localizedDraft.value).toBe('')
   await user.click(screen.getByRole('button', { name: strings.compare }))
   expect(screen.getByText(strings.noChanges)).toBeTruthy()
+})
+
+test('keeps independent drafts for duplicate filenames across picks, compare, reset and close', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await waitFor(() => expect(h.call).toHaveBeenCalledTimes(1))
+  await user.upload(choose(), [file('same.txt', 'first'), file('same.txt', 'second')])
+  const opened = () => screen.getByRole('combobox', { name: 'Open files' })
+  await screen.findByRole('combobox', { name: 'Open files' })
+  expect(draft().value).toBe('first')
+  fireEvent.change(draft(), { target: { value: 'draft one' } })
+  await user.selectOptions(opened(), '1')
+  expect(draft().value).toBe('second')
+  fireEvent.change(draft(), { target: { value: 'draft two' } })
+  await user.click(screen.getByRole('button', { name: 'Compare draft' }))
+  expect(screen.getByTestId('local-file-diff').textContent).toContain('− second')
+  expect(screen.getByTestId('local-file-diff').textContent).not.toContain('first')
+  await user.upload(choose(), file('third.txt', 'third'))
+  await waitFor(() => expect(draft().value).toBe('third'))
+  await user.selectOptions(opened(), '1')
+  expect(draft().value).toBe('draft two')
+  await user.click(screen.getByRole('button', { name: 'Reset draft' }))
+  expect(draft().value).toBe('second')
+  await user.click(screen.getByRole('button', { name: 'Close current file' }))
+  expect(draft().value).toBe('third')
+  expect((opened() as HTMLSelectElement).value).toBe('2')
+  expect(document.activeElement).toBe(draft())
+  await user.selectOptions(opened(), '0')
+  expect(draft().value).toBe('draft one')
+  await user.click(clear())
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(document.activeElement).toBe(choose())
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('refuses a whole invalid batch without replacing or partially adding to open drafts', async () => {
+  setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), file('keep.txt', 'saved only here'))
+  await screen.findByTestId('local-file-name')
+  await user.upload(choose(), [
+    file('private.txt', 'not appended'),
+    new File([new Uint8Array([255])], 'bad.txt'),
+  ])
+  await screen.findByRole('alert')
+  expect(draft().value).toBe('saved only here')
+  expect(screen.queryByRole('combobox')).toBeNull()
+  await user.upload(
+    choose(),
+    Array.from({ length: 6 }, (_, i) => file(String(i), '')),
+  )
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('up to 6 files'))
+  expect(draft().value).toBe('saved only here')
+})
+
+test('a late picker response cannot enter a replacement project without a new click', async () => {
+  const h = setup()
+  const f = pauseReader()
+  fireEvent.click(choose())
+  h.rerender(h.project(beta))
+  fireEvent.change(choose(), { target: { files: [file('stale.txt', 'not selected here')] } })
+  expect(f.reads).toHaveLength(0)
+  pick(file('one', 'a'), file('two', 'b'))
+  await act(async () => f.reads[0]?.())
+  expect(f.reads).toHaveLength(2)
+  h.rerender(h.project(alpha))
+  await act(async () => f.reads[1]?.())
+  expect(screen.queryByTestId('local-file-name')).toBeNull()
+  expect(f.abort).toHaveBeenCalledTimes(1)
+})
+
+test('cancelling the picker leaves all existing drafts and the active selection in place', async () => {
+  setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), [file('a', 'a'), file('b', 'b')])
+  const switcher = await screen.findByRole('combobox', { name: 'Open files' })
+  await user.selectOptions(switcher, '1')
+  fireEvent.change(draft(), { target: { value: 'still here' } })
+  fireEvent.click(choose())
+  fireEvent(choose(), new Event('cancel', { bubbles: true }))
+  expect(draft().value).toBe('still here')
+  expect((switcher as HTMLSelectElement).value).toBe('1')
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('equal drafts receive distinct native editors; only close moves focus to the survivor', async () => {
+  setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), [file('same', 'only A'), file('same', 'equal')])
+  const switcher = await screen.findByRole('combobox', { name: 'Open files' })
+  const a = draft()
+  fireEvent.change(a, { target: { value: 'equal' } })
+  a.setSelectionRange(1, 3)
+  switcher.focus()
+  fireEvent.change(switcher, { target: { value: '1' } })
+  const b = draft()
+  expect(b.value).toBe('equal')
+  expect(b).not.toBe(a)
+  expect(a.isConnected).toBe(false)
+  expect(document.activeElement).toBe(switcher)
+  await user.click(screen.getByRole('button', { name: 'Close current file' }))
+  const survivor = draft()
+  expect(survivor.value).toBe('equal')
+  expect(survivor).not.toBe(b)
+  expect(survivor).not.toBe(a)
+  expect(b.isConnected).toBe(false)
+  expect(document.activeElement).toBe(survivor)
+  await user.click(screen.getByRole('button', { name: 'Compare draft' }))
+  expect(screen.getByTestId('local-file-diff').textContent).toContain('− only A')
 })

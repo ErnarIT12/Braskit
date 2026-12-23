@@ -1,6 +1,12 @@
 import { expect, test, vi } from 'vitest'
 import { diffReview } from '../agent/compare-review.ts'
-import { decodeLocalText, LOCAL_FILE_MAX_BYTES, readLocalText } from './read-text.ts'
+import {
+  decodeLocalText,
+  LOCAL_FILE_MAX_BYTES,
+  LOCAL_FILE_TOTAL_BYTES,
+  readLocalBatch,
+  readLocalText,
+} from './read-text.ts'
 
 const encode = (value: string) => new TextEncoder().encode(value).buffer
 
@@ -52,4 +58,58 @@ test('cancel aborts an active picker read and discards its captured late callbac
   expect(fixture.abort).toHaveBeenCalledTimes(1)
   expect(fixture.onload).toBeNull()
   expect(await task.result).toEqual({ kind: 'cancelled' })
+})
+
+test('batch preflight bounds count before enumerating and bytes before creating any reader', async () => {
+  const read = vi.fn(readLocalText)
+  const empty = { count: 0, bytes: 0 }
+  const tooMany: ArrayLike<File> = {
+    length: 7,
+    get 0(): File {
+      throw Error('must not enumerate')
+    },
+  }
+  expect(await readLocalBatch(tooMany, empty, read).result).toEqual({ kind: 'batchLimit' })
+  const large = file('wide.txt', '界'.repeat(18_000))
+  expect(await readLocalBatch([large, large, large], empty, read).result).toEqual({
+    kind: 'batchLimit',
+  })
+  expect(
+    await readLocalBatch([large], { count: 1, bytes: LOCAL_FILE_TOTAL_BYTES }, read).result,
+  ).toEqual({ kind: 'batchLimit' })
+  expect(read).not.toHaveBeenCalled()
+})
+
+test('the batch reads selected files in order, rejecting all if a later file is invalid', async () => {
+  const empty = { count: 0, bytes: 0 }
+  const a = file('same', 'one')
+  const b = file('same', '二')
+  expect(await readLocalBatch([a, b], empty).result).toEqual({
+    kind: 'ready',
+    files: [
+      { name: 'same', size: 3, text: 'one' },
+      { name: 'same', size: 3, text: '二' },
+    ],
+  })
+  const read = vi.fn(readLocalText)
+  const invalid = new File([new Uint8Array([255])], 'invalid')
+  expect(await readLocalBatch([a, invalid, b], empty, read).result).toEqual({ kind: 'unsupported' })
+  expect(read.mock.calls.map(([f]) => f)).toEqual([a, invalid])
+})
+
+test('cancelling once prevents the next file from ever being read after a late result', async () => {
+  const gate = Promise.withResolvers<{ kind: 'ready'; text: string }>()
+  const cancel = vi.fn()
+  const read = vi.fn(() => ({ result: gate.promise, cancel }))
+  const batch = readLocalBatch(
+    [file('first', 'a'), file('later', 'b')],
+    { count: 0, bytes: 0 },
+    read,
+  )
+  batch.cancel()
+  batch.cancel()
+  gate.resolve({ kind: 'ready', text: 'late' })
+  expect(await batch.result).toEqual({ kind: 'cancelled' })
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(cancel).toHaveBeenCalledTimes(1)
 })
