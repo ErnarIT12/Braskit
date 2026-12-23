@@ -1,5 +1,5 @@
 import { Button } from '@braskit/ui'
-import { chordFromEvent, definePanel } from '@braskit/workbench'
+import { chordFromEvent, definePanel, type PanelHostApi } from '@braskit/workbench'
 import { PencilIcon } from 'lucide-react'
 import {
   useContext,
@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useWorkbenchProject } from '../../providers.tsx'
 import { SketchBoardsContext } from './context.ts'
+import { useSketchPreview } from './use-sketch-preview.ts'
 import { SampleAreaPreview } from './SampleAreaPreview.tsx'
 import {
   appendPoint,
@@ -55,7 +56,7 @@ function Ink({ points }: { points: Stroke }) {
   )
 }
 
-function Sketch() {
+function Sketch({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
   const boards = useContext(SketchBoardsContext)
   if (!boards) throw new Error('Sketch board store is missing')
@@ -67,7 +68,8 @@ function Sketch() {
   const [draft, setDraft] = useState<Stroke>([])
   const [cursor, setCursor] = useState<Point | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
-  const [samplePreview, setSamplePreview] = useState(false)
+  const preview = useSketchPreview(api.windowLocation)
+  const samplePreview = preview.visible
   const sampleButton = useRef<HTMLButtonElement>(null)
   const returnToDrawing = useRef(false)
   const active = useRef<ActiveStroke | null>(null)
@@ -187,9 +189,11 @@ function Sketch() {
     return (
       <SampleAreaPreview
         key={scope ?? 'shared'}
+        live={preview.live}
+        scrub={preview.scrub}
         close={() => {
           returnToDrawing.current = true
-          setSamplePreview(false)
+          preview.close()
         }}
       />
     )
@@ -227,14 +231,15 @@ function Sketch() {
           ref={sampleButton}
           variant="secondary"
           className={CONTROL_CLASS}
-          disabled={confirmClear || draft.length > 0}
-          onClick={() => {
-            if (!active.current && !confirmClear) setSamplePreview(true)
+          disabled={confirmClear || draft.length > 0 || preview.outside}
+          onClick={(event) => {
+            if (!active.current && !confirmClear) preview.open(event.currentTarget)
           }}
         >
           {t('panel.sketch.sample.open')}
         </Button>
       </div>
+      {preview.outside && <p role="status">{t('panel.sketch.sample.mainOnly')}</p>}
       {confirmClear && (
         <div
           role="group"
