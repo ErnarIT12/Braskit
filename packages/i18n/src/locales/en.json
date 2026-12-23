@@ -122,19 +122,24 @@
     },
     "localFile": {
       "title": "Local file",
-      "disclosure": "Open one file from this device. Its contents stay in this panel and are not saved or sent. Closing the panel, changing workspaces, reconnecting or moving it out clears the draft.",
-      "choose": "Choose a local text file",
-      "loading": "Reading the selected file…",
+      "disclosure": "Open up to 6 text files from this device (128 KiB total). Drafts stay in this panel. They are never saved or sent, and are cleared if the panel closes, moves to another window, the workspace changes, or the connection restarts.",
+      "choose": "Choose local text files",
+      "loading": "Reading selected files…",
       "draft": "Local draft",
       "compare": "Compare draft",
       "reset": "Reset draft",
       "clear": "Clear file",
       "noChanges": "No line changes. The original file was not changed.",
       "dockedOnly": "Open Local file in the main workbench window.",
+      "openFiles": "Open files",
+      "modified": "edited",
+      "closeActive": "Close current file",
+      "clearAll": "Clear all files",
       "error": {
         "unsupported": "Could not read the selected file as UTF‑8 text.",
         "tooLarge": "Choose a UTF‑8 text file up to 64 KiB, 20,000 characters and 400 lines.",
-        "draftLimit": "The draft is limited to 20,000 characters and 400 lines of text."
+        "draftLimit": "The draft is limited to 20,000 characters and 400 lines of text.",
+        "batchLimit": "Open up to 6 files totalling 128 KiB. Close a file or choose fewer files; nothing was added."
       }
     },
     "github": {
