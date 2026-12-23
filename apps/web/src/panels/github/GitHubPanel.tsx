@@ -3,28 +3,52 @@ import type {
   GitHubFilter,
   GitHubList,
   GitHubPage,
-  GitHubReadRequest,
   GitHubReadResult,
 } from '@braskit/contracts'
 import { Button } from '@braskit/ui'
 import { definePanel, type PanelHostApi, type PanelWindowLocation } from '@braskit/workbench'
 import { GitPullRequestIcon } from 'lucide-react'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useBridge, useConnection, useSession, useWorkbenchProject } from '../../providers.tsx'
+import { Shortlist } from './GitHubShortlist.tsx'
+import {
+  createGitHubShortlist,
+  isShortlisted,
+  SHORTLIST_LIMIT,
+  type Query,
+  type View,
+} from './shortlist.ts'
 
-type Query = Omit<GitHubReadRequest, 'requestId'>
-type View = { owner: object; query: Query; result: GitHubReadResult | null }
 type Attempt = { owner: object; requestId: string }
 
 function GitHubPanel({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
-  const bridge = useBridge()?.github
+  const desktop = useBridge()
+  const bridge = desktop?.github
   const connection = useConnection()
   const client = useSession()
   const project = useWorkbenchProject()
-  const scope = useMemo(() => ({}), [bridge, client, connection, project])
+  const scope = useMemo(
+    () => ({}),
+    [desktop, bridge, client, connection, project, api.windowLocation],
+  )
+  const watchConnection = useCallback(
+    (invalidate: () => void) =>
+      client.connection.subscribe((state) => {
+        if (state !== connection) invalidate()
+      }),
+    [client, connection],
+  )
   const reason = !bridge
     ? 'desktopOnly'
     : connection.status !== 'open'
@@ -49,6 +73,7 @@ function GitHubPanel({ api }: { api: PanelHostApi }) {
           scope={scope}
           location={api.windowLocation}
           isCurrent={() => client.connection.getState() === connection}
+          watchConnection={watchConnection}
         />
       )}
     </section>
@@ -60,13 +85,25 @@ function GitHubBrowser(props: {
   scope: object
   location: PanelWindowLocation
   isCurrent(): boolean
+  watchConnection(invalidate: () => void): () => void
 }) {
   const { t, i18n } = useTranslation()
-  const { bridge, scope, location, isCurrent } = props
+  const { bridge, scope, location, isCurrent, watchConnection } = props
   const [repository, setRepository] = useState('')
   const [list, setList] = useState<GitHubList>('issues')
   const [filter, setFilter] = useState<GitHubFilter>('open')
   const [view, setView] = useState<View | null>(null)
+  // Old event handlers can run while React is batching a new query or dock/connection change.
+  // Each invalidation synchronously retires their authority, even if other state stays the same.
+  const [lease, setLease] = useState(() => ({ owner: scope }))
+  const liveLease = useRef<typeof lease | null>(null)
+  const renewLease = useCallback(() => {
+    const next = { owner: scope }
+    liveLease.current = next
+    setLease(next)
+  }, [scope])
+  const shortlist = useMemo(() => createGitHubShortlist(scope), [scope])
+  const selected = useSyncExternalStore(shortlist.subscribe, shortlist.snapshot)
   const [poppedOut, setPoppedOut] = useState(() => location.isPoppedOut())
   const active = useRef<Attempt | null>(null)
   const approvalRequested = useRef(false)
@@ -77,8 +114,11 @@ function GitHubBrowser(props: {
 
   const forget = useCallback(
     (clearPermission = false) => {
+      if (!shortlist.isActive()) return
+      renewLease()
       const attempt = active.current
       active.current = null
+      shortlist.invalidate(clearPermission)
       if (clearPermission && approvalRequested.current) {
         approvalRequested.current = false
         void bridge.clear().catch(() => {})
@@ -87,32 +127,72 @@ function GitHubBrowser(props: {
       }
       setView(null)
     },
-    [bridge],
+    [bridge, shortlist, renewLease],
   )
 
   useLayoutEffect(() => {
-    function update(outside: boolean) {
-      if (outside) forget(true)
-      setPoppedOut(outside)
-    }
-    const dispose = location.onChange(update)
-    update(location.isPoppedOut())
-    return dispose
-  }, [forget, location])
-
-  useLayoutEffect(
-    () => () => {
+    shortlist.activate()
+    renewLease()
+    setView(null)
+    return () => {
+      liveLease.current = null
+      shortlist.deactivate()
       if (active.current?.owner === scope) active.current = null
       if (approvalRequested.current) {
         approvalRequested.current = false
         void bridge.clear().catch(() => {})
       }
-    },
-    [bridge, scope],
-  )
+    }
+  }, [bridge, scope, shortlist, renewLease])
+
+  useLayoutEffect(() => watchConnection(() => forget(true)), [forget, watchConnection])
+
+  useLayoutEffect(() => {
+    let live = true
+    function update(outside: boolean) {
+      if (!live) return
+      if (outside) forget(true)
+      setPoppedOut(outside)
+    }
+    const dispose = location.onChange(update)
+    update(location.isPoppedOut())
+    return () => {
+      live = false
+      dispose()
+    }
+  }, [forget, location])
+
+  function isLiveRender() {
+    return (
+      liveLease.current === lease && lease.owner === scope && shortlist.isActive() && isCurrent()
+    )
+  }
+
+  function canEditQuery(source: HTMLElement) {
+    const form = browser.current
+    return (
+      isLiveRender() &&
+      location.isPoppedOut() === false &&
+      source.isConnected &&
+      form?.isConnected === true &&
+      form.contains(source)
+    )
+  }
+
+  function canUseMainControl(source: HTMLButtonElement) {
+    const form = browser.current
+    return (
+      isLiveRender() &&
+      location.isPoppedOut() === false &&
+      source.isConnected &&
+      source.ownerDocument === window.document &&
+      form?.isConnected === true &&
+      form.ownerDocument === window.document
+    )
+  }
 
   async function load(page: GitHubPage) {
-    if (!browser.current || active.current || !isCurrent()) return
+    if (!browser.current || active.current || !isLiveRender()) return
     const owner = browser.current
     const name = repository.trim()
     if (!name) return
@@ -124,13 +204,19 @@ function GitHubBrowser(props: {
       language: i18n.resolvedLanguage === 'ru' ? 'ru' : 'en',
     }
     // Dockview can render this component in a child document using the opener's React tree.
-    if (location.isPoppedOut() || owner.ownerDocument.defaultView !== window) {
+    if (
+      !owner.isConnected ||
+      location.isPoppedOut() ||
+      owner.ownerDocument.defaultView !== window
+    ) {
       forget(true)
       setView({ owner: scope, query, result: { kind: 'needsMain' } })
       return
     }
     const requestId = crypto.randomUUID()
     const attempt = { owner: scope, requestId }
+    renewLease()
+    if (!shortlist.begin(attempt, query)) return
     active.current = attempt
     approvalRequested.current = true
     setView({ owner: scope, query, result: null })
@@ -140,7 +226,9 @@ function GitHubBrowser(props: {
         forget(true)
         setView({ owner: scope, query, result: { kind: 'needsMain' } })
       } else {
-        setView({ owner: scope, query, result })
+        const next = { owner: scope, query, result }
+        renewLease()
+        if (shortlist.complete(attempt, next)) setView(next)
       }
     }
     try {
@@ -148,13 +236,16 @@ function GitHubBrowser(props: {
     } catch {
       report({ kind: 'unavailable' })
     } finally {
-      if (active.current === attempt) active.current = null
+      if (active.current === attempt) {
+        active.current = null
+        shortlist.abandon(attempt)
+      }
     }
   }
 
-  function submit(event: FormEvent) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    void load(current?.query.page ?? 1)
+    if (canEditQuery(event.currentTarget)) void load(current?.query.page ?? 1)
   }
 
   const result = current?.result
@@ -182,8 +273,10 @@ function GitHubBrowser(props: {
             placeholder="owner/repo"
             value={repository}
             onChange={(event) => {
+              if (!canEditQuery(event.currentTarget)) return
+              const value = event.currentTarget.value
               forget(true)
-              setRepository(event.target.value)
+              setRepository(value)
             }}
           />
         </label>
@@ -194,8 +287,10 @@ function GitHubBrowser(props: {
               className="w-full rounded-(--bk-radius) border border-border bg-surface p-1"
               value={list}
               onChange={(event) => {
+                if (!canEditQuery(event.currentTarget)) return
+                const value = event.currentTarget.value
                 forget()
-                setList(event.target.value === 'pulls' ? 'pulls' : 'issues')
+                setList(value === 'pulls' ? 'pulls' : 'issues')
               }}
             >
               <option value="issues">{t('panel.github.issues')}</option>
@@ -208,8 +303,9 @@ function GitHubBrowser(props: {
               className="w-full rounded-(--bk-radius) border border-border bg-surface p-1"
               value={filter}
               onChange={(event) => {
+                if (!canEditQuery(event.currentTarget)) return
+                const value = event.currentTarget.value
                 forget()
-                const value = event.target.value
                 setFilter(value === 'closed' || value === 'all' ? value : 'open')
               }}
             >
@@ -231,7 +327,8 @@ function GitHubBrowser(props: {
             type="button"
             variant="ghost"
             disabled={!repository && !current}
-            onClick={() => {
+            onClick={(event) => {
+              if (!canEditQuery(event.currentTarget)) return
               forget(true)
               setRepository('')
               setList('issues')
@@ -254,17 +351,36 @@ function GitHubBrowser(props: {
                 ? t(`panel.github.empty.${list}`)
                 : t('panel.github.page', { page })}
       </p>
-      {result?.kind === 'ready' && result.items.length > 0 && (
+      {current && result?.kind === 'ready' && result.items.length > 0 && (
         <ul aria-label={t(`panel.github.${list}`)} className="divide-y divide-border">
-          {result.items.map((item) => (
-            <li key={item.number} className="flex flex-wrap gap-x-2 py-2">
-              <span className="font-mono text-muted">#{item.number}</span>
-              <span className="min-w-0 flex-1" dir="auto">
-                {item.title}
-              </span>
-              <span className="text-muted">{t(`panel.github.state.${item.state}`)}</span>
-            </li>
-          ))}
+          {result.items.map((item) => {
+            const pinned = isShortlisted(selected, current.query, item)
+            const kind = t(`panel.github.shortlist.kind.${current.query.list}`)
+            return (
+              <li key={item.number} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
+                <span className="font-mono text-muted">#{item.number}</span>
+                <span className="min-w-0 flex-1" dir="auto">
+                  {item.title}
+                </span>
+                <span className="text-muted">{t(`panel.github.state.${item.state}`)}</span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={pinned || selected.length >= SHORTLIST_LIMIT}
+                  aria-label={t(
+                    pinned ? 'panel.github.shortlist.addedItem' : 'panel.github.shortlist.addItem',
+                    { kind, number: item.number },
+                  )}
+                  onClick={(event) => {
+                    if (canUseMainControl(event.currentTarget)) shortlist.add(current, item)
+                  }}
+                >
+                  {t(pinned ? 'panel.github.shortlist.added' : 'panel.github.shortlist.add')}
+                </Button>
+              </li>
+            )
+          })}
         </ul>
       )}
       {result?.kind === 'ready' && result.capped && (
@@ -277,8 +393,9 @@ function GitHubBrowser(props: {
             variant="ghost"
             aria-disabled={loading || previous === null}
             className="aria-disabled:opacity-50"
-            onClick={() => {
-              if (!loading && previous) void load(previous)
+            onClick={(event) => {
+              if (!loading && previous && canUseMainControl(event.currentTarget))
+                void load(previous)
             }}
           >
             {t('panel.github.previous')}
@@ -288,14 +405,19 @@ function GitHubBrowser(props: {
             variant="ghost"
             aria-disabled={!canNext}
             className="aria-disabled:opacity-50"
-            onClick={() => {
-              if (canNext && next) void load(next)
+            onClick={(event) => {
+              if (canNext && next && canUseMainControl(event.currentTarget)) void load(next)
             }}
           >
             {t('panel.github.next')}
           </Button>
         </div>
       )}
+      <Shortlist
+        entries={selected}
+        remove={(item, source) => canUseMainControl(source) && shortlist.remove(item)}
+        clear={(source) => canUseMainControl(source) && shortlist.clear(selected)}
+      />
     </div>
   )
 }
