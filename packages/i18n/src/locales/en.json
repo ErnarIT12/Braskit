@@ -205,6 +205,8 @@
     "activity": {
       "title": "Review activity",
       "sessions": "OpenAI Review sessions",
+      "openSession": "Open review session",
+      "batchDraftHold": "Session links are paused. If the pair is being sent, wait for the result. To leave an unsent pair, clear both fields and uncheck consent.",
       "sessionId": "Session {{id}}",
       "disconnected": "Activity is hidden while disconnected.",
       "unavailable": "Activity could not be loaded.",
@@ -455,7 +457,8 @@
       "shared": "Shared workbench"
     },
     "statusBar": {
-      "label": "Connection status",
+      "label": "Workbench status",
+      "openConnections": "Open connection settings",
       "openServer": "Show server details",
       "serverVersion": "Server {{version}}"
     },
