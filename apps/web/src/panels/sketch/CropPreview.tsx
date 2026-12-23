@@ -41,6 +41,9 @@ export function CropPreview({
       {crop && rect && thumb && (
         <>
           <h2>{t('panel.sketch.sample.crop.title')}</h2>
+          <p className="wrap-anywhere text-sm text-muted">
+            {t('panel.sketch.sample.crop.original')}
+          </p>
           <p className="wrap-anywhere text-sm">
             {t(
               crop.png ? 'panel.sketch.sample.crop.pngSize' : 'panel.sketch.sample.crop.sampleSize',

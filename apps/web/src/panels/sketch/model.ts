@@ -6,6 +6,7 @@ export const MAX_BOARDS = 24
 
 export type Point = Readonly<{ x: number; y: number }>
 export type Stroke = readonly Point[]
+export type Tool = 'pen' | 'rectangle' | 'arrow'
 export type Drawing = readonly Stroke[]
 type Board = { drawing: Drawing; undone: Drawing }
 type Scope = string | null
@@ -32,6 +33,29 @@ export function appendPoint(stroke: Stroke, point: Point): Stroke {
   if (previous && previous.x === point.x && previous.y === point.y) return stroke
   if (stroke.length >= MAX_POINTS) return stroke
   return [...stroke, point]
+}
+
+/** Shapes are one stroke, so undo/redo and limits apply just like freehand ink. */
+export function shapeStroke(tool: Exclude<Tool, 'pen'>, anchor: Point, end: Point): Stroke {
+  const dx = end.x - anchor.x
+  const dy = end.y - anchor.y
+  if (tool === 'rectangle') {
+    if (Math.abs(dx) < 8 || Math.abs(dy) < 8) return [anchor]
+    return [anchor, { x: end.x, y: anchor.y }, end, { x: anchor.x, y: end.y }, anchor]
+  }
+  const length = Math.hypot(dx, dy)
+  if (length < 16) return [anchor]
+  // Scale the arrowhead for short lines; clip the wings at the board boundary.
+  const head = Math.min(32, length / 2)
+  const ux = dx / length
+  const uy = dy / length
+  function wing(side: number): Point {
+    return {
+      x: Math.round(Math.max(0, Math.min(WIDTH, end.x - ux * head - uy * head * 0.55 * side))),
+      y: Math.round(Math.max(0, Math.min(HEIGHT, end.y - uy * head + ux * head * 0.55 * side))),
+    }
+  }
+  return [anchor, end, wing(1), end, wing(-1)]
 }
 
 /** One store per app renderer, kept outside the dock's per-project remount. */

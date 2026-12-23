@@ -411,3 +411,125 @@ test('a slow PNG never paints or changes another project after the preview remou
   expect(screen.getByText('Sample screen')).toBeTruthy()
   expect(screen.queryByText(/Local PNG loaded/)).toBeNull()
 })
+
+test('selects real keyboard markup tools and preserves mixed history and project scope', async () => {
+  const { boards, choose } = setup()
+  const canvas = () => screen.getByRole('group', { name: 'Sketch board' })
+  const key = (value: string, shiftKey = false) =>
+    fireEvent.keyDown(canvas(), { key: value, shiftKey })
+  const pen = () => screen.getByRole('button', { name: 'Freehand' })
+  const rectangle = () => screen.getByRole('button', { name: 'Rectangle' })
+  const arrow = () => screen.getByRole('button', { name: 'Arrow' })
+  const undo = () => screen.getByRole('button', { name: 'Undo stroke' })
+  const redo = () => screen.getByRole('button', { name: 'Redo stroke' })
+  expect(pen().getAttribute('aria-pressed')).toBe('true')
+  key('Enter')
+  key('Enter')
+  await userEvent.click(rectangle())
+  expect(rectangle().getAttribute('aria-pressed')).toBe('true')
+  expect(pen().getAttribute('aria-pressed')).toBe('false')
+  key('Enter')
+  key('ArrowRight', true)
+  key('ArrowDown', true)
+  const mark = '600,400 632,400 632,432 600,432 600,400'
+  expect(canvas().querySelector('polyline')?.getAttribute('points')).toBe(mark)
+  expect(boards.get('alpha')).toHaveLength(1)
+  key('Enter')
+  expect(boards.get('alpha')).toHaveLength(2)
+  await userEvent.click(arrow())
+  key('Enter')
+  key('ArrowRight', true)
+  key('Escape')
+  expect(boards.get('alpha')).toHaveLength(2)
+  key('Enter')
+  key('ArrowRight', true)
+  key('Enter')
+  const all = boards.get('alpha')
+  expect(all).toHaveLength(3)
+  await userEvent.click(undo())
+  expect(boards.get('alpha')).toHaveLength(2)
+  key('Enter')
+  key('Enter')
+  // A zero-length arrow is not committed, so it must not discard redo history.
+  expect(boards.canRedo('alpha')).toBe(true)
+  await userEvent.click(redo())
+  expect(boards.get('alpha')).toEqual(all)
+  key('Enter')
+  key('ArrowRight', true)
+  choose('beta')
+  expect(canvas().querySelector('polyline')).toBeNull()
+  expect(pen().getAttribute('aria-pressed')).toBe('true')
+  key('Enter')
+  key('Enter')
+  choose('alpha')
+  expect(boards.get('alpha')).toEqual(all)
+  expect(boards.get('beta')).toHaveLength(1)
+  expect(canvas().querySelectorAll('polyline')).toHaveLength(2)
+})
+
+test('rectangle pointer draft stays normalized through resize and is cancelled safely', async () => {
+  const { boards } = setup()
+  const canvas = screen.getByRole('group', { name: 'Sketch board' })
+  await userEvent.click(screen.getByRole('button', { name: 'Rectangle' }))
+  let size = new DOMRect(0, 0, 600, 400)
+  let captured: number | null = null
+  Object.assign(canvas, {
+    setPointerCapture(pointerId: number) {
+      captured = pointerId
+    },
+    hasPointerCapture(pointerId: number) {
+      return captured === pointerId
+    },
+    releasePointerCapture() {
+      captured = null
+    },
+    getBoundingClientRect() {
+      return size
+    },
+  })
+  const down = () =>
+    fireEvent.pointerDown(canvas, {
+      pointerId: 1,
+      isPrimary: true,
+      button: 0,
+      clientX: 10,
+      clientY: 10,
+    })
+  down()
+  size = new DOMRect(0, 0, 1200, 800)
+  const end = { pointerId: 1, isPrimary: true, clientX: 80, clientY: 60 }
+  fireEvent.pointerMove(canvas, end)
+  expect(canvas.querySelector('polyline')?.getAttribute('points')).toBe(
+    '20,20 80,20 80,60 20,60 20,20',
+  )
+  fireEvent.keyDown(canvas, { key: 'Escape' })
+  expect(captured).toBeNull()
+  fireEvent.pointerUp(canvas, end)
+  expect(boards.get('alpha')).toEqual([])
+  expect(canvas.querySelector('polyline')).toBeNull()
+  down()
+  fireEvent.pointerMove(canvas, end)
+  fireEvent.pointerCancel(canvas, end)
+  expect(boards.get('alpha')).toEqual([])
+  down()
+  fireEvent.pointerUp(canvas, end)
+  expect(boards.get('alpha')).toHaveLength(1)
+  expect(canvas.querySelector('polyline')?.getAttribute('points')).toBe(
+    '10,10 80,10 80,60 10,60 10,10',
+  )
+})
+
+test('markup tool names are localized and current selection is accessible in Russian', async () => {
+  setup('ru')
+  const labels = resources.ru.translation.panel.sketch.tools
+  const group = screen.getByRole('group', { name: labels.label })
+  expect(group).toBeTruthy()
+  for (const label of [labels.pen, labels.rectangle, labels.arrow])
+    expect(label).toMatch(/\p{Script=Cyrillic}/u)
+  const rectangle = screen.getByRole('button', { name: labels.rectangle })
+  await userEvent.click(rectangle)
+  expect(rectangle.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByRole('button', { name: labels.pen }).getAttribute('aria-pressed')).toBe(
+    'false',
+  )
+})
