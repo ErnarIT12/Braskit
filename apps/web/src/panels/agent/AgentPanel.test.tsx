@@ -1129,8 +1129,7 @@ function overviewFixture(location?: PanelWindowLocation) {
     b,
     user: userEvent.setup(),
     toggle: () => screen.getByRole('button', { name: 'Across projects' }),
-    inspect: (name: string) =>
-      screen.getByRole('button', { name: 'Inspect reviews: ' + name, exact: true }),
+    inspect: (name: string) => screen.getByRole('button', { name: 'Inspect reviews: ' + name }),
     activity: () => screen.getByRole('button', { name: 'Review activity' }),
     picker: () => screen.getByRole('combobox', { name: 'Session' }) as HTMLSelectElement,
     open: (prefix: string) =>
