@@ -4,6 +4,7 @@ import {
   createHandoffAuthority,
   createReviewHandoff,
   selectedReviewText,
+  textareaDisplayValue,
   validReviewHandoffText,
 } from './model.ts'
 
@@ -11,6 +12,8 @@ describe('Review handoff', () => {
   test('gets only the exact displayed selection, with no normalization beyond the textarea', () => {
     const original = 'prefix\r\n  <b>α😀</b>\r line  \nend'
     const displayed = 'prefix\n  <b>α😀</b>\n line  \nend'
+    expect(textareaDisplayValue(original)).toBe(displayed)
+    expect(textareaDisplayValue(displayed)).toBe(displayed)
     expect(selectedReviewText(original, displayed, 7, displayed.length - 3)).toEqual({
       start: 7,
       end: displayed.length - 3,

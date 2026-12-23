@@ -13,6 +13,7 @@ import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { agentPanel } from '../panels/agent/AgentPanel.tsx'
+import { stubDraftUrls } from '../panels/local-file/download-test-urls.ts'
 import { localFilePanel } from '../panels/local-file/LocalFilePanel.tsx'
 import { fakeProjectsSession, project, NOW } from '../panels/projects/fake-session.ts'
 import { Connections } from '../panels/settings/Connections.tsx'
@@ -40,6 +41,7 @@ const confirm = () => within(dialog()).getByRole('button', { name: handoffText.c
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 function host() {
@@ -248,7 +250,10 @@ test('explicit keyboard preview, Cancel and copy exactly once without any new RP
   await upload()
   expect(h.contexts.get(alpha)!.markers.current()).toBeNull()
   const target = reviewDraft()
+  const source = localDraft()
   select()
+  const start = source.selectionStart
+  const end = source.selectionEnd
   const user = userEvent.setup()
   const writeClipboard = vi.spyOn(navigator.clipboard, 'writeText')
   const readClipboard = vi.spyOn(navigator.clipboard, 'readText')
@@ -266,6 +271,8 @@ test('explicit keyboard preview, Cancel and copy exactly once without any new RP
   await waitFor(() => expect(document.activeElement).toBe(prepare()))
   select()
   await user.click(prepare())
+  expect(source.value).toBe(original.replace(/\r\n/g, '\n'))
+  expect([source.selectionStart, source.selectionEnd]).toEqual([start, end])
   const oldConfirm = confirm()
   await user.click(oldConfirm)
   fireEvent.click(oldConfirm)
@@ -287,6 +294,44 @@ test('explicit keyboard preview, Cancel and copy exactly once without any new RP
   expect(writeClipboard).not.toHaveBeenCalled()
   expect(readClipboard).not.toHaveBeenCalled()
   expect(storageWrite).not.toHaveBeenCalled()
+})
+
+test('CRLF and bare CR display as LF without losing the selection or changing the download', async () => {
+  const h = setup()
+  await waitFor(() => expect(h.call).toHaveBeenCalledTimes(1))
+  const mixed = 'prefix\r\n' + selected.replace('\n', '\r') + 'suffix'
+  const displayed = mixed.replace(/\r\n?/g, '\n')
+  await upload(mixed)
+  const source = localDraft()
+  const target = reviewDraft()
+  expect(source.value).toBe(displayed)
+  expect(h.contexts.get(alpha)!.markers.current()).toBeNull()
+  select()
+  const start = source.selectionStart
+  const end = source.selectionEnd
+  expect(source.value.slice(start, end)).toBe(selected)
+  fireEvent.click(prepare())
+  expect(within(dialog()).getByLabelText(handoffText.preview).textContent).toBe(selected)
+  expect(source.value).toBe(displayed)
+  expect([source.selectionStart, source.selectionEnd]).toEqual([start, end])
+  expect(h.contexts.get(alpha)!.markers.current()).toBeNull()
+  fireEvent.click(confirm())
+  expect(target.value).toBe(selected)
+  expect(source.value).toBe(displayed)
+  expect(screen.getByText(handoffText.copied)).toBeTruthy()
+
+  // A read/copy of the displayed value must not alter original line endings in the actual draft.
+  const { create, revoke } = stubDraftUrls()
+  create.mockReturnValue('blob:braskit-handoff-test')
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  fireEvent.click(screen.getByRole('button', { name: strings.localFile.download }))
+  expect(click).toHaveBeenCalledTimes(1)
+  expect(create).toHaveBeenCalledTimes(1)
+  const blob = create.mock.calls[0]![0] as Blob
+  expect(await blob.text()).toBe(mixed)
+  await waitFor(() => expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:braskit-handoff-test'))
+  await waitFor(() => expect(h.call).toHaveBeenCalledTimes(1))
+  expect(h.dispatch).not.toHaveBeenCalled()
 })
 
 test.each(['old confirmation', 'old prepare'] as const)(
