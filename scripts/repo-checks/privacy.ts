@@ -32,8 +32,7 @@ const TOKENS = [
 const CONSUMER_EMAIL =
   /(?<![A-Za-z0-9._+%-])[A-Za-z0-9._+%-]{1,64}@(?:gmail\.com|googlemail\.com|outlook\.com|hotmail\.com|live\.com|icloud\.com|me\.com|yahoo\.com|proton\.me|protonmail\.com)(?![A-Za-z0-9-]|\.[A-Za-z0-9])/i
 const KEY_HEADER = /^\s*-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----\s*$/
-const INLINE_KEY =
-  /-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----\\n[A-Za-z0-9+/]{32}/
+const INLINE_KEY = /-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----\\n[A-Za-z0-9+/]{32}/
 const KEY_PAYLOAD = /^\s*[A-Za-z0-9+/]{32,256}={0,2}\s*$/
 const decoder = new TextDecoder('utf-8', { fatal: true })
 
