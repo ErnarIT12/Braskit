@@ -323,13 +323,14 @@ test('staged Windows desktop retains separate project workbenches without leakin
   }
 })
 
-test('staged Windows desktop switches explicitly picked drafts without changing either source', async () => {
+test('staged Windows desktop downloads only the chosen draft without changing either source', async () => {
   const staged = process.env.BRASKIT_STAGED_WINDOWS
   test.skip(process.platform !== 'win32' || !staged, 'The Windows staging job provides the package')
   if (!staged) throw new Error('Expected a staged Windows package')
   const fresh = await mkdtemp(join(tmpdir(), 'braskit-local-file-'))
   const selected = join(fresh, 'fixture text.txt')
   const other = join(fresh, 'second.txt')
+  const copy = join(fresh, 'downloaded-copy.txt')
   const original = 'fixture text\r\n<literal-markup>'
   let app: Awaited<ReturnType<typeof _electron.launch>> | undefined
   try {
@@ -341,6 +342,32 @@ test('staged Windows desktop switches explicitly picked drafts without changing 
     const tools = page.getByRole('navigation', { name: 'Workbench tools' })
     await tools.getByRole('button', { name: 'Local file' }).click()
     const panel = page.getByTestId('panel-local-file')
+    // Intercept this isolated session before any file is opened. An unexpected download
+    // must fail the test, not open a save dialog or write to the user's Downloads.
+    const win = await app.browserWindow(page)
+    const gate = await win.evaluateHandle((win, path) => {
+      const state = { armed: false, count: 0, result: 'waiting' }
+      const contents = win.webContents
+      contents.session.on('will-download', (event, item, source) => {
+        state.count++
+        if (
+          !state.armed ||
+          state.count !== 1 ||
+          source !== contents ||
+          !item.getURL().startsWith('blob:') ||
+          item.getFilename() !== 'braskit-draft.txt'
+        ) {
+          event.preventDefault()
+          state.result = 'unexpected'
+          return
+        }
+        item.setSavePath(path)
+        item.once('done', (_event, result) => {
+          state.result = result
+        })
+      })
+      return state
+    }, copy)
     const chooser = page.waitForEvent('filechooser')
     await panel.getByLabel('Choose local text files').click()
     await (await chooser).setFiles([selected, other])
@@ -365,7 +392,20 @@ test('staged Windows desktop switches explicitly picked drafts without changing 
     await expect(draft).toHaveValue('edited locally')
     await draft.press('Control+y')
     await expect(draft).toHaveValue('edited locally')
-    await draft.fill('second temporary')
+    const edited = 'second temporary 😀\nend'
+    await draft.fill(edited)
+    await panel.getByRole('button', { name: 'Compare draft' }).click()
+    const comparison = panel.getByTestId('local-file-diff')
+    await expect(comparison).toContainText('+ second temporary')
+    expect(await gate.evaluate((s) => s.count)).toBe(0)
+    await gate.evaluate((s) => {
+      s.armed = true
+    })
+    await panel.getByRole('button', { name: 'Download draft copy (.txt)' }).press('Enter')
+    await expect.poll(() => gate.evaluate((s) => s.result)).toBe('completed')
+    expect(await readFile(copy)).toEqual(Buffer.from(edited, 'utf8'))
+    await expect(draft).toHaveValue(edited)
+    await expect(comparison).toContainText('+ second temporary')
     await switcher.focus()
     await switcher.press('Home')
     await expect(draft).toHaveValue('edited locally')
@@ -378,6 +418,7 @@ test('staged Windows desktop switches explicitly picked drafts without changing 
     await expect(draft).toHaveCount(0)
     expect(await readFile(selected, 'utf8')).toBe(original)
     expect(await readFile(other, 'utf8')).toBe('edited locally')
+    expect(await gate.evaluate((s) => s.count)).toBe(1)
   } finally {
     await app?.close().catch(() => {})
     await rm(fresh, { recursive: true, force: true, maxRetries: 10 })
