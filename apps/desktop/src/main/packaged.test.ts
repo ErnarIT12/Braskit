@@ -4,11 +4,17 @@ import { packagedLayout, packagedServerEnv } from './packaged.ts'
 
 test('packaged server and UI paths are relative to the app resources', () => {
   const root = join('stage with spaces', 'resources')
-  expect(packagedLayout(root)).toEqual({
+  expect(packagedLayout(root, 'win32')).toEqual({
     nodePath: join(root, 'runtime', 'node.exe'),
     entry: join(root, 'server', 'main.mjs'),
     web: join(root, 'web'),
   })
+  expect(packagedLayout(root, 'linux')).toEqual({
+    nodePath: join(root, 'runtime', 'node'),
+    entry: join(root, 'server', 'main.mjs'),
+    web: join(root, 'web'),
+  })
+  expect(() => packagedLayout(root, 'darwin')).toThrow('No packaged desktop runtime')
 })
 
 test('packaged server ignores startup overrides and does not inherit the executable search path', () => {
