@@ -47,7 +47,7 @@ function setup(
   showConnections = false,
   language: 'en' | 'ru' = 'en',
   workbenchProject: string | null = null,
-  windowLocation?: PanelWindowLocation,
+  windowLocation: PanelWindowLocation | null = dockedLocation(),
 ) {
   const markers = createDraftMarkers()
   const { session, store, connection } = fakeProjectsSession([
@@ -119,7 +119,7 @@ function setup(
   const Panel = agentPanel.component
   const { unmount } = render(
     <AppProviders i18n={createI18n(language)} session={client}>
-      {showConnections && <Connections />}
+      {showConnections && <Connections location={windowLocation ?? undefined} />}
       <WorkbenchProjectContext value={workbenchProject}>
         <DraftMarkersContext value={markers}>
           <Panel
@@ -451,7 +451,7 @@ test('reports a failed turn even when the session is idle again', async () => {
 })
 
 test('retries only an explicit failed review without sending or consuming the separate draft', async () => {
-  const { events, dispatch } = setup()
+  const { events, dispatch } = setup(undefined, true)
   const user = userEvent.setup()
   await user.selectOptions(selection(), first)
   await user.type(task(), 'Review these notes')
@@ -477,6 +477,16 @@ test('retries only an explicit failed review without sending or consuming the se
   act(() => events().delta({ upsert: [failure], remove: [] }))
   const retry = await screen.findByRole('button', { name: 'Retry failed task' })
   await user.type(task(), 'Separate unsent text')
+  const pause = screen.getByRole('checkbox', {
+    name: resources.en.translation.panel.settings.connections.pause,
+  })
+  await user.click(pause)
+  expect((retry as HTMLButtonElement).disabled).toBe(true)
+  await user.click(retry)
+  expect(dispatch).toHaveBeenCalledTimes(2)
+  expect(task().value).toBe('Separate unsent text')
+  await user.click(pause)
+  expect(dispatch).toHaveBeenCalledTimes(2)
   const ack = Promise.withResolvers<{ position: number; messageId: string }>()
   dispatch.mockImplementationOnce(() => ack.promise)
   await user.click(retry)
@@ -1448,4 +1458,181 @@ test('inactive Review drafts mark the project without sending or sharing their c
   expect(h.markers.current()).toBeNull()
   expect(h.dispatch).not.toHaveBeenCalled()
   expect(h.startBatch).not.toHaveBeenCalled()
+})
+
+test.each(['en', 'ru'] as const)(
+  'pausing preserves editable work and blocks submission, including keyboard, without a new request (%s)',
+  async (language) => {
+    const h = setup(undefined, true, language, first)
+    const user = userEvent.setup()
+    const strings = resources[language].translation.panel
+    await waitFor(() => expect(h.call).toHaveBeenCalledTimes(1))
+    const toggle = screen.getByRole('checkbox', {
+      name: strings.settings.connections.pause,
+    }) as HTMLInputElement
+    const text = screen.getByRole('textbox', { name: strings.agent.task }) as HTMLTextAreaElement
+    const submit = screen.getByRole('button', { name: strings.agent.send }) as HTMLButtonElement
+    toggle.focus()
+    await user.keyboard(' ')
+    expect(toggle.checked).toBe(true)
+    await user.type(text, 'Keep without sending')
+    await user.keyboard('{Control>}{Enter}{/Control}')
+    expect(submit.disabled).toBe(true)
+    expect(screen.getByText(strings.settings.connections.paused)).toBeTruthy()
+    expect(h.dispatch).not.toHaveBeenCalled()
+    expect(h.startBatch).not.toHaveBeenCalled()
+    expect(h.call).toHaveBeenCalledTimes(1)
+    expect(h.usageCall).not.toHaveBeenCalled()
+    await user.click(toggle)
+    expect(submit.disabled).toBe(false)
+    expect(text.value).toBe('Keep without sending')
+    expect(h.dispatch).not.toHaveBeenCalled()
+    expect(h.call).toHaveBeenCalledTimes(1)
+  },
+)
+
+test('pause followed by resume while creating a new session cannot release the old send', async () => {
+  const h = setup(undefined, true, 'en', first)
+  const user = userEvent.setup()
+  const created = Promise.withResolvers<{ position: number; sessionId: string }>()
+  h.dispatch.mockImplementationOnce(() => created.promise)
+  await user.type(task(), 'Unsent after pause')
+  await user.click(send())
+  await waitFor(() => expect(h.dispatch).toHaveBeenCalledTimes(1))
+  const pause = screen.getByRole('checkbox', {
+    name: resources.en.translation.panel.settings.connections.pause,
+  })
+  await user.click(pause)
+  await user.click(pause)
+  await act(async () => created.resolve({ position: 1, sessionId: id }))
+  expect(h.dispatch.mock.calls.map(([op]) => op.name)).toEqual(['agent.session.create'])
+  expect(send().disabled).toBe(false)
+  expect(task().value).toBe('Unsent after pause')
+  await user.click(send())
+  await waitFor(() =>
+    expect(h.dispatch.mock.calls.map(([op]) => op.name)).toEqual([
+      'agent.session.create',
+      'agent.session.create',
+      'agent.message.send',
+    ]),
+  )
+})
+
+test('a transient undock invalidates a pending send even if the panel returns immediately', async () => {
+  let out = false
+  const listeners = new Set<(outside: boolean) => void>()
+  const host: PanelWindowLocation = {
+    isPoppedOut: () => out,
+    onChange(fn) {
+      listeners.add(fn)
+      return () => {
+        listeners.delete(fn)
+      }
+    },
+  }
+  const h = setup(undefined, true, 'en', first, host)
+  const user = userEvent.setup()
+  const created = Promise.withResolvers<{ position: number; sessionId: string }>()
+  h.dispatch.mockImplementationOnce(() => created.promise)
+  await user.type(task(), 'Held in originating panel')
+  await user.click(send())
+  await waitFor(() => expect(h.dispatch).toHaveBeenCalledTimes(1))
+  act(() => {
+    for (const next of [true, false]) {
+      out = next
+      for (const notify of listeners) notify(next)
+    }
+  })
+  await act(async () => created.resolve({ position: 1, sessionId: id }))
+  expect(h.dispatch.mock.calls.map(([op]) => op.name)).toEqual(['agent.session.create'])
+  expect(task().value).toBe('Held in originating panel')
+})
+
+test('a detached Settings button cannot resume sending by reusing its pre-move click', async () => {
+  let outside = false
+  const watchers = new Set<(outside: boolean) => void>()
+  const host: PanelWindowLocation = {
+    isPoppedOut: () => outside,
+    onChange(fn) {
+      watchers.add(fn)
+      return () => {
+        watchers.delete(fn)
+      }
+    },
+  }
+  const h = setup(undefined, true, 'en', first, host)
+  const user = userEvent.setup()
+  const toggle = screen.getByRole('checkbox', {
+    name: resources.en.translation.panel.settings.connections.pause,
+  }) as HTMLInputElement
+  await user.click(toggle)
+  expect(toggle.checked).toBe(true)
+  act(() => {
+    for (const n of [true, false]) {
+      outside = n
+      for (const notify of watchers) notify(n)
+    }
+    fireEvent.click(toggle)
+  })
+  expect(toggle.checked).toBe(true)
+  expect(h.dispatch).not.toHaveBeenCalled()
+  await user.click(toggle)
+  expect(toggle.checked).toBe(false)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('missing dock authority keeps Settings and all new sends disabled while allowing review reads', async () => {
+  const h = setup(undefined, true, 'en', first, null)
+  const user = userEvent.setup()
+  const copy = resources.en.translation.panel
+  await waitFor(() => expect(h.call).toHaveBeenCalledExactlyOnceWith(getReviewAvailability, {}))
+  expect(await screen.findByText('Configured on the server')).toBeTruthy()
+  const toggle = screen.getByRole('checkbox', {
+    name: copy.settings.connections.pause,
+  }) as HTMLInputElement
+  expect(toggle.disabled).toBe(true)
+  expect(toggle.checked).toBe(false)
+  await user.click(toggle)
+  expect(toggle.checked).toBe(false)
+
+  await user.type(task(), 'Unsent without a known dock')
+  expect(send().disabled).toBe(true)
+  await user.keyboard('{Control>}{Enter}{/Control}')
+  fireEvent.submit(task().form!)
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(task().value).toBe('Unsent without a known dock')
+  expect(screen.getByText(copy.settings.connections.dockedSend)).toBeTruthy()
+  expect(screen.getByText(copy.settings.connections.dockedControl)).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: copy.activity.title }))
+  expect(screen.getByRole('button', { name: copy.reviewBatch.title })).toHaveProperty(
+    'disabled',
+    true,
+  )
+
+  const row = activityRow(activityA, first)
+  act(() => h.sessions.setState({ ids: [row.id], byId: { [row.id]: row } }))
+  await user.selectOptions(screen.getByRole('combobox', { name: copy.agent.session }), row.id)
+  await screen.findByRole('log')
+  const failure: AgentItem = {
+    id: second,
+    sessionId: row.id,
+    turnId: id,
+    seq: 1,
+    kind: 'turn_end',
+    createdAt: NOW,
+    parentToolCallItemId: null,
+    outcome: 'failed',
+    durationMs: null,
+    usage: null,
+    costUsd: null,
+    error: { code: 'agent_failed', message: 'Agent turn failed.' },
+  }
+  act(() => h.events().delta({ upsert: [failure], remove: [] }))
+  const retry = await screen.findByRole('button', { name: 'Retry failed task' })
+  expect(retry).toHaveProperty('disabled', true)
+  await user.click(retry)
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.startBatch).not.toHaveBeenCalled()
+  expect(h.usageCall).not.toHaveBeenCalled()
+  expect(h.subscribe.mock.calls.map(([, params]) => params)).toEqual([{ sessionId: row.id }])
 })

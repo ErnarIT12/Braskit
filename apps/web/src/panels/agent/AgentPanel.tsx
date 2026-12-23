@@ -17,10 +17,13 @@ import { useStore } from 'zustand'
 import {
   useConnection,
   useReviewConfiguration,
+  useReviewSending,
   useSession,
   useWorkbenchProject,
 } from '../../providers.tsx'
 import { useDraftHold } from '../../project-switch/context.ts'
+import { failureKey, type Failure } from './review-failure.ts'
+import { useReviewSendOrigin } from '../../review-send-origin.ts'
 import { ReviewActivity } from './ReviewActivity.tsx'
 import { ReviewBatch } from './ReviewBatch.tsx'
 import {
@@ -30,36 +33,13 @@ import {
 } from './review-activity.ts'
 import { Transcript } from './Transcript.tsx'
 
-type FailureReason =
-  | 'uncertain'
-  | 'unavailable'
-  | 'busy'
-  | 'failed'
-  | 'folder'
-  | 'missing'
-  | 'notRetryable'
-type Failure = `panel.agent.${FailureReason}`
-
-function failureKey(error: unknown): Failure {
-  if (error instanceof RpcCallError) {
-    const { data, code } = error
-    if (code === 'timeout') return 'panel.agent.uncertain'
-    if (code === 'unknown_method') return 'panel.agent.unavailable'
-    if (code === 'rejected' && data && typeof data === 'object' && 'reason' in data) {
-      if (data.reason === 'provider_unknown') return 'panel.agent.unavailable'
-      if (data.reason === 'project_not_found') return 'panel.agent.folder'
-      if (data.reason === 'session_not_found') return 'panel.agent.missing'
-      if (data.reason === 'session_busy') return 'panel.agent.busy'
-      if (data.reason === 'turn_not_retryable') return 'panel.agent.notRetryable'
-    }
-  }
-  return 'panel.agent.failed'
-}
 function AgentPanel({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
   const client = useSession()
   const connection = useConnection()
   const review = useReviewConfiguration()
+  const { control, snapshot } = useReviewSending()
+  const origin = useReviewSendOrigin(api.windowLocation)
   const projectStore = client.collection(projectsTopic)
   const projects = useStore(projectStore)
   const sessionStore = client.collection(agentSessionsTopic)
@@ -135,8 +115,11 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     linked &&
     project?.inspection.status === 'ok' &&
     (!sessionId || current?.status === 'idle')
-  const disabled = !ready || pending || draft.trim().length === 0
+  const disabled =
+    snapshot.paused || origin.outside || !ready || pending || draft.trim().length === 0
   const canRetry =
+    !snapshot.paused &&
+    !origin.outside &&
     canWrite &&
     review === 'configured' &&
     linked &&
@@ -155,7 +138,14 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     const scoped = () => mounted() && activeProject.current === projectAuthority
     const onConnection = () => scoped() && client.connection.getState() === connection
     const canDispatch = () => {
-      if (!onConnection()) return false
+      if (
+        !onConnection() ||
+        !control.permits(snapshot) ||
+        !origin.permits() ||
+        !root?.isConnected ||
+        root.ownerDocument !== window.document
+      )
+        return false
       const latest = projectStore.getState()
       return latest.status === 'ready' && latest.byId[projectId]?.inspection.status === 'ok'
     }
@@ -447,6 +437,14 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
           ) : null}
           {project && <span className="truncate font-mono">{project.path}</span>}
         </div>
+        {snapshot.paused && (
+          <p role="status" className="text-xs text-muted">
+            {t('panel.settings.connections.paused')}
+          </p>
+        )}
+        {origin.outside && (
+          <p className="text-xs text-muted">{t('panel.settings.connections.dockedSend')}</p>
+        )}
         <p id={disclosureId} className="text-xs text-muted">
           {t('panel.agent.independent')}
         </p>
