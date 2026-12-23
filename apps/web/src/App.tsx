@@ -1,16 +1,22 @@
 import { ProjectId, projectsTopic, type BraskitBridge } from '@braskit/contracts'
 import { Button } from '@braskit/ui'
 import { Workbench, useWorkbench, type WorkbenchNotice } from '@braskit/workbench/react'
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from 'zustand'
 import { windowTimers, type Bootstrapped } from './bootstrap.ts'
 import { Notices, type AppNotice } from './Notices.tsx'
 import { panelRegistry } from './panels/index.ts'
+import { createConnectionsShortcut } from './panels/settings/connections-shortcut.ts'
 import { SketchBoardsContext } from './panels/sketch/context.ts'
 import { createSketchBoards } from './panels/sketch/model.ts'
 import { appPresets, DEFAULT_PRESET } from './presets.ts'
-import { AppProviders, WorkbenchProjectContext, useSession } from './providers.tsx'
+import {
+  AppProviders,
+  ConnectionsShortcutContext,
+  WorkbenchProjectContext,
+  useSession,
+} from './providers.tsx'
 import { projectLayoutStorage } from './project-layout-storage.ts'
 import { StatusBar } from './StatusBar.tsx'
 import { WorkbenchNavigation } from './WorkbenchNavigation.tsx'
@@ -52,8 +58,16 @@ function Blocked(props: { reason: 'unauthorized' | 'incompatible'; supported: re
 
 /** The status bar needs the workbench to open the server panel, so it sits inside it. */
 function WorkbenchStatusBar() {
-  const { api } = useWorkbench()
-  return <StatusBar onOpenServer={() => api.openPanel('server')} />
+  const { api, navigationReady } = useWorkbench()
+  const shortcut = useContext(ConnectionsShortcutContext)
+  return (
+    <StatusBar
+      onOpenServer={() => api.openPanel('server')}
+      onOpenConnections={
+        navigationReady && shortcut ? () => shortcut.open(() => api.openPanel('settings')) : null
+      }
+    />
+  )
 }
 
 function Shell(props: AppProps) {
@@ -66,6 +80,7 @@ function Shell(props: AppProps) {
   const projectId =
     bridge && ProjectId.safeParse(choice).success && projects.byId[choice] ? choice : null
   const storageForProject = useMemo(() => projectLayoutStorage(storage), [storage])
+  const shortcut = useMemo(createConnectionsShortcut, [projectId, connection, session])
   const scoped = useMemo(() => storageForProject(projectId), [projectId, storageForProject])
   useEffect(() => {
     // A missing registration drops the active scope, but never deletes its layout.
@@ -117,26 +132,28 @@ function Shell(props: AppProps) {
           )}
           <div className="min-h-0 flex-1">
             <SketchBoardsContext value={sketchBoards}>
-              <WorkbenchProjectContext value={projectId}>
-                <Workbench
-                  key={projectId ?? 'shared'}
-                  onLayoutDispose={scoped.settle}
-                  registry={panelRegistry}
-                  commands={NO_COMMANDS}
-                  presets={appPresets}
-                  defaultPresetId={DEFAULT_PRESET}
-                  storage={scoped.storage}
-                  settings={settings}
-                  services={services}
-                  platform={platform}
-                  timers={timers}
-                  onNotice={onNotice}
-                  header={<WorkbenchNavigation />}
-                >
-                  <Notices notices={notices} onDismiss={dismiss} />
-                  <WorkbenchStatusBar />
-                </Workbench>
-              </WorkbenchProjectContext>
+              <ConnectionsShortcutContext value={shortcut}>
+                <WorkbenchProjectContext value={projectId}>
+                  <Workbench
+                    key={projectId ?? 'shared'}
+                    onLayoutDispose={scoped.settle}
+                    registry={panelRegistry}
+                    commands={NO_COMMANDS}
+                    presets={appPresets}
+                    defaultPresetId={DEFAULT_PRESET}
+                    storage={scoped.storage}
+                    settings={settings}
+                    services={services}
+                    platform={platform}
+                    timers={timers}
+                    onNotice={onNotice}
+                    header={<WorkbenchNavigation />}
+                  >
+                    <Notices notices={notices} onDismiss={dismiss} />
+                    <WorkbenchStatusBar />
+                  </Workbench>
+                </WorkbenchProjectContext>
+              </ConnectionsShortcutContext>
             </SketchBoardsContext>
           </div>
         </>

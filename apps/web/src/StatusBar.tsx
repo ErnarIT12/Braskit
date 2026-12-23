@@ -1,7 +1,7 @@
 import { cn } from '@braskit/ui'
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useConnection } from './providers.tsx'
+import { useConnection, useReviewConfiguration } from './providers.tsx'
 
 const TONE = {
   open: 'bg-ok',
@@ -13,13 +13,17 @@ const TONE = {
 } as const
 
 /** The state of the connection and the version of the server, always in view. */
-export function StatusBar(props: { onOpenServer(): void }): ReactElement {
+export function StatusBar(props: {
+  onOpenServer(): void
+  onOpenConnections: (() => void) | null
+}): ReactElement {
   const { t } = useTranslation()
   const connection = useConnection()
+  const review = useReviewConfiguration()
   const version = connection.status === 'open' ? connection.server.version : null
   return (
     <footer
-      className="flex h-(--bk-row-height) shrink-0 items-center gap-(--bk-space-4) border-t border-border bg-surface px-(--bk-space-3) text-xs"
+      className="flex min-h-(--bk-row-height) min-w-0 shrink-0 flex-wrap items-center gap-x-(--bk-space-4) gap-y-1 border-t border-border bg-surface px-(--bk-space-3) text-xs"
       aria-label={t('shell.statusBar.label')}
     >
       <button
@@ -38,6 +42,21 @@ export function StatusBar(props: { onOpenServer(): void }): ReactElement {
           {t('shell.statusBar.serverVersion', { version })}
         </span>
       )}
+      <button
+        type="button"
+        className="min-h-(--bk-row-height) min-w-0 max-w-full rounded-(--bk-radius) px-(--bk-space-2) text-start wrap-anywhere hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent"
+        disabled={!props.onOpenConnections}
+        onClick={props.onOpenConnections ?? undefined}
+        title={t('shell.statusBar.openConnections')}
+      >
+        {t('panel.agent.provider')}
+        {': '}
+        {t(`panel.settings.connections.state.${review}`)}
+        <span className="sr-only">
+          {'. '}
+          {t('shell.statusBar.openConnections')}
+        </span>
+      </button>
     </footer>
   )
 }

@@ -1,11 +1,12 @@
-import { PROTOCOL_VERSION } from '@braskit/contracts'
+import { getReviewAvailability, PROTOCOL_VERSION } from '@braskit/contracts'
 import type { ClientSession, ConnectionState } from '@braskit/client-core'
 import { createI18n } from '@braskit/i18n'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { AppProviders } from './providers.tsx'
+import { Connections } from './panels/settings/Connections.tsx'
 import { StatusBar } from './StatusBar.tsx'
 
 afterEach(cleanup)
@@ -21,13 +22,14 @@ function setup(language: 'en' | 'ru' = 'en') {
   const connection = createStore<ConnectionState>(() => ({ status: 'connecting', attempt: 1 }))
   const session = { connection } as unknown as ClientSession
   const onOpenServer = vi.fn()
+  const onOpenConnections = vi.fn()
   render(
     <AppProviders i18n={createI18n(language)} session={session}>
-      <StatusBar onOpenServer={onOpenServer} />
+      <StatusBar onOpenServer={onOpenServer} onOpenConnections={onOpenConnections} />
     </AppProviders>,
   )
   const status = () => screen.getByTestId('connection-status')
-  return { connection, onOpenServer, status }
+  return { connection, onOpenServer, onOpenConnections, status }
 }
 
 test('data-status follows the connection store', () => {
@@ -77,4 +79,52 @@ test('a click opens the server panel', async () => {
   const { onOpenServer, status } = setup()
   await userEvent.click(status())
   expect(onOpenServer).toHaveBeenCalledTimes(1)
+})
+
+test.each(['en', 'ru'] as const)(
+  'Review is configuration only and the keyboard shortcut opens settings (%s)',
+  async (language) => {
+    const { onOpenConnections } = setup(language)
+    const i18n = createI18n(language)
+    const t = i18n.t.bind(i18n)
+    const shortcut = screen.getByRole('button', {
+      name: new RegExp(t('shell.statusBar.openConnections')),
+    })
+    expect(shortcut.textContent).toContain(t('panel.settings.connections.state.unavailable'))
+    expect(shortcut.textContent).not.toMatch(/[0-9]/)
+    shortcut.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(onOpenConnections).toHaveBeenCalledTimes(1)
+  },
+)
+
+test('the footer only reads the provider result already shared with Settings', async () => {
+  const connection = createStore<ConnectionState>(() => OPEN)
+  const late = Promise.withResolvers<{ configured: boolean }>()
+  const call = vi.fn(() => late.promise)
+  const session = { connection, rpc: { call } } as unknown as ClientSession
+  const open = vi.fn()
+  render(
+    <AppProviders session={session} i18n={createI18n('en')}>
+      <StatusBar onOpenServer={() => {}} onOpenConnections={open} />
+      <Connections />
+    </AppProviders>,
+  )
+  const footer = screen.getByRole('contentinfo', { name: 'Workbench status' })
+  const shortcut = within(footer).getByRole('button', { name: /Open connection settings/ })
+  expect(shortcut.textContent).toContain('Checking server configuration')
+  await act(async () => late.resolve({ configured: true }))
+  expect(shortcut.textContent).toContain('Configured on the server')
+  await userEvent.click(shortcut)
+  expect(open).toHaveBeenCalledOnce()
+  expect(call).toHaveBeenCalledExactlyOnceWith(getReviewAvailability, {})
+  act(() =>
+    connection.setState(
+      { status: 'reconnecting', attempt: 1, retryAt: 1, reason: 'offline' },
+      true,
+    ),
+  )
+  expect(shortcut.textContent).toContain('Configuration status unavailable')
+  expect(footer.textContent).not.toContain('Configured on the server')
+  expect(call).toHaveBeenCalledTimes(1)
 })
