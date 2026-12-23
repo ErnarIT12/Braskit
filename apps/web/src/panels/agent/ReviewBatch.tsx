@@ -13,6 +13,7 @@ import { Button } from '@braskit/ui'
 import type { PanelWindowLocation } from '@braskit/workbench'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useDraftHold } from '../../project-switch/context.ts'
 import { useConnection, useSession } from '../../providers.tsx'
 
 // Remember only recent IDs for this application instance. Layout and disk do not receive them.
@@ -180,6 +181,7 @@ function BatchContent({
 
   // Only expose a boolean. The texts and consent retain their original lifetime and scope.
   const editing = submitting || (!runId && (texts.some((text) => text.length > 0) || acknowledged))
+  useDraftHold(editing, texts, acknowledged)
   useLayoutEffect(() => {
     onEditingChange?.(editing)
     return () => onEditingChange?.(false)

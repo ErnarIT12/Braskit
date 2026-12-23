@@ -11,6 +11,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { AppProviders } from '../../providers.tsx'
+import { DraftMarkersContext } from '../../project-switch/context.ts'
+import { createDraftMarkers } from '../../project-switch/drafts.ts'
 import { fakeProjectsSession } from '../projects/fake-session.ts'
 import { ReviewBatch } from './ReviewBatch.tsx'
 
@@ -23,6 +25,7 @@ const second = '00000000-0000-4000-8000-000000000004'
 const sessionIds: ReviewBatchLink['sessionIds'] = [first, second]
 
 function setup(options: { supported?: boolean; lost?: boolean; language?: 'ru' | 'en' } = {}) {
+  const markers = createDraftMarkers()
   const f = fakeProjectsSession([])
   const openSession = vi.fn()
   let receipt: ReviewBatchLink | null = null
@@ -64,26 +67,38 @@ function setup(options: { supported?: boolean; lost?: boolean; language?: 'ru' |
   }
   const panel = (projectId: string, current = session) => (
     <AppProviders session={current} i18n={i18n}>
-      <ReviewBatch
-        key={projectId}
-        projectId={projectId}
-        location={location}
-        canRead
-        canStart
-        maySendNow={() => true}
-        sessions={sessionIds.map((sessionId) => ({
-          id: sessionId,
-          status: 'idle' as const,
-          nextSeq: 0,
-          activeTurnId: null,
-        }))}
-        openSession={openSession}
-      />
+      <DraftMarkersContext value={markers}>
+        <ReviewBatch
+          key={projectId}
+          projectId={projectId}
+          location={location}
+          canRead
+          canStart
+          maySendNow={() => true}
+          sessions={sessionIds.map((sessionId) => ({
+            id: sessionId,
+            status: 'idle' as const,
+            nextSeq: 0,
+            activeTurnId: null,
+          }))}
+          openSession={openSession}
+        />
+      </DraftMarkersContext>
     </AppProviders>
   )
   const view = render(panel(alpha))
   const sends = () => call.mock.calls.filter(([def]) => def.name === startReviewBatch.name)
-  return { ...view, sends, panel, openSession, call, move, session, connection: f.connection }
+  return {
+    ...view,
+    markers,
+    sends,
+    panel,
+    openSession,
+    call,
+    move,
+    session,
+    connection: f.connection,
+  }
 }
 
 async function prepare() {
@@ -206,4 +221,24 @@ test('a same-client reconnect hides old phases and resumes with a status read on
   act(() => h.connection.setState({ ...before, session: { ...before.session, id: 'new' } }, true))
   expect(await screen.findByText('Completed')).toBeTruthy()
   expect(h.sends()).toHaveLength(1)
+})
+
+test('paired consent alone guards a project switch and leaving its panel releases the hold', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Parallel text review' }))
+  await screen.findByRole('textbox', { name: 'Review 1' })
+  const consent = screen.getByRole('checkbox')
+  expect(h.markers.current()).toBeNull()
+  await user.click(consent)
+  expect(h.markers.current()).not.toBeNull()
+  await user.click(consent)
+  expect(h.markers.current()).toBeNull()
+  fireEvent.change(screen.getByRole('textbox', { name: 'Review 2' }), {
+    target: { value: 'Unsent' },
+  })
+  expect(h.markers.current()).not.toBeNull()
+  act(() => h.move(true))
+  expect(h.markers.current()).toBeNull()
+  expect(h.sends()).toEqual([])
 })

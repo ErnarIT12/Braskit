@@ -20,6 +20,7 @@ import {
   useSession,
   useWorkbenchProject,
 } from '../../providers.tsx'
+import { useDraftHold } from '../../project-switch/context.ts'
 import { ReviewActivity } from './ReviewActivity.tsx'
 import { ReviewBatch } from './ReviewBatch.tsx'
 import {
@@ -54,7 +55,6 @@ function failureKey(error: unknown): Failure {
   }
   return 'panel.agent.failed'
 }
-
 function AgentPanel({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
   const client = useSession()
@@ -85,6 +85,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
   const [retrying, setRetrying] = useState<string | null>(null)
   const [retried, setRetried] = useState<Record<string, string>>({})
   const sessionPicker = useRef<HTMLSelectElement>(null)
+  useDraftHold(pending || Object.values(drafts).some((text) => text.length !== 0), drafts, pending)
   const sending = useRef(false)
   const panelRoot = useRef<HTMLDivElement>(null)
   const projectAuthority = useMemo(() => Symbol(), [client, projectId])
@@ -135,7 +136,6 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     project?.inspection.status === 'ok' &&
     (!sessionId || current?.status === 'idle')
   const disabled = !ready || pending || draft.trim().length === 0
-
   const canRetry =
     canWrite &&
     review === 'configured' &&

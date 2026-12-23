@@ -18,6 +18,8 @@ import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { AppProviders, WorkbenchProjectContext } from '../../providers.tsx'
+import { DraftMarkersContext } from '../../project-switch/context.ts'
+import { createDraftMarkers } from '../../project-switch/drafts.ts'
 import { fakeProjectsSession, NOW, project } from '../projects/fake-session.ts'
 import { Connections } from '../settings/Connections.tsx'
 import { agentPanel } from './AgentPanel.tsx'
@@ -47,6 +49,7 @@ function setup(
   workbenchProject: string | null = null,
   windowLocation?: PanelWindowLocation,
 ) {
+  const markers = createDraftMarkers()
   const { session, store, connection } = fakeProjectsSession([
     project(first, 'Alpha', {
       inspection: { status: 'ok', isGitRepo: true, inspectedAt: null },
@@ -118,20 +121,23 @@ function setup(
     <AppProviders i18n={createI18n(language)} session={client}>
       {showConnections && <Connections />}
       <WorkbenchProjectContext value={workbenchProject}>
-        <Panel
-          params={{}}
-          panelId="agent"
-          api={{
-            setTitle() {},
-            close() {},
-            updateParams() {},
-            ...(windowLocation && { windowLocation }),
-          }}
-        />
+        <DraftMarkersContext value={markers}>
+          <Panel
+            params={{}}
+            panelId="agent"
+            api={{
+              setTitle() {},
+              close() {},
+              updateParams() {},
+              ...(windowLocation && { windowLocation }),
+            }}
+          />
+        </DraftMarkersContext>
       </WorkbenchProjectContext>
     </AppProviders>,
   )
   return {
+    markers,
     call,
     startBatch,
     usageCall,
@@ -1425,3 +1431,21 @@ test.each(['en', 'ru'] as const)(
     expect(h.dispatch).not.toHaveBeenCalled()
   },
 )
+
+test('inactive Review drafts mark the project without sending or sharing their contents', async () => {
+  const h = activityNavigation()
+  expect(h.markers.current()).toBeNull()
+  await h.user.selectOptions(h.picker(), activityA)
+  fireEvent.change(task(), { target: { value: 'Unsent A' } })
+  const snapshot = h.markers.current()
+  expect(snapshot).not.toBeNull()
+  await h.user.selectOptions(h.picker(), activityB)
+  expect(task().value).toBe('')
+  expect(h.markers.current()).toBe(snapshot)
+  await h.user.selectOptions(h.picker(), activityA)
+  expect(task().value).toBe('Unsent A')
+  fireEvent.change(task(), { target: { value: '' } })
+  expect(h.markers.current()).toBeNull()
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.startBatch).not.toHaveBeenCalled()
+})
