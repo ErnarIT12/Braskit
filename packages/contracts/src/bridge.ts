@@ -11,5 +11,8 @@ export interface BraskitBridge {
     set(key: string, value: unknown): Promise<void>
   }
   dialog: { pickFolder(): Promise<string | null> }
+  terminal?: {
+    request(language: 'en' | 'ru'): Promise<'opened' | 'declined' | 'unavailable' | 'busy'>
+  }
   github?: GitHubBridge
 }

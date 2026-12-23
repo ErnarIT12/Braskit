@@ -3,5 +3,11 @@
   "compilerOptions": {
     "types": ["node", "electron-vite/node"]
   },
-  "include": ["src", "electron.vite.config.ts", "server.vite.config.ts", "scripts"]
+  "include": [
+    "src",
+    "electron.vite.config.ts",
+    "server.vite.config.ts",
+    "terminal*.vite.config.ts",
+    "scripts"
+  ]
 }

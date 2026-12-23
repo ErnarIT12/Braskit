@@ -22,7 +22,9 @@ declare global {
   }
 }
 
-export type AppProps = Bootstrapped & { bridge?: BraskitBridge | undefined }
+export type AppProps = Bootstrapped & {
+  bridge?: BraskitBridge | undefined
+}
 
 const timers = windowTimers(window)
 const NO_COMMANDS: never[] = []

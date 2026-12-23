@@ -89,6 +89,7 @@ test('attaches to a running server and never stops it', async () => {
   const endpoint = { wsUrl: published.wsUrl, token: published.token }
   await expect(manager.ensure()).resolves.toEqual(endpoint)
   expect(deps.probe).toHaveBeenCalledWith(endpoint, 2000)
+  expect(manager.ownedDesktopProjects?.()).toBeUndefined()
   // Remembered: nothing is read or probed again without a refresh.
   await expect(manager.ensure()).resolves.toEqual(endpoint)
   expect(deps.probe).toHaveBeenCalledTimes(1)
@@ -408,4 +409,20 @@ test('does not start a server when asked to stop while looking for one', async (
   await stopping
   await refused
   expect(deps.spawn).not.toHaveBeenCalled()
+})
+
+test('returns a private project authority only while its actual owned process is active', async () => {
+  const { deps, manager } = fakeWorld()
+  const make = deps.spawn.getMockImplementation()!
+  const authority = {
+    ready: () => true,
+    acquireNativeFolder: vi.fn(async () => undefined),
+    close: vi.fn(),
+  }
+  deps.spawn.mockImplementationOnce(async () => ({ ...(await make()), desktopProjects: authority }))
+  expect(manager.ownedDesktopProjects?.()).toBeUndefined()
+  await manager.ensure()
+  expect(manager.ownedDesktopProjects?.()).toBe(authority)
+  await manager.stopOwned()
+  expect(manager.ownedDesktopProjects?.()).toBeUndefined()
 })

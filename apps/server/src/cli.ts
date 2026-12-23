@@ -7,6 +7,7 @@ export type ServeOptions = {
   home?: string
   allowOrigins: string[]
   lifeline: 'stdin' | null
+  desktopProjectControl?: true
   printLogin: string | null
 }
 export function parseServeArgs(
@@ -15,13 +16,22 @@ export function parseServeArgs(
   if (argv[0] !== 'serve') return { ok: false, error: 'Expected serve command' }
   try {
     const {
-      values: { host, port, home, lifeline, 'allow-origin': origins, 'print-login': printLogin },
+      values: {
+        host,
+        port,
+        home,
+        lifeline,
+        'allow-origin': origins,
+        'print-login': printLogin,
+        'desktop-project-control': desktopProjectControl,
+      },
     } = parseArgs({
       args: argv.slice(1),
       strict: true,
       options: {
         home: { type: 'string' },
         lifeline: { type: 'string' },
+        'desktop-project-control': { type: 'boolean' },
         'allow-origin': { type: 'string', multiple: true },
         'print-login': { type: 'string' },
         host: { type: 'string', default: '127.0.0.1' },
@@ -40,6 +50,8 @@ export function parseServeArgs(
     )
       return { ok: false, error: 'Invalid login URL' }
     const allowOrigins: string[] = []
+    if (desktopProjectControl && (lifeline !== 'stdin' || printLogin || origins?.length))
+      throw new Error('Desktop project control requires an owned server launch')
     for (const value of origins ?? []) {
       const origin = parseAllowedOrigin(value)
       if (!origin) return { ok: false, error: 'Invalid allowed origin' }
@@ -53,6 +65,7 @@ export function parseServeArgs(
         ...(home ? { home } : {}),
         allowOrigins,
         lifeline: lifeline ?? null,
+        ...(desktopProjectControl && { desktopProjectControl: true as const }),
         printLogin: printLogin ?? null,
       },
     }

@@ -222,6 +222,9 @@ catalogs:
     '@vitejs/plugin-react':
       specifier: 6.3.1
       version: 6.3.1
+    '@xterm/xterm':
+      specifier: 6.0.0
+      version: 6.0.0
     class-variance-authority:
       specifier: 0.7.1
       version: 0.7.1
@@ -332,6 +335,9 @@ importers:
       '@braskit/web':
         specifier: workspace:*
         version: link:../web
+      '@xterm/xterm':
+        specifier: 'catalog:'
+        version: 6.0.0
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -2348,6 +2354,9 @@ packages:
 
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
+
+  '@xterm/xterm@6.0.0':
+    resolution: {integrity: sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==}
 
   ansi-regex@5.0.1:
     resolution: {integrity: sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ==}
@@ -4519,6 +4528,8 @@ snapshots:
       vite: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)
 
   '@vitest/spy@5.1.2': {}
+
+  '@xterm/xterm@6.0.0': {}
 
   ansi-regex@5.0.1: {}
 

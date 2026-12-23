@@ -435,9 +435,36 @@
     }
   },
   "shell": {
+    "terminalWindow": {
+      "title": "Braskit Terminal",
+      "pick": "Choose a registered project",
+      "confirm": "Open a local shell in this project?",
+      "cancel": "Cancel",
+      "open": "Open Terminal",
+      "risk": "This manual shell runs with your operating-system permissions and is not sandboxed. Braskit does not send agent commands or pass its API credentials. Closing attempts to stop the owned shell and closes its terminal. Braskit can confirm the shell stopped only after the operating system reports its exit. Other foreground or background programs can continue.",
+      "selectedProject": "Selected project",
+      "selected": "The terminal stays with the folder you choose here, even if you switch layouts in the Workbench.",
+      "heading": "Local Terminal",
+      "policy": "Manual input only. Not sandboxed. Programs can outlive this window.",
+      "keyboard": "Type here to send keys to the shell",
+      "keyHelp": "Press Shift+Tab to move out of the keyboard field.",
+      "ime": "Input methods that compose characters (IME) and paste are not supported in this preview.",
+      "waiting": "Connecting to the local shell...",
+      "online": "Local shell connected.",
+      "disconnected": "Terminal disconnected. Programs started by the shell may still be running.",
+      "unavailable": "Terminal unavailable. No shell was started by this page.",
+      "uncertain": "Braskit could not confirm that the local shell stopped. Programs may still be running.",
+      "output": "Terminal output"
+    },
     "navigation": {
       "label": "Workbench tools",
-      "review": "Review chat"
+      "review": "Review chat",
+      "terminal": "Terminal",
+      "terminalStatus": {
+        "starting": "Starting the local terminal...",
+        "busy": "A local Terminal is already open.",
+        "unavailable": "Local Terminal is unavailable."
+      }
     },
     "projectLayout": {
       "label": "Workbench project",

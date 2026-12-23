@@ -15,7 +15,8 @@
     "@braskit/contracts": "workspace:*",
     "@braskit/i18n": "workspace:*",
     "@braskit/server": "workspace:*",
-    "@braskit/web": "workspace:*"
+    "@braskit/web": "workspace:*",
+    "@xterm/xterm": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",

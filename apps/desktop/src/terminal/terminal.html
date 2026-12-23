@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Braskit Terminal</title>
+    <link rel="stylesheet" href="./terminal.css" />
+    <script type="module" src="./terminal.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1 id="terminal-heading">Local Terminal</h1>
+      <p id="terminal-policy">
+        Manual input only. Not sandboxed. Programs can outlive this window.
+      </p>
+      <p id="terminal-project"></p>
+    </header>
+    <main id="terminal-output" aria-label="Terminal output"></main>
+    <footer>
+      <label id="terminal-label" for="terminal-keyboard">Type here to send keys to the shell</label>
+      <textarea
+        id="terminal-keyboard"
+        rows="1"
+        wrap="off"
+        spellcheck="false"
+        autocomplete="off"
+        autocapitalize="off"
+        aria-describedby="terminal-key-help terminal-ime"
+      ></textarea>
+      <p id="terminal-key-help">Press Shift+Tab to move out of the keyboard field.</p>
+      <p id="terminal-ime">
+        Input methods that compose characters (IME) and paste are not supported.
+      </p>
+      <p id="terminal-state" role="status" aria-live="polite">Connecting to the local shell...</p>
+    </footer>
+  </body>
+</html>

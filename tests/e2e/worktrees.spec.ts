@@ -3,7 +3,7 @@ import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { createRun } from './support.ts'
+import { createRun, expectTerminalUnavailable } from './support.ts'
 
 async function openPanel(page: Page, title: 'Projects' | 'Worktrees') {
   const target = page.getByTestId(`panel-${title.toLowerCase()}`)
@@ -94,6 +94,7 @@ test('reviews two separate local staged worktrees and retains attachments withou
     }))
 
     const first = await run.launch()
+    await expectTerminalUnavailable(first.page)
     const firstProjects = await openPanel(first.page, 'Projects')
     await chooseFolder(first.app, main)
     await firstProjects.getByRole('button', { name: 'Add project…' }).first().click()
