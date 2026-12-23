@@ -454,7 +454,12 @@
     },
     "projectLayout": {
       "label": "Workbench project",
-      "shared": "Shared workbench"
+      "shared": "Shared workbench",
+      "switchTitle": "Switch workbench?",
+      "switchDescription": "Switching to {{name}} discards local edits and review drafts in this workbench, including unsent confirmations. A review already submitted may still finish.",
+      "stay": "Stay here",
+      "discard": "Discard and switch",
+      "switchChanged": "The workbench was not changed. Check the connection and your latest edits before trying again."
     },
     "statusBar": {
       "label": "Workbench status",
