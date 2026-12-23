@@ -18,6 +18,24 @@ const desktopMain = fileURLToPath(new URL('../../apps/desktop/out/main/index.js'
 // The status bar says what state the connection is in; no text is compared, as it is translated.
 export const CONNECTED = '[data-testid="connection-status"][data-status="open"]'
 
+export async function expectTerminalUnavailable(page: Page): Promise<void> {
+  const tools = page.getByRole('navigation', { name: 'Workbench tools' })
+  await expect(tools.getByRole('button', { name: 'Projects', exact: true })).toBeVisible()
+  await expect(tools.getByRole('button', { name: /terminal/i })).toHaveCount(0)
+  expect(
+    await page.evaluate(() => {
+      const bridge: unknown = Reflect.get(globalThis, 'braskit')
+      return (
+        bridge !== null &&
+        typeof bridge === 'object' &&
+        'connection' in bridge &&
+        typeof bridge.connection === 'function' &&
+        !('terminal' in bridge)
+      )
+    }),
+  ).toBe(true)
+}
+
 // A profile of its own also keeps the single-instance lock apart from a running Braskit.
 export function launchDesktop(home: string, userData: string): Promise<ElectronApplication> {
   return electron.launch({

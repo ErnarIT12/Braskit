@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { _electron, expect, test } from '@playwright/test'
 import { launchAgentFixture } from './agent-server.ts'
 import { registerPackagedReviewBatchSmoke } from './packaged-review-batch.ts'
-import { CONNECTED, launchDesktop } from './support.ts'
+import { CONNECTED, expectTerminalUnavailable, launchDesktop } from './support.ts'
 
 function launchPackaged(staged: string, fresh: string, home: string, profile: string) {
   const env = Object.fromEntries(
@@ -51,6 +51,7 @@ test('staged Windows desktop opens a Git project and the Agent panel with its bu
     const page = await app.firstWindow()
     await expect(page.locator(CONNECTED)).toBeVisible({ timeout: 25_000 })
     await expect(page).toHaveURL('braskit://app/index.html')
+    await expectTerminalUnavailable(page)
     const problems: string[] = []
     page.on('pageerror', (error) => problems.push(error.message))
     await app.evaluate(({ dialog }, selected) => {
