@@ -122,11 +122,12 @@
     },
     "localFile": {
       "title": "Local file",
-      "disclosure": "Open up to 6 text files from this device (128 KiB total). Drafts stay in this panel. They are never saved or sent, and are cleared if the panel closes, moves to another window, the workspace changes, or the connection restarts.",
+      "disclosure": "Open up to 6 text files from this device (128 KiB total). No autosave or agent access. Download a copy to keep a draft. Closing this panel, moving it to another window, switching workspaces, or reconnecting clears the open drafts.",
       "choose": "Choose local text files",
       "loading": "Reading selected files…",
       "draft": "Local draft",
       "compare": "Compare draft",
+      "download": "Download draft copy (.txt)",
       "reset": "Reset draft",
       "clear": "Clear file",
       "noChanges": "No line changes. The original file was not changed.",
@@ -138,6 +139,7 @@
       "error": {
         "unsupported": "Could not read the selected file as UTF‑8 text.",
         "tooLarge": "Choose a UTF‑8 text file up to 64 KiB, 20,000 characters and 400 lines.",
+        "downloadFailed": "Could not start the download. Your draft is still open.",
         "draftLimit": "The draft is limited to 20,000 characters and 400 lines of text.",
         "batchLimit": "Open up to 6 files totalling 128 KiB. Close a file or choose fewer files; nothing was added."
       }
