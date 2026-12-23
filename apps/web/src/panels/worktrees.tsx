@@ -1,78 +1,69 @@
-import { RpcCallError } from '@braskit/client-core'
-import {
-  attachWorktree,
-  projectsTopic,
-  readStagedWorktreeDiff,
-  worktreeSupport,
-  worktreesTopic,
-} from '@braskit/contracts'
+import { attachWorktree, projectsTopic, worktreesTopic } from '@braskit/contracts'
 import { Button } from '@braskit/ui'
-import { definePanel } from '@braskit/workbench'
+import { definePanel, type PanelHostApi } from '@braskit/workbench'
 import { GitBranchIcon } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useStore } from 'zustand'
 import { useBridge, useConnection, useSession, useWorkbenchProject } from '../providers.tsx'
+import { textareaDisplayValue } from '../review-handoff/model.ts'
+import { useReviewHandoffPreview } from '../review-handoff/preview.tsx'
+import { errorKey, useStagedSnapshot, type WorktreeError } from './use-staged-snapshot.ts'
 
-type WorktreeError = 'unavailable' | 'invalid' | 'already' | 'diffUnavailable'
-
-function errorKey(error: unknown): WorktreeError {
-  if (error instanceof RpcCallError && error.data && typeof error.data === 'object') {
-    const { data } = error
-    if ('reason' in data) {
-      if (data.reason === 'already_attached') return 'already'
-      if (data.reason === 'diff_unavailable') return 'diffUnavailable'
-      if (data.reason === 'git_unavailable') return 'unavailable'
-    }
-  }
-  return 'invalid'
-}
-
-function Worktrees() {
+function Worktrees({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
   const client = useSession()
   const connection = useConnection()
   const bridge = useBridge()
   const projects = useStore(client.collection(projectsTopic))
   const worktrees = useStore(client.collection(worktreesTopic))
-  const [support, setSupport] = useState<boolean | null>(null)
   const workbenchProject = useWorkbenchProject()
   const [selectedProjectId, setProjectId] = useState('')
   const projectId = workbenchProject ?? selectedProjectId
   const [worktreeId, setWorktreeId] = useState('')
-  const [diff, setDiff] = useState<{ id: string; text: string } | null>(null)
   const [error, setError] = useState<WorktreeError | null>(null)
-  const [pending, setPending] = useState(false)
+  const [attaching, setAttaching] = useState(false)
   const busy = useRef(false)
+  const root = useRef<HTMLElement>(null)
+  const draftRef = useRef<HTMLTextAreaElement>(null)
+  const draftId = useId()
+  const location = api.windowLocation
+  const staged = useStagedSnapshot({
+    client,
+    root,
+    location,
+    projectId,
+    worktreeId,
+    scope: workbenchProject,
+  })
+  const { support, snapshot } = staged
+  const pending = attaching || staged.pending
+  const handoff = useReviewHandoffPreview({
+    location,
+    draftRef,
+    source: snapshot,
+    sourceLive: () => snapshot !== null && staged.permits(snapshot) && !busy.current,
+    origin: 'worktrees',
+  })
   const connected = connection.status === 'open'
-  const canWrite = connected && connection.session.scopes.includes('write')
+  const canWrite =
+    connected &&
+    connection.session.scopes.includes('write') &&
+    connection.session.scopes.includes('read')
   const parent = projects.byId[projectId]
   const chosen = worktrees.byId[worktreeId]
   const ready =
     support === true && canWrite && projects.status === 'ready' && worktrees.status === 'ready'
   const parentReady = parent?.inspection.status === 'ok' && parent.inspection.isGitRepo
-
-  useEffect(() => {
-    if (!connected) return
-    let active = true
-    void client.rpc.call(worktreeSupport, {}).then(
-      ({ available }) => {
-        if (active) setSupport(available)
-      },
-      () => {
-        if (active) setSupport(false)
-      },
-    )
-    return () => {
-      active = false
-    }
-  }, [client, connected])
+  const shownError = error ?? staged.error
 
   async function request(operation: () => Promise<void>) {
-    if (!ready || !parentReady || busy.current) return
+    if (!ready || !parentReady || busy.current || staged.inFlight()) return
+    handoff.retire()
+    staged.clear()
     busy.current = true
-    setPending(true)
+    setAttaching(true)
     setError(null)
     try {
       await operation()
@@ -80,7 +71,7 @@ function Worktrees() {
       setError(errorKey(cause))
     } finally {
       busy.current = false
-      setPending(false)
+      setAttaching(false)
     }
   }
 
@@ -90,23 +81,20 @@ function Worktrees() {
       const path = await bridge.dialog.pickFolder()
       if (path === null) return
       const { worktreeId: attached } = await client.dispatch(attachWorktree, { projectId, path })
-      setDiff(null)
       setWorktreeId(attached)
     })
   }
 
-  function refresh() {
-    if (!chosen || chosen.projectId !== projectId) return
-    void request(async () => {
-      // Remove any prior display if verification now fails; never show it as current.
-      setDiff(null)
-      const { text } = await client.rpc.call(readStagedWorktreeDiff, { worktreeId })
-      setDiff({ id: worktreeId, text })
-    })
+  function refresh(button: HTMLButtonElement) {
+    if (!ready || !parentReady || !chosen || chosen.projectId !== projectId || busy.current) return
+    handoff.retire()
+    setError(null)
+    void staged.refresh(button)
   }
 
   return (
     <section
+      ref={root}
       className="flex h-full min-h-0 flex-col gap-3 overflow-auto p-4 text-sm"
       data-testid="panel-worktrees"
     >
@@ -130,7 +118,8 @@ function Worktrees() {
               onChange={(event) => {
                 setProjectId(event.target.value)
                 setWorktreeId('')
-                setDiff(null)
+                handoff.retire()
+                staged.clear()
                 setError(null)
               }}
             >
@@ -163,7 +152,8 @@ function Worktrees() {
               disabled={pending || !ready || !parentReady}
               onChange={(event) => {
                 setWorktreeId(event.target.value)
-                setDiff(null)
+                handoff.retire()
+                staged.clear()
                 setError(null)
               }}
             >
@@ -184,28 +174,42 @@ function Worktrees() {
             <Button
               variant="secondary"
               disabled={!ready || !parentReady || chosen?.projectId !== projectId || pending}
-              onClick={refresh}
+              onClick={(event) => refresh(event.currentTarget)}
             >
               {t('panel.worktrees.refresh')}
             </Button>
           </div>
           {pending && <p role="status">{t('panel.projects.loading')}</p>}
-          {error && (
+          {shownError && (
             <p role="alert" className="text-error">
-              {t(`panel.worktrees.${error}`)}
+              {t(`panel.worktrees.${shownError}`)}
             </p>
           )}
-          {diff?.id === worktreeId &&
-            (diff.text === '' ? (
-              <p role="status">{t('panel.worktrees.empty')}</p>
-            ) : (
-              <pre
-                className="overflow-auto whitespace-pre-wrap break-all rounded-(--bk-radius) border border-border bg-surface p-3"
-                data-testid="worktree-diff"
-              >
-                {diff.text}
-              </pre>
-            ))}
+          {snapshot && (
+            <>
+              <p className="text-muted">{t('panel.worktrees.snapshot')}</p>
+              {snapshot.draft === '' ? (
+                <p role="status">{t('panel.worktrees.empty')}</p>
+              ) : (
+                <>
+                  <label htmlFor={draftId}>{t('panel.worktrees.snapshotText')}</label>
+                  <textarea
+                    id={draftId}
+                    ref={draftRef}
+                    data-testid="worktree-diff"
+                    value={textareaDisplayValue(snapshot.draft)}
+                    readOnly
+                    rows={12}
+                    spellCheck={false}
+                    onSelect={handoff.selectionChanged}
+                    className="min-w-0 resize-y rounded-(--bk-radius) border border-border bg-surface p-2 font-mono"
+                  />
+                  {workbenchProject !== null && location?.isPoppedOut() === false && handoff.action}
+                </>
+              )}
+            </>
+          )}
+          {handoff.details}
         </>
       )}
     </section>
