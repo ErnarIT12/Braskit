@@ -195,6 +195,24 @@
       "cap": "Only the first three pages are shown. Narrow the status filter for a different set.",
       "previous": "Previous page",
       "next": "Next page",
+      "shortlist": {
+        "title": "Shortlist",
+        "count": "{{selected}} / {{max}} selected",
+        "hint": "Temporary: cleared on repository, project, or connection change, or when this panel is detached or closed. Status is captured when added, not live. This is not a GitHub project board.",
+        "empty": "Add issues or pull requests from a loaded page.",
+        "kind": {
+          "issues": "Issue",
+          "pulls": "Pull request"
+        },
+        "add": "Add",
+        "added": "Added",
+        "addItem": "Add {{kind}} #{{number}} to shortlist",
+        "addedItem": "{{kind}} #{{number}} already in shortlist",
+        "snapshotState": "State when added: {{state}}",
+        "remove": "Remove",
+        "removeItem": "Remove {{kind}} {{reference}} from shortlist",
+        "clear": "Clear shortlist"
+      },
       "consent": {
         "title": "Allow anonymous reads from this public GitHub repository?",
         "detail": "This window can read issues and pull requests for this repository until cleared or closed. At most 12 pages can be loaded per window. No sign-in is used.",
