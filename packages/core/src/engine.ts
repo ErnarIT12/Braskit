@@ -57,8 +57,11 @@ export function createEventCore(options: {
         active = undefined
       }
     })
-    if (batch.events.length) {
-      batch.position = storage.position()
+    // The transaction has committed. Do not make listener delivery depend on another
+    // database read: this batch already contains the exact appended positions in order.
+    const last = batch.events.at(-1)
+    if (last) {
+      batch.position = last.position
       for (const listener of listeners) {
         try {
           listener(batch)
@@ -91,7 +94,14 @@ export function createEventCore(options: {
     const now = clock.now(),
       meta = { commandId: id, type, receivedAt: now }
     return transact((batch) => {
-      const decision = spec.decide(parsed.data, { read: storage, now, newId, actor, commandId: id })
+      const decision = spec.decide(parsed.data, {
+        read: storage,
+        now,
+        newId,
+        actor,
+        commandId: id,
+        countAcceptedReceipts: storage.countAcceptedReceipts,
+      })
       if (decision.kind === 'reject') {
         const { code, message } = decision
         storage.saveReceipt({ ...meta, outcome: 'rejected', code, message })

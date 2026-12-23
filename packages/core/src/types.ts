@@ -65,6 +65,7 @@ export type DecideContext = {
   newId(): string
   actor: Actor
   commandId: string
+  countAcceptedReceipts(type: string, limit: number): number
 }
 export type CommandSpec = {
   payload: z.ZodType

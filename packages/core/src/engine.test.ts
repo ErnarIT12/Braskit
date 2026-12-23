@@ -108,6 +108,54 @@ test('publishes committed changes and isolates listener errors', () => {
   run('ok', 'count', 'two')
   expect(listener).toHaveBeenCalledOnce()
 })
+test('uses committed event positions without another storage read', () => {
+  const { core, run, storage } = setup()
+  const originalTransaction = storage.transaction
+  const originalPosition = storage.position
+  let inTransaction = false
+  storage.transaction = (operation) =>
+    originalTransaction(() => {
+      inTransaction = true
+      try {
+        return operation()
+      } finally {
+        inTransaction = false
+      }
+    })
+  storage.position = () => {
+    if (!inTransaction) throw Error('Unavailable outside the transaction')
+    return originalPosition()
+  }
+  const published: Array<{ position: number; events: number[] }> = []
+  core.onCommit(({ position, events }) => {
+    published.push({ position, events: events.map((event) => event.position) })
+  })
+  expect(run('ok')).toMatchObject({ status: 'accepted', position: 2 })
+  expect(run('throw')).toMatchObject({ status: 'accepted', position: 2, duplicate: true })
+  expect(run('empty', 'count', 'empty')).toMatchObject({ status: 'accepted', position: 2 })
+  expect(run('reject', 'count', 'reject')).toMatchObject({ status: 'rejected' })
+  expect(() => run('invalid', 'count', 'rollback')).toThrow()
+  expect(storage.findReceipt('rollback')).toBeNull()
+  expect(published).toEqual([{ position: 2, events: [1, 2] }])
+
+  storage.enqueueEffects([{ lane: 'a', type: 'work', payload: null }], { now: 10 })
+  const [effect] = storage.claimEffects({ now: 10, limit: 1 })
+  if (!effect) throw Error('Missing synthetic effect')
+  core.settleEffect({
+    effectId: effect.id,
+    outcome: 'done',
+    commands: [
+      { type: 'count', payload: 'ok' },
+      { type: 'count', payload: 'empty' },
+      { type: 'count', payload: 'ok' },
+    ],
+  })
+  expect(published).toEqual([
+    { position: 2, events: [1, 2] },
+    { position: 6, events: [3, 4, 5, 6] },
+  ])
+})
+
 test('logs rejected effect commands and still settles the effect', () => {
   const { core, storage, logger } = setup()
   storage.enqueueEffects([{ lane: 'a', type: 'work', payload: null }], { now: 10 })

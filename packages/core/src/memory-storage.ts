@@ -106,6 +106,14 @@ export function createMemoryStorage(): CoreStorage {
       receipts.set(r.commandId, copy(r))
     },
     findReceipt: (id) => copy(receipts.get(id) ?? null),
+    countAcceptedReceipts(type, limit) {
+      if (!Number.isSafeInteger(limit) || limit < 1) throw Error('Invalid receipt count limit')
+      let count = 0
+      for (const receipt of receipts.values()) {
+        if (receipt.type === type && receipt.outcome === 'accepted' && ++count === limit) break
+      }
+      return count
+    },
     enqueueEffects(effects, { now }) {
       for (const effect of effects) {
         const id = rows.size + 1
