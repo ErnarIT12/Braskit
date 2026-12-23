@@ -18,6 +18,7 @@ import {
   reviewComparisonFits as textFits,
   type ReviewDiffLine as TextDiffLine,
 } from '../agent/compare-review.ts'
+import { requestDraftDownload } from './download-draft.ts'
 import { readLocalBatch, type LocalFileBatch } from './read-text.ts'
 
 type LocalFile = { id: number; name: string; size: number; original: string; draft: string }
@@ -26,7 +27,14 @@ type State = {
   files: readonly LocalFile[]
   index: number
   diff: readonly TextDiffLine[] | null
-  status: 'idle' | 'loading' | 'unsupported' | 'tooLarge' | 'draftLimit' | 'batchLimit'
+  status:
+    | 'idle'
+    | 'loading'
+    | 'unsupported'
+    | 'tooLarge'
+    | 'draftLimit'
+    | 'batchLimit'
+    | 'downloadFailed'
 }
 
 /** A selected filename is display data, not a path or a workbench title. */
@@ -48,6 +56,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const draftRef = useRef<HTMLTextAreaElement>(null)
   const focusAfterClose = useRef<number | null>(null)
   const nextFileId = useRef(0)
+  const downloadable = useRef<LocalFile | null>(null)
   const picker = useRef<object | null>(null)
   const inputId = useId()
   const switchId = useId()
@@ -64,6 +73,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     read?.cancel()
   }, [])
   const clear = useCallback(() => {
+    downloadable.current = null
     picker.current = null
     focusAfterClose.current = null
     cancel()
@@ -97,6 +107,13 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     return () => input.removeEventListener('cancel', resetPicker)
   }, [available, owner])
 
+  useLayoutEffect(() => {
+    downloadable.current = loading ? null : file
+    return () => {
+      downloadable.current = null
+    }
+  })
+
   const fileId = file?.id
   useLayoutEffect(() => {
     const target = focusAfterClose.current
@@ -122,6 +139,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
       return
     }
     cancel()
+    downloadable.current = null
     const files = view?.files ?? []
     const index = view?.index ?? 0
     const read = readLocalBatch(chosen, {
@@ -173,6 +191,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
       setState({ ...view, diff: null, status: 'draftLimit' })
       return
     }
+    downloadable.current = null
     setState({
       ...view,
       files: view.files.map((f, i) => (i === view.index ? { ...f, draft } : f)),
@@ -181,8 +200,26 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     })
   }
 
+  function download(button: HTMLButtonElement): void {
+    if (
+      !view ||
+      !file ||
+      downloadable.current !== file ||
+      active.current ||
+      !button.isConnected ||
+      button.ownerDocument.defaultView !== window ||
+      !location ||
+      location.isPoppedOut() ||
+      connection !== session.connection.getState()
+    )
+      return
+    if (!requestDraftDownload(file.draft)) setState({ ...view, status: 'downloadFailed' })
+    else if (view.status === 'downloadFailed') setState({ ...view, status: 'idle' })
+  }
+
   function closeFile(): void {
     if (!view || !file || loading) return
+    downloadable.current = null
     const files = view.files.filter((_, i) => i !== view.index)
     if (!files.length) {
       clear()
@@ -243,8 +280,10 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                     className="max-w-full rounded-(--bk-radius) border border-border bg-bg p-1 text-fg"
                     onChange={(event) => {
                       const next = event.currentTarget.selectedIndex
-                      if (view.files[next])
+                      if (view.files[next] && view.index !== next) {
+                        downloadable.current = null
                         setState({ ...view, index: next, diff: null, status: 'idle' })
+                      }
                     }}
                   >
                     {view.files.map((f, i) => (
@@ -293,6 +332,14 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                     }
                   >
                     {t('panel.localFile.compare')}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={(event) => download(event.currentTarget)}
+                  >
+                    {t('panel.localFile.download')}
                   </Button>
                   <Button
                     type="button"
