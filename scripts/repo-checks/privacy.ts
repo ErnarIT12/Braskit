@@ -86,6 +86,14 @@ function requireSmallFile(path: string, maxSize: number): void {
   requireScan(stat.isFile() && stat.size <= maxSize)
 }
 
+function hasAsciiControl(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
 function readPointer(path: string): string {
   requireSmallFile(path, POINTER_LIMIT)
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
@@ -96,7 +104,7 @@ function readPointer(path: string): string {
     const count = readSync(fd, bytes, 0, bytes.length, null)
     requireScan(count === info.size && count <= POINTER_LIMIT)
     const text = decoder.decode(bytes.subarray(0, count))
-    requireScan(text.endsWith('\n') && !/[\x00-\x1f\x7f]/.test(text.slice(0, -1)))
+    requireScan(text.endsWith('\n') && !hasAsciiControl(text.slice(0, -1)))
     return text.slice(0, -1)
   } finally {
     closeSync(fd)
@@ -322,7 +330,7 @@ export function scanPrivacy(root: string, base?: string): Counts {
   for (let i = 0; i < records.length; i += 2) {
     const match = RAW.exec(records[i] ?? '')
     const path = records[i + 1]
-    requireScan(match && path && !/[\x00-\x1f\x7f]/.test(path))
+    requireScan(match && path && !hasAsciiControl(path))
     const [, oldMode = '', newMode = '', oldId = '', newId = '', status] = match
     requireScan(HEX.test(oldId) && HEX.test(newId) && oldId.length === newId.length)
     if (status === 'A') checkLine(path, counts)
