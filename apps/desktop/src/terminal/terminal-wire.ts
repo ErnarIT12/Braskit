@@ -1,0 +1,7 @@
+export const terminalScheme = 'braskit-terminal'
+export const terminalOrigin = 'braskit-terminal://app'
+export const terminalPage = 'braskit-terminal://app/index.html'
+export const terminalPortChannel = 'braskit-terminal:bind-port'
+export const terminalRequestChannel = 'braskit:request-terminal-window'
+export const terminalPackagedArg = '--braskit-linux-manual-terminal'
+export const terminalDocumentChannel = 'braskit:terminal-document'
