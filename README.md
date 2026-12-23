@@ -2,26 +2,36 @@
 
 # Braskit
 
-An experimental desktop workbench with a separate, customizable layout for each project. [Russian](README.ru.md)
+Braskit is a desktop workbench for local Git projects. Keep a separate layout for each project, review text and staged changes, and sketch ideas alongside your work.
+
+[Russian](README.ru.md) · [User guide](docs/user/README.md)
 
 ## What works today
 
-- **Project workbenches.** Open a local project, arrange panels as tabs or splits, and save the layout. Theme, density, keyboard shortcuts, and layout presets are shared across projects.
-- **Text review.** The optional OpenAI Review panel keeps review conversations and lets you compare a saved reply with text you paste. It sends submitted text to the OpenAI API. It cannot run commands, read project files, or edit code. API billing is separate from a ChatGPT subscription.
-- **Staged changes on Linux.** Attach an existing Git worktree and inspect its staged diff without writing to it. This feature is unavailable on Windows.
+- **Project workbenches.** Open tools from the toolbar and arrange them as tabs or splits. Each project keeps its own layout. Theme, density, language, keyboard shortcuts, and saved layout presets are shared.
+- **Review chat.** Optional OpenAI Review sends text only on explicit submission. It does not read project files, run commands, or edit code. Compare a saved reply with text you paste. Settings shows whether the server is configured, not whether your API account is authenticated.
+- **Review activity.** Filter sessions and see recent events. In the shared workbench, opt in to a read-only status summary across projects. When the selected session's latest turn succeeded, you can check its measured input and output tokens if reported. These counts are not costs, subscription usage, or session totals.
+- **Local file drafts.** Choose one local text file, edit a temporary draft, and compare it with the original. Braskit does not write to the file or send it to an agent.
+- **Sketch board.** Draw locally with undo and redo. Select a rectangle on a built-in sample or an explicitly chosen PNG. Braskit does not capture a live browser, export the region, or send it to an agent.
+- **Public GitHub.** After you approve a repository in the packaged desktop app, browse a limited set of its public issues and pull requests without signing in. No private repositories, writes, or project boards.
+- **Staged worktree diffs.** On supported Linux setups, inspect the staged changes of an existing linked Git worktree without modifying it. This preview is unavailable on Windows and macOS.
+
+This build does not run background coding agents or coordinate multiple agents.
 
 ## Run from source
 
-Use Node.js 26.13.0, pnpm 12.23.0, and Git 2.56 or later. In a POSIX-compatible shell, run from the repository root:
+Use the Node.js version in [`.node-version`](.node-version) (26.13.0), pnpm 12.23.0, and Git 2.56 or later. From the repository root in a POSIX-compatible shell:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-On Windows x64, follow [the staging guide](docs/operations/windows-stage.md) to build and launch the portable desktop layout. It is not a signed installer or a public release.
+On Windows x64, follow the [staging guide](docs/operations/windows-stage.md) to build and run the unpacked desktop app. The GitHub panel is only available in the packaged desktop app, not in `pnpm dev` or the web client.
 
-To enable optional text review, set `BRASKIT_REVIEW_API_KEY` and `BRASKIT_REVIEW_MODEL` in your environment before launching Braskit. The workbench itself does not need a key. Never commit a key or include it in a bug report.
+CI smoke-tests the staged Windows x64 app and the Linux worktree preview. It does not verify a native macOS build, a signed installer, or a public release.
+
+No API key is needed to use the workbench. To enable Review, set `BRASKIT_REVIEW_API_KEY` and `BRASKIT_REVIEW_MODEL` in the server's environment before launch, then check **Settings → Connections**. OpenAI API billing is separate from a ChatGPT subscription. See [provider setup and data handling](docs/operations/server.md#optional-openai-review).
 
 ## Checks
 
@@ -31,8 +41,8 @@ pnpm --filter @braskit/e2e exec install-electron
 pnpm test:e2e
 ```
 
-Electron end-to-end tests require a graphical session. On headless Linux, run `xvfb-run -a pnpm test:e2e`.
+Electron end-to-end tests require a graphical session. On headless Linux, use `xvfb-run -a pnpm test:e2e`.
 
-[User guide](docs/user/README.md) · [Contributing](CONTRIBUTING.md) · [Operations](docs/operations/README.md) · [Internals](docs/internals/README.md) · [Security](SECURITY.md)
+[Contributing](CONTRIBUTING.md) · [Operations](docs/operations/README.md) · [Internals](docs/internals/README.md) · [Security](SECURITY.md)
 
-The code is [MIT licensed](LICENSE). The [trademark policy](TRADEMARK.md) covers the project name and logo.
+Braskit is [MIT licensed](LICENSE). The [trademark policy](TRADEMARK.md) covers the name and logo.
