@@ -85,6 +85,55 @@ test('staged Windows desktop opens a Git project and the Agent panel with its bu
     await expect(connections.getByRole('status')).toHaveText('Not configured on this server')
     await settings.getByRole('radio', { name: 'Compact' }).check()
     await expect(settings.getByRole('radio', { name: 'Compact' })).toBeChecked()
+    const reviewState = page
+      .getByRole('contentinfo', { name: 'Workbench status' })
+      .getByRole('button', { name: /Open connection settings/ })
+    await expect(reviewState).toContainText('Not configured on this server')
+    await tools.getByRole('button', { name: 'Review chat' }).click()
+    await reviewState.focus()
+    await page.keyboard.press('Enter')
+    await expect(settings.getByRole('heading', { name: 'Connections' })).toBeFocused()
+    await expect(page.locator('.dv-tab').filter({ hasText: 'Settings' })).toHaveCount(1)
+    // Real Chromium reflow at 200%: the footer must wrap rather than hide the shortcut.
+    const cssWidth = async () => {
+      const box = await page.locator('html').boundingBox()
+      if (!box) throw new Error('No document layout')
+      return box.width
+    }
+    const width = await cssWidth()
+    const zoom = await app.evaluate(({ BrowserWindow }) => {
+      const view = BrowserWindow.getAllWindows()[0]!.webContents
+      const initial = view.getZoomFactor()
+      view.setZoomFactor(initial * 2)
+      return initial
+    })
+    try {
+      await expect.poll(cssWidth).toBeLessThan(width * 0.6)
+      await expect
+        .poll(async () => {
+          const footer = await page
+            .getByRole('contentinfo', { name: 'Workbench status' })
+            .boundingBox()
+          const button = await reviewState.boundingBox()
+          return (
+            !!footer &&
+            !!button &&
+            button.width > 0 &&
+            button.height > 0 &&
+            button.x >= footer.x - 1 &&
+            button.x + button.width <= footer.x + footer.width + 1 &&
+            button.y >= footer.y - 1 &&
+            button.y + button.height <= footer.y + footer.height + 1
+          )
+        })
+        .toBe(true)
+    } finally {
+      await app.evaluate(
+        ({ BrowserWindow }, initial) =>
+          BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(initial),
+        zoom,
+      )
+    }
     await expect(page.locator('html')).toHaveAttribute('data-density', 'compact')
     await tools.getByRole('button', { name: 'Sketch board' }).click()
     await expect(page.getByTestId('sketch-canvas')).toBeVisible()
