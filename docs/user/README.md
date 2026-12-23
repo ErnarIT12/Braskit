@@ -38,7 +38,7 @@ This is a list of files you picked, not a project directory. Braskit does not au
 
 ## Draw or mark a sample area
 
-Open **Sketch board** to draw with a pointer or keyboard. Strokes and undo history are kept in memory until the app closes.
+Open **Sketch board** and choose **Freehand**, **Rectangle** or **Arrow**. Drag on the board with the pointer, or use arrow keys and Enter to start and finish a mark. Esc cancels an unfinished mark. Drawing tools do not annotate the PNG or sample selection preview. Strokes and undo history are kept in memory until the app closes.
 
 Choose **Select a sample area**, then use the built-in sample or **Choose local PNG…**. The preview accepts still PNGs up to 8 MiB and 12 million pixels, with a maximum of 8,192 pixels per side. Mark two opposite corners with the pointer, or move with the arrow keys and press Enter at each corner. Choose **Preview selection** to see just the selected rectangle. For a PNG, the coordinates and size are measured in the original image; the thumbnail is at most 640 pixels on either side. **Back to selection** keeps the corners so you can adjust them. The image stays in the main window and is discarded when you return to drawing, change projects or connections, or detach the panel. Braskit does not capture a browser, save the crop, or attach it to a review.
 
