@@ -107,7 +107,7 @@ test('the footer only reads the provider result already shared with Settings', a
   render(
     <AppProviders session={session} i18n={createI18n('en')}>
       <StatusBar onOpenServer={() => {}} onOpenConnections={open} />
-      <Connections />
+      <Connections location={{ isPoppedOut: () => false, onChange: () => () => {} }} />
     </AppProviders>,
   )
   const footer = screen.getByRole('contentinfo', { name: 'Workbench status' })

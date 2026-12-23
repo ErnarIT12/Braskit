@@ -7,12 +7,14 @@ import {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
   type ReactElement,
   type ReactNode,
 } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { useStore } from 'zustand'
 import { createStore, type StoreApi } from 'zustand/vanilla'
+import { createReviewSendingControl } from './review-sending.ts'
 import type { createConnectionsShortcut } from './panels/settings/connections-shortcut.ts'
 import {
   observeReviewConfiguration,
@@ -27,6 +29,7 @@ export type ConnectionDiagnostics = { reconnects: number; lastReason: string | n
 type Context = {
   session: ClientSession
   bridge: BraskitBridge | undefined
+  sending: ReturnType<typeof createReviewSendingControl>
   diagnostics: StoreApi<ConnectionDiagnostics>
 }
 /** The session starts before the first render, so the first retries may already have happened. */
@@ -54,6 +57,7 @@ export function AppProviders(props: {
   children: ReactNode
 }): ReactElement {
   const { session, bridge } = props
+  const [sending] = useState(createReviewSendingControl)
   const connection = useStore(session.connection)
   const reviewGeneration = useMemo(() => ({}), [session, connection])
   const [report, setReport] = useState<{ generation: object; result: ReviewConfigurationResult }>()
@@ -75,11 +79,12 @@ export function AppProviders(props: {
     () => ({
       session,
       bridge,
+      sending,
       diagnostics: createStore<ConnectionDiagnostics>(() =>
         diagnosticsOf(session.connection.getState()),
       ),
     }),
-    [session, bridge],
+    [session, bridge, sending],
   )
   useEffect(() => {
     // A retry between the first render and this effect has not been seen by the subscription.
@@ -129,4 +134,10 @@ export function useReviewConfiguration(): ReviewConfiguration {
 
 export function useDiagnostics(): ConnectionDiagnostics {
   return useStore(useAppContext().diagnostics)
+}
+
+export function useReviewSending() {
+  const control = useAppContext().sending
+  const snapshot = useSyncExternalStore(control.subscribe, control.snapshot)
+  return { control, snapshot }
 }
