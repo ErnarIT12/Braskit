@@ -21,18 +21,16 @@ import {
   useSession,
   useWorkbenchProject,
 } from '../../providers.tsx'
-import { failureKey, type Failure } from './review-failure.ts'
+import { failureKey } from './review-failure.ts'
+import { useReviewFailures } from './use-review-failures.ts'
 import { useReviewSendOrigin } from '../../review-send-origin.ts'
 import { ReviewActivity } from './ReviewActivity.tsx'
 import { ReviewBatch } from './ReviewBatch.tsx'
-import {
-  canOpenReviewSession,
-  summarizeReviewProjects,
-  type ReviewSessionFilter,
-} from './review-activity.ts'
+import { canOpenReviewSession, type ReviewSessionFilter } from './review-activity.ts'
 import { Transcript } from './Transcript.tsx'
 import { ReviewDraftInput } from './ReviewDraftInput.tsx'
 import { useReviewDrafts } from './review-drafts.ts'
+import { useReviewBatchEditing, useReviewOverview } from './use-review-overview.ts'
 
 function AgentPanel({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
@@ -49,14 +47,13 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
   const [selectedProjectId, setProjectId] = useState('')
   const projectId = workbenchProject ?? selectedProjectId
   const [sessionId, setSessionId] = useState('')
-  const [failures, setFailures] = useState<{
-    project: symbol
-    bySession: ReadonlyMap<string, Failure>
-  } | null>(null)
-  const [batchEditing, setBatchEditing] = useState(false)
+  const {
+    editing: batchEditing,
+    held: batchHeld,
+    report: reportBatchEditing,
+  } = useReviewBatchEditing()
   const [pending, setPending] = useState(false)
   const [activityExpanded, setActivityExpanded] = useState(false)
-  const [overviewOwner, setOverviewOwner] = useState<object | null>(null)
   const [activityFilter, setActivityFilter] = useState<{
     filter: ReviewSessionFilter
     projectId: string
@@ -64,12 +61,11 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
   } | null>(null)
   const [retrying, setRetrying] = useState<string | null>(null)
   const [retried, setRetried] = useState<Record<string, string>>({})
+  const projectPicker = useRef<HTMLSelectElement>(null)
   const sessionPicker = useRef<HTMLSelectElement>(null)
   const sending = useRef(false)
   const panelRoot = useRef<HTMLDivElement>(null)
   const projectAuthority = useMemo(() => Symbol(), [client, projectId])
-  const failure =
-    failures?.project === projectAuthority ? failures.bySession.get(sessionId) : undefined
   const activeProject = useRef<symbol | null>(null)
   useLayoutEffect(() => {
     activeProject.current = projectAuthority
@@ -103,25 +99,42 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     busy: sending,
     sessions: sessionStore,
   })
+  const { failure, recordFailure, clearTransient } = useReviewFailures(
+    client,
+    projectAuthority,
+    projectId,
+    sessionId,
+    projects,
+    sessions,
+    sessionStore,
+  )
   const draft = drafts[key] ?? ''
   const unavailable = projects.status === 'error' || sessions.status === 'error'
-  const canViewOverview =
-    workbenchProject === null &&
-    linked &&
-    connection.status === 'open' &&
-    connection.session.scopes.includes('read')
-  const overviewAuthority = useMemo(() => ({}), [canViewOverview, client, connection, projectId])
-  const overviewActive = activityExpanded && canViewOverview && overviewOwner === overviewAuthority
-  const projectOverview = useMemo(
-    () =>
-      overviewActive
-        ? summarizeReviewProjects(
-            projects.ids.flatMap((id) => projects.byId[id] ?? []),
-            sessions.ids.flatMap((id) => sessions.byId[id] ?? []),
-          )
-        : null,
-    [overviewActive, projects.byId, projects.ids, sessions.byId, sessions.ids],
-  )
+  const overview = useReviewOverview({
+    client,
+    connection,
+    projectStore,
+    sessionStore,
+    projects,
+    sessions,
+    projectId,
+    shared: workbenchProject === null,
+    location: api.windowLocation,
+    root: panelRoot,
+    expanded: activityExpanded,
+    docked: !origin.outside,
+    permitsDock: origin.permits,
+    blocked: pending || batchEditing,
+    busy: () => sending.current || batchHeld.current,
+    focus: () => projectPicker.current?.focus(),
+    choose: (target) => {
+      retire()
+      setProjectId(target)
+      setActivityFilter(null)
+      setSessionId('')
+      if (target !== projectId) clearTransient()
+    },
+  })
   const ready =
     canWrite &&
     review === 'configured' &&
@@ -163,18 +176,6 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
       return latest.status === 'ready' && latest.byId[projectId]?.inspection.status === 'ok'
     }
     return { mounted, scoped, onConnection, canDispatch }
-  }
-
-  // A response belongs to the session that issued it, not whichever transcript is visible.
-  function recordFailure(target: string, next: Failure | null) {
-    setFailures((old) => {
-      const existing = old?.project === projectAuthority ? old.bySession : undefined
-      if ((existing?.get(target) ?? null) === next) return old
-      const bySession = new Map(existing)
-      if (next) bySession.set(target, next)
-      else bySession.delete(target)
-      return bySession.size ? { project: projectAuthority, bySession } : null
-    })
   }
 
   function chooseSession(target: string) {
@@ -275,7 +276,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     if (
       sending.current ||
       pending ||
-      batchEditing ||
+      batchHeld.current ||
       !canRead ||
       !actionOwner().onConnection() ||
       !canOpenReviewSession(projectStore.getState(), sessionStore.getState(), projectId, id)
@@ -306,29 +307,14 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
         rows={choices}
         sessionId={current?.id ?? null}
         events={events}
-        projectOverview={
-          canViewOverview
-            ? {
-                summary: projectOverview,
-                onToggle: () => {
-                  if (
-                    client.connection.getState() !== connection ||
-                    projectStore.getState().status !== 'ready' ||
-                    sessionStore.getState().status !== 'ready'
-                  )
-                    return
-                  setOverviewOwner((old) => (old === overviewAuthority ? null : overviewAuthority))
-                },
-              }
-            : undefined
-        }
+        projectOverview={overview.panel}
         batch={
-          project && !overviewActive ? (
+          project && !overview.active ? (
             <ReviewBatch
               key={project.id}
               projectId={project.id}
               location={api.windowLocation}
-              onEditingChange={setBatchEditing}
+              onEditingChange={reportBatchEditing}
               canRead={linked && canRead}
               canStart={linked && batchConfigured}
               maySendNow={() => actionOwner().canDispatch()}
@@ -352,7 +338,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
         onFilter={(filter) => setActivityFilter({ filter, projectId, connection })}
         onToggle={() => {
           retire()
-          setOverviewOwner(null)
+          overview.close()
           setActivityFilter(null)
           setActivityExpanded((open) => !open)
         }}
@@ -368,15 +354,12 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
         <select
           aria-label={t('panel.agent.project')}
           className="min-w-0 flex-1 rounded-(--bk-radius) border border-border bg-surface p-1"
+          ref={projectPicker}
           value={project ? projectId : ''}
-          disabled={workbenchProject !== null || pending || projects.status !== 'ready'}
-          onChange={(event) => {
-            retire()
-            setProjectId(event.target.value)
-            setActivityFilter(null)
-            setSessionId('')
-            setFailures(null)
-          }}
+          disabled={
+            workbenchProject !== null || pending || batchEditing || projects.status !== 'ready'
+          }
+          onChange={(event) => overview.chooseProject(event.target.value)}
         >
           <option value="">{t('panel.agent.project')}</option>
           {projects.ids.map((id) => {

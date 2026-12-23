@@ -88,6 +88,7 @@ function setup(
         activeTurnId: null,
         requested: { permissionMode: 'read-only', model: null, effort: null },
         queue: { count: 0, paused: false },
+        createdAt: NOW,
       } as AgentSession
       sessions.setState({ ids: [id], byId: { [id]: row } })
       return { position: 1, sessionId: id }
@@ -1114,6 +1115,431 @@ test('shows read-only project counts after opting into the shared overview', asy
   expect(screen.queryByRole('region', { name: overviewName })).toBeNull()
   expect(h.usageCall).not.toHaveBeenCalled()
   expect(h.subscribe).not.toHaveBeenCalled()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+function overviewFixture(location?: PanelWindowLocation) {
+  const h = setup(undefined, false, 'en', null, location)
+  const a = activityRow('11111111-0000-4000-8000-111111111111', first)
+  const b = activityRow('22222222-0000-4000-8000-222222222222', second)
+  act(() => h.sessions.setState({ ids: [a.id, b.id], byId: { [a.id]: a, [b.id]: b } }))
+  return {
+    ...h,
+    a,
+    b,
+    user: userEvent.setup(),
+    toggle: () => screen.getByRole('button', { name: 'Across projects' }),
+    inspect: (name: string) =>
+      screen.getByRole('button', { name: 'Inspect reviews: ' + name, exact: true }),
+    activity: () => screen.getByRole('button', { name: 'Review activity' }),
+    picker: () => screen.getByRole('combobox', { name: 'Session' }) as HTMLSelectElement,
+    open: (prefix: string) =>
+      screen.getByRole('button', { name: new RegExp('Open review session: Session ' + prefix) }),
+  }
+}
+
+test('inspect selects a project locally without opening any session or requesting pair history', async () => {
+  const h = overviewFixture()
+  await waitFor(() => expect(h.call).toHaveBeenCalledTimes(1))
+  await h.user.selectOptions(selection(), first)
+  fireEvent.change(task(), { target: { value: 'Alpha new draft' } })
+  await h.user.click(h.activity())
+  await h.user.click(h.open('11111111'))
+  fireEvent.change(task(), { target: { value: 'Alpha session draft' } })
+  expect(h.subscribe).toHaveBeenCalledTimes(1)
+  await h.user.click(h.toggle())
+  h.inspect('Beta').focus()
+  await h.user.keyboard('{Enter}')
+  expect((selection() as HTMLSelectElement).value).toBe(second)
+  expect(document.activeElement).toBe(selection())
+  expect(h.activity().getAttribute('aria-expanded')).toBe('true')
+  expect(h.toggle().getAttribute('aria-pressed')).toBe('false')
+  expect(h.picker().value).toBe('')
+  expect(h.subscribe).toHaveBeenCalledTimes(1)
+  expect(h.historyCall).not.toHaveBeenCalled()
+  expect(h.open('22222222')).toBeTruthy()
+  expect(screen.queryByText('Session 11111111')).toBeNull()
+  fireEvent.change(task(), { target: { value: 'Beta new draft' } })
+  await h.user.click(h.toggle())
+  await h.user.click(h.inspect('Alpha'))
+  expect(task().value).toBe('Alpha new draft')
+  await h.user.click(h.open('11111111'))
+  expect(task().value).toBe('Alpha session draft')
+  await h.user.click(h.toggle())
+  await h.user.click(h.inspect('Beta'))
+  expect(task().value).toBe('Beta new draft')
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.startBatch).not.toHaveBeenCalled()
+  expect(h.historyCall).not.toHaveBeenCalled()
+  expect(h.usageCall).not.toHaveBeenCalled()
+  expect(h.call).toHaveBeenCalledTimes(1)
+})
+
+test('duplicate names use exact project ids; remove-and-restore before paint retires the rendered row', async () => {
+  const h = overviewFixture()
+  const link = h.connection.getState()
+  if (link.status !== 'open') throw Error('Expected connected fixture')
+  act(() =>
+    h.connection.setState({ ...link, session: { ...link.session, scopes: ['read'] } }, true),
+  )
+  const rows = h.projects.getState()
+  act(() =>
+    h.projects.setState({
+      byId: { [first]: rows.byId[first]!, [second]: { ...rows.byId[second]!, name: 'Alpha' } },
+    }),
+  )
+  await h.user.click(h.activity())
+  await h.user.click(h.toggle())
+  const stale = h.inspect('Alpha (2 of 2)')
+  const snapshot = h.projects.getState()
+  act(() => {
+    h.projects.setState(
+      { ...snapshot, ids: [first], byId: { [first]: snapshot.byId[first]! } },
+      true,
+    )
+    h.projects.setState(snapshot, true)
+    expect(stale.isConnected).toBe(true)
+    stale.click()
+  })
+  expect((selection() as HTMLSelectElement).value).toBe('')
+  expect(h.toggle().getAttribute('aria-pressed')).toBe('true')
+  await h.user.click(h.inspect('Alpha (2 of 2)'))
+  expect((selection() as HTMLSelectElement).value).toBe(second)
+  expect(h.historyCall).not.toHaveBeenCalled()
+  expect(h.subscribe).not.toHaveBeenCalled()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('overview navigation retires a row on connection or dock round trips in the same React batch', async () => {
+  let outside = false
+  const listeners = new Set<(value: boolean) => void>()
+  const h = overviewFixture({
+    isPoppedOut: () => outside,
+    onChange(listener) {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+  })
+  function move(value: boolean) {
+    outside = value
+    for (const listener of listeners) listener(value)
+  }
+  await h.user.click(h.activity())
+  await h.user.click(h.toggle())
+  let stale = h.inspect('Beta')
+  const link = h.connection.getState()
+  act(() => {
+    h.connection.setState({ status: 'reconnecting', attempt: 1, retryAt: 0, reason: 'test' }, true)
+    h.connection.setState(link, true)
+    stale.click()
+  })
+  expect((selection() as HTMLSelectElement).value).toBe('')
+  expect(h.toggle().getAttribute('aria-pressed')).toBe('false')
+  await h.user.click(h.toggle())
+  stale = h.inspect('Beta')
+  act(() => {
+    move(true)
+    move(false)
+    stale.click()
+  })
+  expect((selection() as HTMLSelectElement).value).toBe('')
+  expect(h.toggle().getAttribute('aria-pressed')).toBe('false')
+  act(() => move(true))
+  expect(screen.queryByRole('button', { name: 'Across projects' })).toBeNull()
+  expect(h.subscribe).not.toHaveBeenCalled()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test.each(['existing', 'new'] as const)(
+  'an unconfirmed %s review keeps only the original composer warning through project navigation',
+  async (kind) => {
+    const h = overviewFixture()
+    await h.user.selectOptions(selection(), first)
+    await h.user.click(h.activity())
+    if (kind === 'existing') await h.user.click(h.open('11111111'))
+    const text = 'Unconfirmed original draft'
+    await h.user.type(task(), text)
+    const pending = Promise.withResolvers<never>()
+    h.dispatch.mockImplementationOnce(() => pending.promise)
+    await h.user.click(send())
+    await act(async () => pending.reject(new RpcCallError('timeout', 'Synthetic timeout')))
+    const warning = resources.en.translation.panel.agent.uncertain
+    expect(await screen.findByText(warning)).toBeTruthy()
+    expect(task().value).toBe(text)
+
+    await h.user.click(h.toggle())
+    await h.user.click(h.inspect('Beta'))
+    expect(h.picker().value).toBe('')
+    expect(task().value).toBe('')
+    expect(screen.queryByText(warning)).toBeNull()
+    await h.user.click(h.open('22222222'))
+    expect(task().value).toBe('')
+    expect(screen.queryByText(warning)).toBeNull()
+    await h.user.click(h.toggle())
+    await h.user.click(h.inspect('Alpha'))
+    expect(h.picker().value).toBe('')
+    if (kind === 'existing') {
+      expect(task().value).toBe('')
+      expect(screen.queryByText(warning)).toBeNull()
+      await h.user.click(h.open('11111111'))
+    } else {
+      expect(task().value).toBe(text)
+      expect(screen.getByText(warning)).toBeTruthy()
+      await h.user.click(h.open('11111111'))
+      expect(screen.queryByText(warning)).toBeNull()
+      expect(task().value).toBe('')
+      await h.user.selectOptions(h.picker(), '')
+    }
+    expect(screen.getByText(warning)).toBeTruthy()
+    expect(task().value).toBe(text)
+
+    // The ordinary project selector uses the same transition; it cannot erase the warning either.
+    await h.user.selectOptions(selection(), second)
+    expect(screen.queryByText(warning)).toBeNull()
+    await h.user.selectOptions(selection(), first)
+    if (kind === 'existing') await h.user.click(h.open('11111111'))
+    expect(screen.getByText(warning)).toBeTruthy()
+    expect(task().value).toBe(text)
+    expect(h.dispatch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        name: kind === 'existing' ? 'agent.message.send' : 'agent.session.create',
+      }),
+      kind === 'existing'
+        ? expect.objectContaining({ sessionId: h.a.id, text })
+        : expect.objectContaining({ projectId: first }),
+    )
+    expect(h.startBatch).not.toHaveBeenCalled()
+    expect(h.historyCall).not.toHaveBeenCalled()
+  },
+)
+
+test('an uncertainty marker follows durable registration and session identity, not a replacement row', async () => {
+  const h = overviewFixture()
+  await h.user.selectOptions(selection(), first)
+  await h.user.click(h.activity())
+  await h.user.click(h.open('11111111'))
+  await h.user.type(task(), 'original fixture draft')
+  h.dispatch.mockRejectedValueOnce(new RpcCallError('timeout', 'Synthetic timeout'))
+  await h.user.click(send())
+  const warning = resources.en.translation.panel.agent.uncertain
+  expect(await screen.findByText(warning)).toBeTruthy()
+  await h.user.selectOptions(selection(), second)
+  const originalProjects = h.projects.getState()
+  act(() => {
+    h.projects.setState(
+      { ...originalProjects, ids: [second], byId: { [second]: originalProjects.byId[second]! } },
+      true,
+    )
+    h.projects.setState(originalProjects, true)
+  })
+  const originalSessions = h.sessions.getState()
+  act(() => {
+    h.sessions.setState({ ...originalSessions, status: 'stale' }, true)
+    h.sessions.setState(originalSessions, true)
+  })
+  await h.user.selectOptions(selection(), first)
+  await h.user.click(h.open('11111111'))
+  expect(screen.getByText(warning)).toBeTruthy()
+  await h.user.selectOptions(selection(), second)
+  // Same UUID but a different creation stamp is not the original durable identity.
+  act(() =>
+    h.sessions.setState({
+      seq: originalSessions.seq + 1,
+      byId: {
+        ...originalSessions.byId,
+        [h.a.id]: { ...h.a, createdAt: '2026-12-10T10:00:00.000Z' },
+      },
+    }),
+  )
+  await h.user.selectOptions(selection(), first)
+  await h.user.click(h.open('11111111'))
+  expect(screen.queryByText(warning)).toBeNull()
+  expect(h.dispatch).toHaveBeenCalledTimes(1)
+})
+
+test('retry uncertainty with no draft survives an optimistic removal and unrelated authoritative delta', async () => {
+  const h = overviewFixture()
+  await h.user.selectOptions(selection(), first)
+  await h.user.click(h.activity())
+  await h.user.click(h.open('11111111'))
+  const failed: AgentItem = {
+    id,
+    kind: 'turn_end',
+    sessionId: h.a.id,
+    seq: 1,
+    createdAt: NOW,
+    parentToolCallItemId: null,
+    turnId: usageTurn,
+    outcome: 'failed',
+    durationMs: null,
+    usage: null,
+    costUsd: null,
+    error: { code: 'agent_failed', message: 'Agent turn failed.' },
+  }
+  act(() => h.events().delta({ upsert: [failed], remove: [] }))
+  const retry = () => screen.getByRole('button', { name: 'Retry failed task' }) as HTMLButtonElement
+  expect(retry().disabled).toBe(false)
+  expect(task().value).toBe('')
+  h.dispatch.mockRejectedValueOnce(new RpcCallError('timeout', 'Synthetic timeout'))
+  await h.user.click(retry())
+  const warning = resources.en.translation.panel.agent.uncertain
+  expect(await screen.findByText(warning)).toBeTruthy()
+  expect(task().value).toBe('')
+  expect(retry().disabled).toBe(true)
+  await h.user.click(h.toggle())
+  await h.user.click(h.inspect('Beta'))
+  expect(screen.queryByText(warning)).toBeNull()
+
+  // ProjectRow's optimistic removal layer remains applied to every unrelated delta.
+  const projects = h.projects.getState()
+  const missingProject = { ...projects, ids: [second], byId: { [second]: projects.byId[second]! } }
+  act(() => h.projects.setState(missingProject, true))
+  const changedBeta = { ...projects.byId[second]!, updatedAt: '2026-12-10T10:00:00.000Z' }
+  act(() =>
+    h.projects.setState(
+      { ...missingProject, seq: projects.seq + 1, byId: { [second]: changedBeta } },
+      true,
+    ),
+  )
+  act(() =>
+    h.projects.setState(
+      { ...projects, seq: projects.seq + 1, byId: { ...projects.byId, [second]: changedBeta } },
+      true,
+    ),
+  )
+  // A missing session can be transient for the same reason; no proof of permanent deletion.
+  const sessions = h.sessions.getState()
+  const missingSession = { ...sessions, ids: [h.b.id], byId: { [h.b.id]: h.b } }
+  act(() => h.sessions.setState(missingSession, true))
+  const changedSession = { ...h.b, updatedAt: '2026-12-10T10:00:00.000Z' }
+  act(() =>
+    h.sessions.setState(
+      { ...missingSession, seq: sessions.seq + 1, byId: { [h.b.id]: changedSession } },
+      true,
+    ),
+  )
+  act(() =>
+    h.sessions.setState(
+      { ...sessions, seq: sessions.seq + 1, byId: { ...sessions.byId, [h.b.id]: changedSession } },
+      true,
+    ),
+  )
+
+  await h.user.click(h.toggle())
+  await h.user.click(h.inspect('Alpha'))
+  expect(screen.queryByText(warning)).toBeNull()
+  await h.user.click(h.open('11111111'))
+  expect(screen.getByText(warning)).toBeTruthy()
+  expect(task().value).toBe('')
+  act(() => h.events().delta({ upsert: [failed], remove: [] }))
+  expect(retry().disabled).toBe(true)
+  await h.user.click(retry())
+  expect(h.dispatch).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ name: 'agent.turn.retry' }),
+    { sessionId: h.a.id, turnId: usageTurn },
+  )
+})
+
+test('an empty New Review still warns after an uncertain creation and registration rollback', async () => {
+  const h = overviewFixture()
+  await h.user.selectOptions(selection(), first)
+  await h.user.click(h.activity())
+  await h.user.type(task(), 'fixture')
+  h.dispatch.mockRejectedValueOnce(new RpcCallError('timeout', 'Synthetic timeout'))
+  await h.user.click(send())
+  const warning = resources.en.translation.panel.agent.uncertain
+  expect(await screen.findByText(warning)).toBeTruthy()
+  await h.user.clear(task())
+  expect(task().value).toBe('')
+  await h.user.click(h.toggle())
+  await h.user.click(h.inspect('Beta'))
+  const projects = h.projects.getState()
+  const missing = { ...projects, ids: [second], byId: { [second]: projects.byId[second]! } }
+  act(() => h.projects.setState(missing, true))
+  const changed = { ...projects.byId[second]!, updatedAt: '2026-12-10T10:00:00.000Z' }
+  act(() =>
+    h.projects.setState({ ...missing, seq: projects.seq + 1, byId: { [second]: changed } }, true),
+  )
+  act(() =>
+    h.projects.setState(
+      { ...projects, seq: projects.seq + 1, byId: { ...projects.byId, [second]: changed } },
+      true,
+    ),
+  )
+  await h.user.click(h.toggle())
+  await h.user.click(h.inspect('Alpha'))
+  expect(h.picker().value).toBe('')
+  expect(task().value).toBe('')
+  expect(screen.getByText(warning)).toBeTruthy()
+  expect(h.dispatch).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ name: 'agent.session.create' }),
+    expect.objectContaining({ projectId: first }),
+  )
+})
+
+test('an in-flight single-review send blocks overview navigation without a duplicate action', async () => {
+  const h = overviewFixture()
+  await h.user.selectOptions(selection(), first)
+  await h.user.click(h.activity())
+  await h.user.click(h.open('11111111'))
+  await h.user.type(task(), 'first only')
+  const reply = Promise.withResolvers<{ position: number }>()
+  h.dispatch.mockImplementationOnce(() => reply.promise)
+  const toggle = h.toggle()
+  act(() => {
+    fireEvent.submit(task().form!)
+    toggle.click()
+  })
+  expect(h.toggle().getAttribute('aria-pressed')).toBe('false')
+  expect(h.toggle().getAttribute('aria-disabled')).toBe('true')
+  expect(h.picker().value).toBe(h.a.id)
+  await act(async () => reply.reject(new RpcCallError('rejected', 'Fixture refusal')))
+  expect(task().value).toBe('first only')
+  await h.user.click(h.toggle())
+  await h.user.click(h.inspect('Beta'))
+  expect((selection() as HTMLSelectElement).value).toBe(second)
+  expect(h.dispatch).toHaveBeenCalledTimes(1)
+  expect(h.historyCall).not.toHaveBeenCalled()
+  expect(h.subscribe).toHaveBeenCalledTimes(1)
+})
+
+test('entering the overview cannot discard a paired draft or in-flight submission', async () => {
+  const h = overviewFixture()
+  await h.user.selectOptions(selection(), first)
+  await h.user.click(h.activity())
+  await h.user.click(screen.getByRole('button', { name: 'Parallel text review' }))
+  const a = await screen.findByRole('textbox', { name: 'Review 1' })
+  const b = screen.getByRole('textbox', { name: 'Review 2' })
+  const toggle = h.toggle()
+  act(() => {
+    fireEvent.change(a, { target: { value: 'first draft' } })
+    toggle.click()
+  })
+  expect(h.toggle().getAttribute('aria-pressed')).toBe('false')
+  expect(h.toggle().getAttribute('aria-disabled')).toBe('true')
+  await h.user.type(b, 'second draft')
+  const consent = screen.getByRole('checkbox')
+  await h.user.click(consent)
+  const pending = Promise.withResolvers<never>()
+  h.startBatch.mockImplementationOnce(() => pending.promise)
+  await h.user.click(screen.getByRole('button', { name: 'Send two text reviews' }))
+  fireEvent.click(h.toggle())
+  expect(h.toggle().getAttribute('aria-pressed')).toBe('false')
+  await act(async () => pending.reject(new RpcCallError('rejected', 'Synthetic refusal')))
+  expect(await screen.findByRole('textbox', { name: 'Review 1' })).toHaveProperty(
+    'value',
+    'first draft',
+  )
+  expect(screen.getByRole('textbox', { name: 'Review 2' })).toHaveProperty('value', 'second draft')
+  expect(screen.getByRole('checkbox')).toHaveProperty('checked', true)
+  fireEvent.click(h.toggle())
+  expect(h.toggle().getAttribute('aria-pressed')).toBe('false')
+  await h.user.clear(screen.getByRole('textbox', { name: 'Review 1' }))
+  await h.user.clear(screen.getByRole('textbox', { name: 'Review 2' }))
+  await h.user.click(screen.getByRole('checkbox'))
+  await h.user.click(h.toggle())
+  expect(h.inspect('Beta')).toBeTruthy()
+  expect(h.startBatch).toHaveBeenCalledTimes(1)
   expect(h.dispatch).not.toHaveBeenCalled()
 })
 
