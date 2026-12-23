@@ -102,8 +102,13 @@ export function registerPackagedReviewHandoffSmoke(launch: LaunchPackaged) {
       const draft = local.getByRole('textbox', { name: 'Local draft' })
       await expect(draft).toHaveValue(original.replace(/\r\n/g, '\n'))
       async function selection() {
-        return draft.evaluate((node) => {
-          const input = node as HTMLTextAreaElement
+        // The modal hides background roles; read only this panel's sole textarea.
+        return local.locator('textarea').evaluate((node) => {
+          const input = node as unknown as {
+            selectionStart: number
+            selectionEnd: number
+            value: string
+          }
           const { selectionStart: start, selectionEnd: end } = input
           return { start, end, text: input.value.slice(start, end) }
         })
