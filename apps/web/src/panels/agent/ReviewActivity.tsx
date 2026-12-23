@@ -1,7 +1,9 @@
 import type { AgentItem, AgentSession, Project } from '@braskit/contracts'
 import { Button } from '@braskit/ui'
+import type { PanelWindowLocation } from '@braskit/workbench'
 import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ReviewRunHistory } from './ReviewRunHistory.tsx'
 import { ReviewUsage } from './ReviewUsage.tsx'
 import {
   filterReviewProjects,
@@ -28,6 +30,7 @@ function ActivityTime({ at, label }: { at: string; label: string | null }) {
 export function ReviewActivity(props: {
   projectId: string | null
   currentProject: Project | null
+  location: PanelWindowLocation | undefined
   connected: boolean
   status: 'loading' | 'ready' | 'unavailable'
   rows: readonly AgentSession[]
@@ -235,6 +238,20 @@ export function ReviewActivity(props: {
           )}
         </div>
       )}
+      {props.expanded &&
+        props.connected &&
+        props.status === 'ready' &&
+        props.currentProject &&
+        props.currentProject.id === props.projectId && (
+          <ReviewRunHistory
+            key={props.currentProject.id}
+            project={props.currentProject}
+            location={props.location}
+            sessions={props.rows}
+            openSession={props.openSession}
+            blockedByBatch={props.blockedByBatch}
+          />
+        )}
       {props.expanded && props.batch}
     </section>
   )
