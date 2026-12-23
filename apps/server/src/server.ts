@@ -36,6 +36,7 @@ import { openStateDatabase, type StateDatabase } from './storage/database.ts'
 import { createSqliteStorage } from './storage/sqlite-storage.ts'
 import { agentDelivery, recoverPendingDeliveries } from './agents/delivery.ts'
 import { reviewBatchMethods } from './agents/review-batch.ts'
+import { reviewBatchHistoryMethod } from './agents/review-batch-history.ts'
 import type { AgentProvider } from './agents/provider.ts'
 import { createAgentPreviews } from './agents/preview.ts'
 import { createReviewUsage } from './agents/review-usage.ts'
@@ -165,6 +166,7 @@ async function serve(
       ...projectMethods(core),
       ...agentMethods(core, storage, options.agentProvider),
       ...reviewBatchMethods(core, storage, options.agentProvider),
+      reviewBatchHistoryMethod(state.db, storage),
       reviewUsageMethod(reviewUsage),
       ...worktreeMethods(core, storage),
     ],
