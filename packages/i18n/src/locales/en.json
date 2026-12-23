@@ -404,7 +404,19 @@
       "invalid": "Choose a linked worktree that belongs to this project and still exists.",
       "already": "This worktree is already attached.",
       "diffUnavailable": "Could not read a bounded staged diff. Check the worktree or stage fewer changes.",
-      "empty": "No staged text changes."
+      "empty": "No staged text changes.",
+      "snapshot": "Loaded staged snapshot. Your Git index may have changed since Refresh.",
+      "snapshotText": "Loaded staged diff",
+      "handoff": {
+        "prepare": "Prepare selected diff for Review",
+        "title": "Selected diff for a new Review",
+        "description": "{{count}} UTF-16 code units. This copies exactly the selected displayed text (line breaks normalized) into the empty new Review draft in this project. Diffs may contain filenames or secrets. No path or other text is added, and nothing is sent. Check the text before a separate Send.",
+        "preview": "Exact selected diff",
+        "confirm": "Put in Review draft",
+        "select": "Select nonblank text in the loaded staged diff first. Split Unicode characters cannot be copied.",
+        "unavailable": "No eligible Review destination. Keep Worktrees and Review chat docked in the same project's main window (split the panels if needed). Select New session, leave the task empty and close Review activity. Then select text and try again.",
+        "copied": "Selected diff text was copied to the new Review draft. Nothing was sent. Open Review chat to inspect it and add your instructions."
+      }
     },
     "projects": {
       "title": "Projects",
