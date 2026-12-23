@@ -18,14 +18,15 @@ import {
   reviewComparisonFits as textFits,
   type ReviewDiffLine as TextDiffLine,
 } from '../agent/compare-review.ts'
-import { readLocalText, type LocalTextRead } from './read-text.ts'
+import { readLocalBatch, type LocalFileBatch } from './read-text.ts'
 
-type LocalFile = { name: string; original: string; draft: string }
+type LocalFile = { id: number; name: string; size: number; original: string; draft: string }
 type State = {
   owner: object
-  file: LocalFile | null
+  files: readonly LocalFile[]
+  index: number
   diff: readonly TextDiffLine[] | null
-  status: 'idle' | 'loading' | 'unsupported' | 'tooLarge' | 'draftLimit'
+  status: 'idle' | 'loading' | 'unsupported' | 'tooLarge' | 'draftLimit' | 'batchLimit'
 }
 
 /** A selected filename is display data, not a path or a workbench title. */
@@ -42,14 +43,19 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const owner = useMemo(() => ({}), [session, connection, project, location])
   const [poppedOut, setPoppedOut] = useState(() => location?.isPoppedOut() ?? true)
   const [state, setState] = useState<State | null>(null)
-  const active = useRef<LocalTextRead | null>(null)
+  const active = useRef<LocalFileBatch | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const draftRef = useRef<HTMLTextAreaElement>(null)
+  const focusAfterClose = useRef<number | null>(null)
+  const nextFileId = useRef(0)
+  const picker = useRef<object | null>(null)
   const inputId = useId()
+  const switchId = useId()
   const draftId = useId()
   const infoId = useId()
   const available = location !== undefined && !poppedOut
   const view = available && state?.owner === owner ? state : null
-  const file = view?.file ?? null
+  const file = view?.files[view.index] ?? null
   const loading = view?.status === 'loading'
 
   const cancel = useCallback(() => {
@@ -58,6 +64,8 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     read?.cancel()
   }, [])
   const clear = useCallback(() => {
+    picker.current = null
+    focusAfterClose.current = null
     cancel()
     setState(null)
   }, [cancel])
@@ -79,45 +87,80 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     return dispose
   }, [location, clear])
 
+  useLayoutEffect(() => {
+    const input = inputRef.current
+    if (!input) return
+    const resetPicker = () => {
+      picker.current = null
+    }
+    input.addEventListener('cancel', resetPicker)
+    return () => input.removeEventListener('cancel', resetPicker)
+  }, [available, owner])
+
+  const fileId = file?.id
+  useLayoutEffect(() => {
+    const target = focusAfterClose.current
+    focusAfterClose.current = null
+    if (target !== null && target === fileId) draftRef.current?.focus()
+  }, [fileId, owner])
+
   async function choose(event: ChangeEvent<HTMLInputElement>): Promise<void> {
     const input = event.currentTarget
-    const files = input.files
-    const selected = files?.length === 1 ? files[0] : null
-    input.value = ''
+    const chosen = input.files
+    const requested = picker.current
+    picker.current = null
     if (
-      !selected ||
+      !chosen?.length ||
+      requested !== owner ||
+      input !== inputRef.current ||
       !location ||
       location.isPoppedOut() ||
       input.ownerDocument.defaultView !== window ||
       connection !== session.connection.getState()
     ) {
+      input.value = ''
       return
     }
     cancel()
-    const read = readLocalText(selected)
+    const files = view?.files ?? []
+    const index = view?.index ?? 0
+    const read = readLocalBatch(chosen, {
+      count: files.length,
+      bytes: files.reduce((n, f) => n + f.size, 0),
+    })
+    input.value = ''
     active.current = read
-    setState({ owner, file, diff: null, status: 'loading' })
+    setState({ owner, files, index, diff: null, status: 'loading' })
     const result = await read.result
     if (active.current !== read) return
     active.current = null
     if (
       location.isPoppedOut() ||
+      input !== inputRef.current ||
       input.ownerDocument.defaultView !== window ||
       connection !== session.connection.getState()
-    ) {
+    )
       return
-    }
     if (result.kind === 'ready') {
+      const added = result.files.map(({ name, size, text }) => ({
+        id: nextFileId.current++,
+        name: displayName(name),
+        size,
+        original: text,
+        draft: text,
+      }))
       setState({
         owner,
-        file: { name: displayName(selected.name), original: result.text, draft: result.text },
+        files: [...files, ...added],
+        index: files.length,
         diff: null,
         status: 'idle',
       })
     } else {
       setState({
         owner,
-        file,
+        files,
+        index,
         diff: null,
         status: result.kind === 'cancelled' ? 'idle' : result.kind,
       })
@@ -125,12 +168,36 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   }
 
   function edit(draft: string): void {
-    if (!file || loading) return
+    if (!view || !file || loading) return
     if (!textFits(draft) || draft.includes('\0')) {
-      setState({ owner, file, diff: null, status: 'draftLimit' })
+      setState({ ...view, diff: null, status: 'draftLimit' })
       return
     }
-    setState({ owner, file: { ...file, draft }, diff: null, status: 'idle' })
+    setState({
+      ...view,
+      files: view.files.map((f, i) => (i === view.index ? { ...f, draft } : f)),
+      diff: null,
+      status: 'idle',
+    })
+  }
+
+  function closeFile(): void {
+    if (!view || !file || loading) return
+    const files = view.files.filter((_, i) => i !== view.index)
+    if (!files.length) {
+      clear()
+      inputRef.current?.focus()
+      return
+    }
+    const index = Math.min(view.index, files.length - 1)
+    focusAfterClose.current = files[index]?.id ?? null
+    setState({
+      ...view,
+      files,
+      index,
+      diff: null,
+      status: 'idle',
+    })
   }
 
   return (
@@ -150,6 +217,10 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
               ref={inputRef}
               id={inputId}
               type="file"
+              multiple
+              onClick={() => {
+                picker.current = owner
+              }}
               aria-describedby={infoId}
               className="min-w-0 max-w-full"
               onChange={(event) => void choose(event)}
@@ -163,13 +234,37 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
           )}
           {file && !loading && (
             <>
+              {view && view.files.length > 1 && (
+                <div className="grid min-w-0 gap-1">
+                  <label htmlFor={switchId}>{t('panel.localFile.openFiles')}</label>
+                  <select
+                    id={switchId}
+                    value={file.id}
+                    className="max-w-full rounded-(--bk-radius) border border-border bg-bg p-1 text-fg"
+                    onChange={(event) => {
+                      const next = event.currentTarget.selectedIndex
+                      if (view.files[next])
+                        setState({ ...view, index: next, diff: null, status: 'idle' })
+                    }}
+                  >
+                    {view.files.map((f, i) => (
+                      <option key={f.id} value={f.id} dir="auto">
+                        {i + 1}. {f.name}
+                        {f.draft !== f.original ? ' · ' + t('panel.localFile.modified') : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <p data-testid="local-file-name" dir="auto">
                 {file.name}
               </p>
               <div className="grid min-w-0 gap-1">
                 <label htmlFor={draftId}>{t('panel.localFile.draft')}</label>
                 <textarea
+                  key={file.id}
                   id={draftId}
+                  ref={draftRef}
                   value={file.draft}
                   onChange={(event) => edit(event.target.value)}
                   rows={10}
@@ -191,8 +286,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                     size="sm"
                     onClick={() =>
                       setState({
-                        owner,
-                        file,
+                        ...view,
                         diff: diffText(file.original, file.draft),
                         status: 'idle',
                       })
@@ -208,6 +302,11 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                   >
                     {t('panel.localFile.reset')}
                   </Button>
+                  {view.files.length > 1 && (
+                    <Button type="button" size="sm" variant="secondary" onClick={closeFile}>
+                      {t('panel.localFile.closeActive')}
+                    </Button>
+                  )}
                 </>
               )}
               <Button
@@ -219,7 +318,11 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                   inputRef.current?.focus()
                 }}
               >
-                {t('panel.localFile.clear')}
+                {t(
+                  view.files.length > 1 || loading
+                    ? 'panel.localFile.clearAll'
+                    : 'panel.localFile.clear',
+                )}
               </Button>
             </div>
           )}

@@ -64,3 +64,64 @@ export function readLocalText(file: File, makeReader = () => new FileReader()): 
     },
   }
 }
+
+export const LOCAL_FILE_MAX_OPEN = 6
+export const LOCAL_FILE_TOTAL_BYTES = 128 * 1024
+
+type BatchResult =
+  | { kind: 'ready'; files: { name: string; size: number; text: string }[] }
+  | { kind: 'unsupported' | 'tooLarge' | 'cancelled' | 'batchLimit' }
+export type LocalFileBatch = { result: Promise<BatchResult>; cancel(): void }
+
+/** Snapshot a bounded explicit selection before the input is reset; never enumerate a directory. */
+export function readLocalBatch(
+  chosen: ArrayLike<File>,
+  open: { count: number; bytes: number },
+  read = readLocalText,
+): LocalFileBatch {
+  let stopped = false
+  let active: LocalTextRead | undefined
+  async function run(): Promise<BatchResult> {
+    if (
+      !Number.isSafeInteger(chosen.length) ||
+      chosen.length < 1 ||
+      chosen.length > LOCAL_FILE_MAX_OPEN - open.count
+    )
+      return { kind: 'batchLimit' }
+    const files = Array.from(chosen)
+    let bytes = open.bytes
+    for (const file of files) {
+      if (
+        !file ||
+        !Number.isSafeInteger(file.size) ||
+        file.size < 0 ||
+        file.size > LOCAL_FILE_MAX_BYTES
+      )
+        return { kind: 'tooLarge' }
+      bytes += file.size
+    }
+    if (bytes > LOCAL_FILE_TOTAL_BYTES) return { kind: 'batchLimit' }
+    const ready: { name: string; size: number; text: string }[] = []
+    try {
+      for (const file of files) {
+        active = read(file)
+        const item = await active.result
+        active = undefined
+        if (stopped) return { kind: 'cancelled' }
+        if (item.kind !== 'ready') return { kind: item.kind }
+        ready.push({ name: file.name, size: file.size, text: item.text })
+      }
+      return { kind: 'ready', files: ready }
+    } catch {
+      return { kind: 'unsupported' }
+    }
+  }
+  return {
+    result: run(),
+    cancel() {
+      if (stopped) return
+      stopped = true
+      active?.cancel()
+    },
+  }
+}
