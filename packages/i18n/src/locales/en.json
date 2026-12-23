@@ -282,7 +282,11 @@
       "overview": {
         "toggle": "Across projects",
         "title": "Review sessions across projects",
-        "hint": "Read-only summary of OpenAI Review sessions. It does not start or coordinate agents.",
+        "hint": "Read-only summary of OpenAI Review sessions. Inspect a project here to choose a session or load pair history. This does not start or coordinate agents.",
+        "inspect": "Inspect reviews",
+        "inspectNamed": "Inspect reviews: {{name}}",
+        "duplicate": "{{name}} ({{index}} of {{count}})",
+        "hold": "Project navigation is paused while a review is being submitted or an unsent pair is open. Wait for the result, or clear both pair fields and uncheck consent.",
         "filter": "Filter projects by review status",
         "empty": "No registered project has OpenAI Review sessions.",
         "noMatch": "No projects have reviews in this status.",
