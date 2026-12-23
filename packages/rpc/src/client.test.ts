@@ -4,6 +4,7 @@ import {
   defineLiveTopic,
   defineMethod,
   defineTopic,
+  readStagedWorktreeDiff,
   type RpcClientMessage,
 } from '@braskit/contracts'
 import { createRpcClient } from './client.ts'
@@ -439,6 +440,33 @@ test.each(['detach', 'replace'] as const)(
     const current = h.client.call(oneLinkMethod, 3)
     h.receive({ type: 'result', id: h.messages.at(-1)?.id, ok: true, value: 3 })
     await expect(current).resolves.toBe(3)
+  },
+)
+
+test.each(['detach', 'replace'] as const)(
+  'an explicit staged diff read is not replayed after link %s',
+  async (kind) => {
+    const h = setup()
+    const params = { worktreeId: '00000000-0000-4000-8000-000000000001' }
+    await expect(h.client.call(readStagedWorktreeDiff, params)).rejects.toMatchObject({
+      code: 'unavailable',
+    })
+    h.attach()
+    expect(h.messages).toEqual([])
+    const old = h.client.call(readStagedWorktreeDiff, params)
+    const request = h.messages[0]!
+    if (kind === 'detach') h.client.detach()
+    h.attach()
+    await expect(old).rejects.toMatchObject({ code: 'unavailable' })
+    expect(h.messages).toEqual([request])
+    expect(h.timers()).toBe(0)
+    const current = h.client.call(readStagedWorktreeDiff, params)
+    const next = h.messages[1]!
+    expect(next.id).not.toBe(request.id)
+    h.receive({ type: 'result', id: request.id, ok: true, value: { text: 'old' } })
+    h.receive({ type: 'result', id: next.id, ok: true, value: { text: 'new' } })
+    await expect(current).resolves.toEqual({ text: 'new' })
+    expect(h.timers()).toBe(0)
   },
 )
 
