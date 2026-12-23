@@ -42,6 +42,25 @@ export function registerPackagedSketchCropSmoke(launch: Launch) {
         .getByRole('navigation', { name: 'Workbench tools' })
         .getByRole('button', { name: 'Sketch board' })
         .click()
+      const board = page.getByRole('group', { name: 'Sketch board' })
+      await page.getByRole('button', { name: 'Rectangle' }).click()
+      await board.press('Enter')
+      await board.press('Shift+ArrowRight')
+      await board.press('Shift+ArrowDown')
+      await board.press('Enter')
+      await expect(board.locator('polyline')).toHaveAttribute(
+        'points',
+        '600,400 632,400 632,432 600,432 600,400',
+      )
+      await page.getByRole('button', { name: 'Arrow' }).click()
+      await board.press('Enter')
+      await board.press('Shift+ArrowRight')
+      await board.press('Enter')
+      await expect(board.locator('polyline')).toHaveCount(2)
+      await page.getByRole('button', { name: 'Undo stroke' }).click()
+      await expect(board.locator('polyline')).toHaveCount(1)
+      await page.getByRole('button', { name: 'Redo stroke' }).click()
+      await expect(board.locator('polyline')).toHaveCount(2)
       await page.getByRole('button', { name: 'Select a sample area' }).click()
       const picker = page.waitForEvent('filechooser')
       await page.getByRole('button', { name: 'Choose local PNG…' }).click()
@@ -62,6 +81,9 @@ export function registerPackagedSketchCropSmoke(launch: Launch) {
       await trigger.press('Enter')
       const crop = page.getByTestId('sketch-crop-raster')
       await expect(crop).toBeVisible()
+      await expect(
+        page.getByText('Source preview only. Drawing board marks are not included.'),
+      ).toBeVisible()
       await expect(page.getByText(/64 × 32 source pixels at \(1200, 32\)/)).toBeVisible()
       expect(
         await crop.evaluate((node) => {
@@ -82,6 +104,7 @@ export function registerPackagedSketchCropSmoke(launch: Launch) {
       await expect(page.getByTestId('sample-region-selected')).toHaveAttribute('width', '32')
       await page.getByRole('button', { name: 'Back to drawing' }).click()
       await expect(page.getByTestId('sketch-canvas')).toBeVisible()
+      await expect(board.locator('polyline')).toHaveCount(2)
       await expect(crop).toHaveCount(0)
     } finally {
       await app?.close().catch(() => {})
