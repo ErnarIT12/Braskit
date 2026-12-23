@@ -1790,6 +1790,62 @@ test('connection churn invalidates a pending history and the old load handler wi
   ])
 })
 
+test('history remounts exactly once beside an open pair without changing pair draft or reconnect behavior', async () => {
+  const h = setup(undefined, false, 'en', first)
+  const user = userEvent.setup()
+  const name = { name: 'Recent paired reviews' }
+  await user.click(screen.getByRole('button', { name: 'Review activity' }))
+  const pair = within(screen.getByRole('region', { name: 'Parallel text review' }))
+  await user.click(pair.getByRole('button', { name: 'Parallel text review' }))
+  const draft = await pair.findByRole('textbox', { name: 'Review 1' })
+  await user.type(draft, 'Keep this paired draft')
+  await user.click(pair.getByRole('checkbox'))
+  const late = Promise.withResolvers<ReviewBatchHistory>()
+  h.historyCall.mockReturnValueOnce(late.promise)
+  await user.click(runHistory().getByRole('button', { name: 'Load recent pairs' }))
+  expect(runHistory().getByText('Loading local pair history…')).toBeTruthy()
+
+  // The collection goes stale while the connection and pair editor remain the same.
+  // History must unmount and remount, never leave an orphan next to the existing pair.
+  act(() => h.sessions.setState({ status: 'stale' }))
+  expect(screen.queryAllByRole('region', name)).toHaveLength(0)
+  expect(screen.getAllByRole('region', { name: 'Parallel text review' })).toHaveLength(1)
+  act(() => h.sessions.setState({ status: 'ready' }))
+  expect(screen.getAllByRole('region', name)).toHaveLength(1)
+  expect(runHistory().getAllByRole('button', { name: 'Load recent pairs' })).toHaveLength(1)
+  expect(await pair.findByRole('textbox', { name: 'Review 1' })).toHaveProperty(
+    'value',
+    'Keep this paired draft',
+  )
+  expect(pair.getByRole('checkbox')).toHaveProperty('checked', true)
+  await act(async () => late.resolve(historyPair(first)))
+  expect(runHistory().queryByText('Completed')).toBeNull()
+  expect(h.historyCall).toHaveBeenCalledTimes(1)
+  h.historyCall.mockResolvedValueOnce(historyPair(first))
+  await user.click(runHistory().getByRole('button', { name: 'Load recent pairs' }))
+  expect(await runHistory().findByText('Completed')).toBeTruthy()
+  expect(h.historyCall).toHaveBeenCalledTimes(2)
+
+  // A real connection transition still clears pair text and consent, as before.
+  const link = h.connection.getState()
+  act(() =>
+    h.connection.setState(
+      { status: 'reconnecting', attempt: 1, retryAt: 0, reason: 'fixture' },
+      true,
+    ),
+  )
+  expect(screen.queryAllByRole('region', name)).toHaveLength(0)
+  act(() => h.connection.setState(link, true))
+  expect(screen.getAllByRole('region', name)).toHaveLength(1)
+  expect(runHistory().getAllByRole('button', { name: 'Load recent pairs' })).toHaveLength(1)
+  expect(await pair.findByRole('textbox', { name: 'Review 1' })).toHaveProperty('value', '')
+  expect(pair.getByRole('checkbox')).toHaveProperty('checked', false)
+  expect(runHistory().queryByText('Completed')).toBeNull()
+  expect(h.historyCall).toHaveBeenCalledTimes(2)
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.startBatch).not.toHaveBeenCalled()
+})
+
 test('same-batch undock and return rejects the previous history load and drops a late result', async () => {
   let popped = false
   const watchers = new Set<(outside: boolean) => void>()

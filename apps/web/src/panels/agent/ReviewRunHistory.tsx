@@ -231,7 +231,7 @@ export function ReviewRunHistory({
                               <p className="font-medium">
                                 {t('panel.reviewBatch.task', { number: index + 1 })}
                               </p>
-                              <p>{t('panel.reviewBatch.phase.' + phases[index])}</p>
+                              <p>{t(`panel.reviewBatch.phase.${phases[index]}`)}</p>
                               <p className="font-mono text-muted select-text">
                                 {t('panel.activity.sessionId', { id: sessionId.slice(0, 8) })}
                               </p>
@@ -265,12 +265,11 @@ export function ReviewRunHistory({
           ) : (
             <p>
               {t(
-                'panel.reviewHistory.' +
-                  (current?.kind === 'loading'
-                    ? 'loading'
-                    : current?.kind === 'unavailable'
-                      ? 'unavailable'
-                      : 'start'),
+                current?.kind === 'loading'
+                  ? 'panel.reviewHistory.loading'
+                  : current?.kind === 'unavailable'
+                    ? 'panel.reviewHistory.unavailable'
+                    : 'panel.reviewHistory.start',
               )}
             </p>
           )}

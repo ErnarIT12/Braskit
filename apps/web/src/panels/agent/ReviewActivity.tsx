@@ -244,7 +244,7 @@ export function ReviewActivity(props: {
         props.currentProject &&
         props.currentProject.id === props.projectId && (
           <ReviewRunHistory
-            key={props.currentProject.id}
+            key={`history:${props.currentProject.id}`}
             project={props.currentProject}
             location={props.location}
             sessions={props.rows}
