@@ -456,7 +456,7 @@ test('Russian shortlist supports keyboard, literal selectable text and no extra 
 })
 
 test.each(['repository', 'list', 'filter', 'clear', 'dock', 'connection'] as const)(
-  'a %s change retires old read and query handlers in the same batch before a fresh explicit load',
+  'a %s change retires results and obsolete handlers before a fresh explicit load',
   async (change) => {
     const h = setup()
     const user = userEvent.setup()
@@ -478,11 +478,9 @@ test.each(['repository', 'list', 'filter', 'clear', 'dock', 'connection'] as con
     const oldAdd = addIssue(1)
     const status = screen.getByRole('combobox', { name: 'Status' })
     act(() => {
-      if (change === 'repository') {
+      if (change === 'repository')
         fireEvent.change(repository(), { target: { value: 'fixture-org/another' } })
-        // A stale control in the same generation must not overwrite the new query.
-        fireEvent.change(status, { target: { value: 'closed' } })
-      } else if (change === 'list')
+      else if (change === 'list')
         fireEvent.change(screen.getByRole('combobox', { name: 'List' }), {
           target: { value: 'pulls' },
         })
@@ -499,10 +497,16 @@ test.each(['repository', 'list', 'filter', 'clear', 'dock', 'connection'] as con
       expect(form.isConnected).toBe(true)
       fireEvent.click(next)
       fireEvent.click(previous)
-      fireEvent.submit(form)
+      // Controlled change events can commit a fresh render on the same form before act ends.
+      // Only the non-change roundtrips below still exercise an obsolete connected submit.
+      if (change === 'clear' || change === 'dock' || change === 'connection') fireEvent.submit(form)
       fireEvent.click(oldAdd)
     })
     expect(h.readPage).toHaveBeenCalledTimes(1)
+    if (change === 'repository' || change === 'list' || change === 'filter') {
+      expect(repository().closest('form')).toBe(form)
+      expect(next.isConnected || previous.isConnected || oldAdd.isConnected).toBe(false)
+    }
     expect(screen.queryByText('Old visible page')).toBeNull()
     expect(shortlist().getByText('0 / 10 selected')).toBeTruthy()
     if (change === 'clear') await user.type(repository(), 'fixture-org/another')
@@ -523,6 +527,74 @@ test.each(['repository', 'list', 'filter', 'clear', 'dock', 'connection'] as con
     expect(shortlist().getByText('Fresh explicit page')).toBeTruthy()
     expect(shortlist().getByText('1 / 10 selected')).toBeTruthy()
     expect(h.readPage).toHaveBeenCalledTimes(2)
+  },
+)
+
+test.each(['repository', 'list', 'filter'] as const)(
+  'a %s edit refuses truly stale, still-connected handlers during bridge invalidation',
+  async (change) => {
+    const h = setup()
+    const user = userEvent.setup()
+    const pending = change === 'repository' ? null : Promise.withResolvers<GitHubReadResult>()
+    if (pending) h.readPage.mockImplementationOnce(() => pending.promise)
+    else h.readPage.mockResolvedValueOnce(ready('Obsolete response', true))
+    await user.type(repository(), 'fixture-org/example')
+    await user.click(load())
+    if (!pending) await screen.findByText('Obsolete response')
+    const form = repository().closest('form')
+    if (!form) throw Error('Expected live query form')
+    const list = screen.getByRole('combobox', { name: 'List' })
+    const status = screen.getByRole('combobox', { name: 'Status' })
+    const oldRequest = h.readPage.mock.calls[0]![0]
+    const staleControl = change === 'filter' ? list : status
+    const oldActions = pending
+      ? []
+      : [screen.getByRole('button', { name: 'Next page' }), addIssue(1)]
+    const attempts: boolean[] = []
+    // The panel retires its render lease and pending read before calling the bridge.
+    // Re-enter synchronously inside that call, before the outer controlled event can commit.
+    // The old form and select are intentionally still mounted; this is not a new live submit.
+    const reenter = async () => {
+      attempts.push(
+        form.isConnected &&
+          form.contains(staleControl) &&
+          oldActions.every((button) => button.isConnected),
+      )
+      for (const button of oldActions) fireEvent.click(button)
+      fireEvent.submit(form)
+      fireEvent.change(staleControl, {
+        target: { value: change === 'filter' ? 'pulls' : 'closed' },
+      })
+    }
+    if (change === 'repository') h.clear.mockImplementationOnce(reenter)
+    else h.cancel.mockImplementationOnce(reenter)
+    act(() => {
+      if (change === 'repository')
+        fireEvent.change(repository(), { target: { value: 'fixture-org/another' } })
+      else if (change === 'list') fireEvent.change(list, { target: { value: 'pulls' } })
+      else fireEvent.change(status, { target: { value: 'closed' } })
+    })
+    expect(attempts).toEqual([true])
+    expect(h.clear).toHaveBeenCalledTimes(change === 'repository' ? 1 : 0)
+    if (change === 'repository') expect(h.cancel).not.toHaveBeenCalled()
+    else expect(h.cancel).toHaveBeenCalledExactlyOnceWith(oldRequest.requestId)
+    expect(h.readPage).toHaveBeenCalledTimes(1)
+    expect(repository().closest('form')).toBe(form)
+    if (pending) await act(async () => pending.resolve(ready('Obsolete response', true)))
+    expect(screen.queryByText('Obsolete response')).toBeNull()
+    expect(shortlist().getByText('0 / 10 selected')).toBeTruthy()
+    expect(h.readPage).toHaveBeenCalledTimes(1)
+
+    // The same DOM form now belongs to the fresh render. A real new click is legitimate.
+    await user.click(load())
+    expect(await screen.findByText('Literal <b>fixture</b> title')).toBeTruthy()
+    expect(h.readPage).toHaveBeenCalledTimes(2)
+    expect(h.readPage.mock.calls[1]?.[0]).toMatchObject({
+      repository: change === 'repository' ? 'fixture-org/another' : 'fixture-org/example',
+      list: change === 'list' ? 'pulls' : 'issues',
+      filter: change === 'filter' ? 'closed' : 'open',
+      page: 1,
+    })
   },
 )
 
