@@ -1,14 +1,39 @@
-# User guide
+# Braskit user guide
 
-This section is for developers using Braskit. It covers the workspace from the user's perspective, including how panels, tasks and agent conversations relate to one another. For an overview of the project and its development status, see the [project README](../../README.md).
+See the [project README](../../README.md) for setup and platform coverage.
 
-## Project workbenches
+## Set up a workbench
 
-In the desktop app, choose a registered project from **Workbench project**.
-Each project starts with the default tabs, then keeps its own tab layout. To
-restore it after a restart, select the project again. **Shared workbench** keeps
-a separate layout; settings and layout presets are shared.
+1. Open **Projects** in the desktop toolbar and add a local Git checkout.
+2. Choose it from **Workbench project**. Arrange panels as tabs or splits. To restore that layout after restarting, select the project again. **Shared workbench** has its own layout.
+3. Open **Settings** to change appearance, language, and keyboard shortcuts. To reuse an arrangement, run **Save layout as preset…** in the command palette. Manage presets under **Settings → Saved layouts**.
 
-Agent and Worktrees are bound to the chosen project. Switching workbenches
-clears the current Agent session selection and unsent draft. It does not delete
-saved reviews or project folders.
+Switching workbenches clears the current Review selection and unsent draft. Saved reviews and project folders are not deleted.
+
+## Run a text review
+
+Open **Review chat** in the toolbar. The optional provider needs [server-side configuration](../operations/server.md#optional-openai-review). **Settings → Connections** reports configuration, not account access or billing. Only explicitly submitted text goes to the OpenAI API; files and local paths are not sent automatically. Completed replies are saved to the local transcript.
+
+Expand **Review activity** to filter sessions and inspect recent events. Select a session. If its latest turn succeeded, choose **Show measured tokens** when offered. Reported input and output counts are kept for up to five minutes, not saved with the transcript. A missing count is not zero.
+
+In **Shared workbench**, choose **Review activity → Across projects** for a read-only summary of recorded session statuses. It does not start or coordinate agents.
+
+## Edit a local file draft
+
+In the main workbench window, open **Local file** and use **Choose a local text file** to select one UTF-8 file. The limit is 64 KiB, 20,000 UTF-16 code units, and 400 lines. Edit the **Local draft**, then choose **Compare draft** to see line changes. **Reset draft** restores the original text in the editor; **Clear file** removes the file and draft from the panel.
+
+The original file is never changed. The panel keeps its contents and draft in memory; they are not saved or sent to an agent. Closing the panel, switching workbenches, reconnecting, or moving the panel into a separate window clears the draft.
+
+## Draw or mark a sample area
+
+Open **Sketch board** to draw with a pointer or keyboard. Strokes and undo history are kept in memory until the app closes.
+
+Choose **Select a sample area**, then use the built-in sample or **Choose local PNG…**. The preview accepts still PNGs up to 8 MiB and 12 million pixels, with a maximum of 8,192 pixels per side. Mark two opposite corners with the pointer, or move with the arrow keys and press Enter at each corner. The image and region are only used in the preview. Going back to drawing closes it; the app does not capture a browser, save a crop, or attach it to a review.
+
+## Browse public GitHub issues and pull requests
+
+In the main window of the packaged desktop app, open **GitHub**. Enter `owner/repo`, choose **Issues** or **Pull requests**, and select a status filter. Choose **Load page**, then approve the exact repository in the native dialog. Requests send the repository name and filters to GitHub without an account. Results are limited to three pages per list and status, subject to the window's request limit. An empty page does not mean the repository has no matching items. Use **Clear** to remove the results and revoke approval.
+
+## Inspect staged changes on Linux
+
+Open **Worktrees**, attach a linked worktree to a registered Git checkout, and choose **Refresh staged diff**. This reads the index against that worktree's HEAD without editing files or staging changes. See [staged worktree requirements](../operations/server.md#staged-worktree-review) for supported Linux setups.
