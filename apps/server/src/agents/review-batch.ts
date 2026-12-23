@@ -144,7 +144,7 @@ function snapshotFromChildren(
   }
 }
 
-// The existing admission/status path retains its original unavailable-phase semantics.
+// The internal admission path retains its original unavailable-phase semantics.
 export function readReviewBatchSnapshot(
   storage: CoreStorage,
   receipt: ReviewBatchReceipt,
@@ -152,17 +152,30 @@ export function readReviewBatchSnapshot(
   return snapshotFromChildren(storage, receipt, readChildren(storage, receipt))
 }
 
-// Discovery must not reveal IDs from a missing, foreign, or otherwise unverifiable child.
-// Unlike getReviewBatch, this read never reconciles the active reservation.
+// Public reads must not reveal IDs from a missing, foreign, or otherwise unverifiable child.
+// This helper is read-only; admission reconciliation remains the caller's responsibility.
 export function readScopedReviewBatchSnapshot(
   storage: CoreStorage,
   receipt: ReviewBatchReceipt,
 ): FoundBatch | null {
+  const children = readVerifiedChildren(storage, receipt)
+  return children ? snapshotFromChildren(storage, receipt, children) : null
+}
+
+function readVerifiedChildren(
+  storage: CoreStorage,
+  receipt: ReviewBatchReceipt,
+): readonly [VerifiedChild, VerifiedChild] | null {
   const first = scopedFirstTurn(storage, receipt.projectId, receipt.children[0])
   if (!first) return null
   const second = scopedFirstTurn(storage, receipt.projectId, receipt.children[1])
-  if (!second) return null
-  return snapshotFromChildren(storage, receipt, [first, second])
+  return second ? [first, second] : null
+}
+
+// This only governs public links, not durable acceptance or the admission reservation.
+function verifiedLink(storage: CoreStorage, receipt: ReviewBatchReceipt): ReviewBatchLink {
+  if (!readVerifiedChildren(storage, receipt)) throw unavailable()
+  return publicLink(receipt)
 }
 
 export function reviewBatchMethods(
@@ -210,13 +223,16 @@ export function reviewBatchMethods(
         const { projectId, runId } = input
         const project = Project.safeParse(storage.get(PROJECTS_COLLECTION, projectId))
         if (!project.success) throw refused('Project folder is not ready')
+        if (project.data.id !== projectId) throw unavailable()
         const existing = core.findOutcome(runId, REVIEW_BATCH_COMMAND)
         if (existing) {
-          const previous =
-            existing.status === 'accepted' ? validReceipt(existing.result, input) : null
-          if (previous) {
-            reconcile(previous)
-            return publicLink(previous)
+          if (existing.status === 'accepted') {
+            const previous = ReviewBatchReceipt.safeParse(existing.result)
+            if (!previous.success || previous.data.runId !== runId) throw unavailable()
+            if (previous.data.projectId === projectId) {
+              reconcile(previous.data)
+              return verifiedLink(storage, previous.data)
+            }
           }
           if (reservedFor(input)) throw unavailable()
           throw refused('Review batch ID is not available')
@@ -249,7 +265,9 @@ export function reviewBatchMethods(
         const receipt = validReceipt(outcome.result, input)
         if (!receipt) throw unavailable()
         reconcile(receipt)
-        return publicLink(receipt)
+        // A newly committed receipt was constructed internally with both first turns.
+        // If the core instead found an existing outcome, prove the stored link again.
+        return outcome.duplicate ? verifiedLink(storage, receipt) : publicLink(receipt)
       } catch (error) {
         if (error instanceof BatchRefusal) throw error
         throw unavailable()
@@ -257,13 +275,15 @@ export function reviewBatchMethods(
     }),
     method(getReviewBatch, ({ projectId, runId }): ReviewBatchSnapshot => {
       try {
-        if (!storage.get(PROJECTS_COLLECTION, projectId)) return { kind: 'unknown' }
+        const project = Project.safeParse(storage.get(PROJECTS_COLLECTION, projectId))
+        if (!project.success || project.data.id !== projectId) return { kind: 'unknown' }
         const outcome = core.findOutcome(runId, REVIEW_BATCH_COMMAND)
         const receipt =
           outcome?.status === 'accepted' ? validReceipt(outcome.result, { projectId, runId }) : null
         if (receipt) {
           reconcile(receipt)
-          return read(receipt)
+          // Acceptance remains durable even if a session or its first turn is missing.
+          return readScopedReviewBatchSnapshot(storage, receipt) ?? { kind: 'unknown' }
         }
         if (
           reservedFor({ projectId, runId }) &&
