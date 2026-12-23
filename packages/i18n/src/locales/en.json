@@ -412,6 +412,9 @@
       "empty": "No projects yet.",
       "offline": "No connection",
       "git": "Git",
+      "openWorkbench": "Open workbench",
+      "openWorkbenchNamed": "Open workbench: {{name}} ({{path}})",
+      "currentWorkbench": "Current workbench",
       "inspection": {
         "pending": "Checking…",
         "ok": "Ready",
