@@ -323,16 +323,18 @@ test('staged Windows desktop retains separate project workbenches without leakin
   }
 })
 
-test('staged Windows desktop drafts a selected local file without changing it', async () => {
+test('staged Windows desktop switches explicitly picked drafts without changing either source', async () => {
   const staged = process.env.BRASKIT_STAGED_WINDOWS
   test.skip(process.platform !== 'win32' || !staged, 'The Windows staging job provides the package')
   if (!staged) throw new Error('Expected a staged Windows package')
   const fresh = await mkdtemp(join(tmpdir(), 'braskit-local-file-'))
   const selected = join(fresh, 'fixture text.txt')
+  const other = join(fresh, 'second.txt')
   const original = 'fixture text\r\n<literal-markup>'
   let app: Awaited<ReturnType<typeof _electron.launch>> | undefined
   try {
     await writeFile(selected, original)
+    await writeFile(other, 'edited locally')
     app = await launchPackaged(staged, fresh, join(fresh, 'home'), join(fresh, 'profile'))
     const page = await app.firstWindow()
     await expect(page.locator(CONNECTED)).toBeVisible({ timeout: 25_000 })
@@ -340,20 +342,42 @@ test('staged Windows desktop drafts a selected local file without changing it', 
     await tools.getByRole('button', { name: 'Local file' }).click()
     const panel = page.getByTestId('panel-local-file')
     const chooser = page.waitForEvent('filechooser')
-    await panel.getByLabel('Choose a local text file').click()
-    await (await chooser).setFiles(selected)
+    await panel.getByLabel('Choose local text files').click()
+    await (await chooser).setFiles([selected, other])
     await expect(panel.getByTestId('local-file-name')).toHaveText('fixture text.txt')
     const draft = panel.getByRole('textbox', { name: 'Local draft' })
     await expect(draft).toHaveValue('fixture text\n<literal-markup>')
-    await draft.fill('edited locally')
+    await draft.press('Control+a')
+    await page.keyboard.insertText('edited locally')
+    await expect(draft).toHaveValue('edited locally')
+    // Positive control: there is a real Chromium edit that Undo would change in file A.
+    await draft.press('Control+z')
+    await expect(draft).toHaveValue('fixture text\n<literal-markup>')
+    await draft.press('Control+y')
+    await expect(draft).toHaveValue('edited locally')
+    const switcher = panel.getByRole('combobox', { name: 'Open files' })
+    await switcher.focus()
+    await switcher.press('End')
+    await expect(panel.getByTestId('local-file-name')).toHaveText('second.txt')
+    await expect(switcher).toBeFocused()
+    // B starts with exactly A's edited value; no DOM write should be needed to switch.
+    await draft.press('Control+z')
+    await expect(draft).toHaveValue('edited locally')
+    await draft.press('Control+y')
+    await expect(draft).toHaveValue('edited locally')
+    await draft.fill('second temporary')
+    await switcher.focus()
+    await switcher.press('Home')
+    await expect(draft).toHaveValue('edited locally')
     await panel.getByRole('button', { name: 'Compare draft' }).click()
     await expect(panel.getByTestId('local-file-diff')).toContainText('+ edited locally')
     await expect(panel.locator('literal-markup')).toHaveCount(0)
     await panel.getByRole('button', { name: 'Reset draft' }).click()
     await expect(draft).toHaveValue('fixture text\n<literal-markup>')
-    await panel.getByRole('button', { name: 'Clear file' }).click()
+    await panel.getByRole('button', { name: 'Clear all files' }).click()
     await expect(draft).toHaveCount(0)
     expect(await readFile(selected, 'utf8')).toBe(original)
+    expect(await readFile(other, 'utf8')).toBe('edited locally')
   } finally {
     await app?.close().catch(() => {})
     await rm(fresh, { recursive: true, force: true, maxRetries: 10 })
