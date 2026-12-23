@@ -9,7 +9,7 @@ import {
   type AgentItem,
   type AgentLivePatch,
   type AgentLiveSnapshot,
-  type AgentSession,
+  AgentSession,
 } from '@braskit/contracts'
 import { createI18n, resources } from '@braskit/i18n'
 import type { PanelWindowLocation } from '@braskit/workbench'
@@ -18,7 +18,7 @@ import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { AppProviders, WorkbenchProjectContext } from '../../providers.tsx'
-import { fakeProjectsSession, project } from '../projects/fake-session.ts'
+import { fakeProjectsSession, NOW, project } from '../projects/fake-session.ts'
 import { Connections } from '../settings/Connections.tsx'
 import { agentPanel } from './AgentPanel.tsx'
 import { REVIEW_COMPARE_TEXT_LIMIT } from './compare-review.ts'
@@ -1134,18 +1134,55 @@ test('keeps cross-project activity out of project workbenches in Russian', async
 })
 
 const activityRow = (key: string, owner: string) =>
-  ({
+  AgentSession.parse({
     id: key,
     projectId: owner,
     provider: 'openai-review',
     status: 'idle',
     title: key,
-    lastActivityAt: '2026-12-09T10:00:00.000Z',
-    activeTurnId: null,
-    stopPending: false,
+    preview: null,
+    accountId: null,
+    cwd: '/fixture/review',
+    capabilities: {
+      transcript: 'structured',
+      resume: false,
+      fork: false,
+      rollback: false,
+      steer: null,
+      interrupt: false,
+      approvals: false,
+      questions: false,
+      planMode: false,
+      images: false,
+      subagents: false,
+      usage: null,
+      rateLimitSignals: false,
+      modelSwitch: false,
+      effortSwitch: false,
+      permissionModes: [{ id: 'read-only', risk: 'supervised' }],
+    },
     requested: { permissionMode: 'read-only', model: null, effort: null },
+    applied: null,
+    providerSessionId: null,
+    activeTurnId: null,
+    activeTurnStartedAt: null,
+    stalled: null,
     queue: { count: 0, paused: false },
-  }) as AgentSession
+    pendingRequests: 0,
+    nextSeq: 0,
+    usage: {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUsd: null,
+      turns: 0,
+    },
+    lastError: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+    lastActivityAt: NOW,
+  } satisfies AgentSession)
 
 test('activity opens the actual scoped session by keyboard, retaining each unsent draft without dispatch or token reads', async () => {
   const { sessions, projects, dispatch, subscribe, usageCall } = setup(
