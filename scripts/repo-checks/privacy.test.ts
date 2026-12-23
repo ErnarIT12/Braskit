@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { devNull, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'vitest'
@@ -163,11 +171,46 @@ test('accepts a real local linked worktree but rejects a borrowed or CI pointer'
     assert.equal(privacyBlockReason(linked), '[privacy] Changes blocked: known-token=1')
     assert.match(privacyBlockReason(linked, base) ?? '', /^\[privacy\] Check incomplete/)
 
+    const linkedMeta = git('-C', linked, 'rev-parse', '--path-format=absolute', '--git-dir')
+    writeFileSync(join(linkedMeta, 'config.worktree'), '[core]\n\tfilemode = false\n')
+    assert.match(privacyBlockReason(linked) ?? '', /^\[privacy\] Check incomplete/)
+
     write('unverified/.git', readFileSync(join(linked, '.git')))
     assert.match(
       privacyBlockReason(join(root, 'unverified')) ?? '',
       /^\[privacy\] Check incomplete/,
     )
+  })
+})
+
+test('allows inactive checkout worktree config without opening it', () => {
+  withRepo((root, git, write) => {
+    write('README.md', 'safe')
+    git('add', 'README.md')
+    git('commit', '--quiet', '-m', 'synthetic baseline')
+    const base = git('rev-parse', 'HEAD')
+    write('README.md', 'safe\nsynthetic change')
+    git('add', 'README.md')
+    git('commit', '--quiet', '-m', 'synthetic change')
+
+    git('sparse-checkout', 'disable')
+    git('config', '--local', '--unset-all', 'extensions.worktreeConfig')
+    const config = join(root, '.git', 'config.worktree')
+    assert(lstatSync(config).isFile())
+    // The original file is still present. Invalid syntax proves that Git does not parse it.
+    write('.git/config.worktree', '[invalid synthetic config\n')
+    assert.equal(privacyBlockReason(root, base), null)
+
+    write('.git/config.worktree', '[core]\n\tfilemode = false\n')
+    git('config', '--local', 'extensions.worktreeConfig', 'true')
+    assert.match(privacyBlockReason(root, base) ?? '', /^\[privacy\] Check incomplete/)
+    git('config', '--local', '--unset-all', 'extensions.worktreeConfig')
+
+    write('.git/config.worktree', Buffer.alloc(64 * 1024 + 1))
+    assert.match(privacyBlockReason(root, base) ?? '', /^\[privacy\] Check incomplete/)
+    rmSync(config)
+    mkdirSync(config)
+    assert.match(privacyBlockReason(root, base) ?? '', /^\[privacy\] Check incomplete/)
   })
 })
 
@@ -204,6 +247,9 @@ test('does not follow symlinked Git metadata', () => {
     git('add', 'README.md')
     write('other.fixture', 'inert local metadata fixture')
     symlinkSync(join(root, 'other.fixture'), join(root, '.git/objects/info/fixture-symlink'))
+    assert.match(privacyBlockReason(root) ?? '', /^\[privacy\] Check incomplete/)
+    rmSync(join(root, '.git/objects/info/fixture-symlink'))
+    symlinkSync(join(root, 'other.fixture'), join(root, '.git/config.worktree'))
     assert.match(privacyBlockReason(root) ?? '', /^\[privacy\] Check incomplete/)
   })
 })
