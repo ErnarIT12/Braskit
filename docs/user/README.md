@@ -5,10 +5,10 @@ See the [project README](../../README.md) for setup and platform coverage.
 ## Set up a workbench
 
 1. Open **Projects** in the desktop toolbar and add a local Git checkout.
-2. Choose it from **Workbench project**. Arrange panels as tabs or splits. To restore that layout after restarting, select the project again. **Shared workbench** has its own layout.
+2. Choose **Open workbench** on its row in **Projects** in the main window, or use **Workbench project**. The current project row is marked. Arrange panels as tabs or splits. To restore that layout after restarting, select the project again. **Shared workbench** has its own layout.
 3. Open **Settings** to change appearance, language, and keyboard shortcuts. To reuse an arrangement, run **Save layout as preset…** in the command palette. Manage presets under **Settings → Saved layouts**.
 
-Choosing a different **Workbench project** asks before discarding changed local file drafts or unsent Review work. **Stay here** keeps this workbench; **Discard and switch** opens the chosen one. A request already submitted may still finish. Clean workbenches switch directly. This protection applies to the workbench selector, not closing a panel, losing its connection, removing the project or quitting Braskit. Saved reviews and project folders are not deleted.
+Choosing a different **Workbench project** asks before discarding changed local file drafts or unsent Review work. **Stay here** keeps this workbench; **Discard and switch** opens the chosen one. A request already submitted may still finish. Clean workbenches switch directly. This protection applies to both the workbench selector and **Open workbench** in Projects, not closing a panel, losing its connection, removing the project or quitting Braskit. Saved reviews and project folders are not deleted.
 
 ## Run a text review
 
