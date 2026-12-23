@@ -131,6 +131,23 @@
         "unavailable": "Unavailable"
       }
     },
+    "reviewHistory": {
+      "title": "Recent paired reviews",
+      "load": "Load recent pairs",
+      "refresh": "Refresh recent pairs",
+      "project": "Selected project",
+      "hint": "Actual accepted text-review pairs, including earlier visits. Shows each original review turn, not later retries. Refresh manually; no coding agents or provider requests are started.",
+      "dockedOnly": "Open Review activity in the main workbench window to read pair history.",
+      "start": "Load history to see the latest accepted pairs for this project.",
+      "loading": "Loading local pair history…",
+      "unavailable": "Pair history could not be verified here. A required transcript may be missing, or the server may not support history.",
+      "empty": "No accepted review pairs for this project.",
+      "more": "Showing the latest {{count}} accepted pairs.",
+      "pair": "Pair {{id}}",
+      "accepted": "Accepted",
+      "open": "Open Review {{number}} transcript: Session {{id}}",
+      "openButton": "Open transcript"
+    },
     "localFile": {
       "title": "Local file",
       "disclosure": "Open up to 6 text files from this device (128 KiB total). No autosave or agent access. Download a copy to keep a draft. Closing this panel, moving it to another window, switching workspaces, or reconnecting clears the open drafts.",
