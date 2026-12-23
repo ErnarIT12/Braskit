@@ -27,7 +27,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-On Windows x64, follow the [staging guide](docs/operations/windows-stage.md) to build and run the unpacked desktop app. The GitHub panel is only available in the packaged desktop app, not in `pnpm dev` or the web client.
+For an unpacked desktop preview, follow the [Windows x64](docs/operations/windows-stage.md) or [Linux x64](docs/operations/linux-stage.md) staging guide. The GitHub panel is only available in the packaged desktop app, not in `pnpm dev` or the web client.
 
 CI smoke-tests the staged Windows x64 app and the Linux worktree preview. It does not verify a native macOS build, a signed installer, or a public release.
 
