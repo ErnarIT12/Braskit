@@ -20,6 +20,7 @@ export interface CoreStorage extends ReadModel {
   ): StoredEvent[]
   applyOps(ops: readonly CollectionOp[]): void
   findReceipt(commandId: string): CommandReceipt | null
+  countAcceptedReceipts(type: string, limit: number): number
   saveReceipt(receipt: CommandReceipt): void
   enqueueEffects(effects: readonly EffectRequest[], meta: { now: number }): void
   claimEffects(input: { now: number; limit: number }): OutboxRow[]

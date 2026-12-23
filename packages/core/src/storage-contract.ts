@@ -158,6 +158,19 @@ export const storageContractCases: ReadonlyArray<{
       const no = s.findReceipt('no')
       check(no?.commandId === 'no' && no.type === 'x' && no.receivedAt === 5)
       check(no.outcome === 'rejected' && no.code === 'denied' && no.message === 'Denied')
+      s.saveReceipt({
+        ...base,
+        commandId: 'other',
+        type: 'y',
+        outcome: 'accepted',
+        position: 1,
+        result: null,
+      })
+      s.saveReceipt({ ...base, commandId: 'also', outcome: 'accepted', position: 2, result: null })
+      check(s.countAcceptedReceipts('x', 1) === 1)
+      check(s.countAcceptedReceipts('x', 5) === 2)
+      check(s.countAcceptedReceipts('y', 5) === 1)
+      check(s.countAcceptedReceipts('absent', 5) === 0)
     },
   },
   {
