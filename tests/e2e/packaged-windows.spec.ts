@@ -3,6 +3,7 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, expect, test } from '@playwright/test'
+import type { WebContents } from 'electron'
 import { launchAgentFixture } from './agent-server.ts'
 import { registerPackagedReviewBatchSmoke } from './packaged-review-batch.ts'
 import { CONNECTED, launchDesktop } from './support.ts'
@@ -347,7 +348,7 @@ test('staged Windows desktop downloads only the chosen draft without changing ei
     const win = await app.browserWindow(page)
     const gate = await win.evaluateHandle((win, path) => {
       const state = { armed: false, count: 0, result: 'waiting' }
-      const contents = win.webContents
+      const contents: WebContents = win.webContents
       contents.session.on('will-download', (event, item, source) => {
         state.count++
         if (
