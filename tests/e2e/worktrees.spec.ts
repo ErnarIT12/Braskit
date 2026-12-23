@@ -127,10 +127,13 @@ test('reviews two separate local staged worktrees and retains attachments withou
       await expect(worktrees.getByTestId('worktree-diff')).toHaveCount(0)
       await refresh.click()
       const diff = worktrees.getByTestId('worktree-diff')
-      await expect(diff).toContainText('+' + added)
-      await expect(diff).not.toContainText(excluded)
-      await expect(diff).not.toContainText('UNSTAGED_ALPHA')
-      await expect(diff).not.toContainText('DIRTY_MAIN')
+      await expect(diff).toHaveValue(new RegExp('\\+' + added))
+      await expect(diff).not.toHaveValue(new RegExp(excluded))
+      await expect(diff).not.toHaveValue(/UNSTAGED_ALPHA/)
+      await expect(diff).not.toHaveValue(/DIRTY_MAIN/)
+      await expect(
+        worktrees.getByRole('button', { name: 'Prepare selected diff for Review' }),
+      ).toHaveCount(0)
     }
     await first.app.close()
 
@@ -144,7 +147,7 @@ test('reviews two separate local staged worktrees and retains attachments withou
     await saved.selectOption({ label: a })
     await expect(reopened.getByTestId('worktree-diff')).toHaveCount(0)
     await reopened.getByRole('button', { name: 'Refresh staged diff' }).click()
-    await expect(reopened.getByTestId('worktree-diff')).toContainText('+STAGED_ALPHA')
+    await expect(reopened.getByTestId('worktree-diff')).toHaveValue(/\+STAGED_ALPHA/)
 
     // A local include is rejected instead of being evaluated in the diff command.
     const extra = join(root, 'fixture-config')
@@ -187,11 +190,98 @@ test('reviews two separate local staged worktrees and retains attachments withou
     await second.page
       .getByRole('combobox', { name: 'Workbench project' })
       .selectOption({ label: 'main' })
+    const tools = second.page.getByRole('navigation', { name: 'Workbench tools' })
+    const projects = second.page.getByTestId('panel-projects')
+    const server = second.page.getByTestId('panel-server')
+    await expect(projects).toBeVisible()
+    await expect(server).toBeVisible()
+    const projectsGroup = second.page.locator('.dv-groupview').filter({ has: projects })
+    const serverGroup = second.page.locator('.dv-groupview').filter({ has: server })
+    await expect(projectsGroup).toHaveCount(1)
+    await expect(serverGroup).toHaveCount(1)
+    await expect(projectsGroup.getByTestId('panel-server')).toHaveCount(0)
+    await projectsGroup
+      .locator('.dv-tab')
+      .filter({ hasText: /^Projects$/ })
+      .click()
+    await tools.getByRole('button', { name: 'Review chat' }).click()
+    const agent = second.page.getByTestId('panel-agent')
+    const task = agent.getByRole('textbox', { name: 'Paste text and describe what to review' })
+    await expect(task).toHaveValue('')
+    await expect(agent).toBeVisible()
+    await serverGroup
+      .locator('.dv-tab')
+      .filter({ hasText: /^Server$/ })
+      .click()
     const scoped = await openPanel(second.page, 'Worktrees')
+    await expect(agent).toBeVisible()
     const scopedParent = scoped.getByRole('combobox', { name: 'Parent Git project' })
     await expect(scopedParent).toBeDisabled()
     await expect(scopedParent.locator('option:checked')).toHaveText('main')
     await expect(scopedParent.getByRole('option', { name: 'unrelated' })).toHaveCount(0)
+    await scoped.getByRole('combobox', { name: 'Attached worktree' }).selectOption({ label: a })
+    await scoped.getByRole('button', { name: 'Refresh staged diff' }).click()
+    const snapshot = scoped.getByRole('textbox', { name: 'Loaded staged diff' })
+    await expect(snapshot).toHaveValue(/\+STAGED_ALPHA/)
+    await expect(snapshot).toHaveJSProperty('readOnly', true)
+    const literal = '+STAGED_ALPHA'
+    async function selection() {
+      // The alert dialog hides background roles; inspect only the scoped snapshot textarea.
+      return scoped.locator('textarea').evaluate((node) => {
+        const area = node as unknown as {
+          value: string
+          selectionStart: number
+          selectionEnd: number
+        }
+        const { selectionStart: start, selectionEnd: end } = area
+        return { start, end, text: area.value.slice(start, end) }
+      })
+    }
+    async function selectDiff() {
+      const expected = await snapshot.evaluate((node, text) => {
+        const area = node as unknown as {
+          value: string
+          focus(): void
+          setSelectionRange(start: number, end: number): void
+        }
+        const start = area.value.indexOf(text)
+        if (start < 0) throw Error('Fixture diff missing')
+        area.focus()
+        area.setSelectionRange(start, start + text.length)
+        return { start, end: start + text.length, text }
+      }, literal)
+      await expect.poll(selection).toEqual(expected)
+      return expected
+    }
+    const prepare = scoped.getByRole('button', { name: 'Prepare selected diff for Review' })
+    const preview = second.page.getByRole('alertdialog', { name: 'Selected diff for a new Review' })
+    const firstSelection = await selectDiff()
+    await prepare.press('Enter')
+    await expect(preview.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await expect.poll(selection).toEqual(firstSelection)
+    expect(await preview.getByLabel('Exact selected diff').textContent()).toBe(literal)
+    await second.page.keyboard.press('Escape')
+    await expect(preview).toHaveCount(0)
+    await expect(prepare).toBeFocused()
+    await expect(task).toHaveValue('')
+    const secondSelection = await selectDiff()
+    await prepare.press('Enter')
+    await expect(preview).toBeVisible()
+    expect(await preview.getByLabel('Exact selected diff').textContent()).toBe(literal)
+    await expect.poll(selection).toEqual(secondSelection)
+    await preview.getByRole('button', { name: 'Put in Review draft' }).click()
+    await expect(task).toHaveValue(literal)
+    await expect(agent.getByRole('combobox', { name: 'Session' }).getByRole('option')).toHaveCount(
+      1,
+    )
+    await expect(agent.getByRole('button', { name: 'Send task' })).toBeDisabled()
+    expect(
+      [main, a, b].map((folder) => ({
+        status: git(folder, 'status', '--porcelain=v1'),
+        stagedBlob: git(folder, 'rev-parse', ':edit.txt'),
+      })),
+    ).toEqual(states)
+    await expect(access(marker)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(run.errors).toEqual([])
   } finally {
     await run.dispose()
