@@ -35,6 +35,7 @@ import { redactToken } from './logger.ts'
 import { openStateDatabase, type StateDatabase } from './storage/database.ts'
 import { createSqliteStorage } from './storage/sqlite-storage.ts'
 import { agentDelivery, recoverPendingDeliveries } from './agents/delivery.ts'
+import { reviewBatchMethods } from './agents/review-batch.ts'
 import type { AgentProvider } from './agents/provider.ts'
 import { createAgentPreviews } from './agents/preview.ts'
 import { createReviewUsage } from './agents/review-usage.ts'
@@ -163,6 +164,7 @@ async function serve(
     methods: [
       ...projectMethods(core),
       ...agentMethods(core, storage, options.agentProvider),
+      ...reviewBatchMethods(core, storage, options.agentProvider),
       reviewUsageMethod(reviewUsage),
       ...worktreeMethods(core, storage),
     ],

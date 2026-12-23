@@ -4,18 +4,33 @@ import { startServer } from './server.ts'
 
 type Outcome = 'complete' | 'fail'
 const home = process.argv[2]
+const parallel = process.argv[3] === 'parallel'
 if (
   process.env.NODE_ENV !== 'test' ||
-  process.argv.length !== 3 ||
+  process.argv.length !== (parallel ? 4 : 3) ||
   !home ||
   !process.send ||
   !process.connected
 )
   throw new Error('The E2E fixture requires a dedicated home and a test IPC channel')
 
-let settle: ((outcome: Outcome) => void) | undefined
+const pending = new Map<number, (outcome: Outcome) => void>()
+let calls = 0
 process.on('message', (message: unknown) => {
-  if (message === 'complete' || message === 'fail') settle?.(message)
+  if (!parallel && (message === 'complete' || message === 'fail')) {
+    pending.values().next().value?.(message)
+  }
+  if (
+    parallel &&
+    message !== null &&
+    typeof message === 'object' &&
+    'call' in message &&
+    typeof message.call === 'number' &&
+    'outcome' in message &&
+    (message.outcome === 'complete' || message.outcome === 'fail')
+  ) {
+    pending.get(message.call)?.(message.outcome)
+  }
 })
 
 const server = await startServer({
@@ -26,10 +41,15 @@ const server = await startServer({
     // Intentionally never inspect the text, path, project or environment. This fixture can
     // only wait in memory and return a fixed string or error. No subprocess, tools or I/O.
     async run({ signal, onTextDelta }) {
-      if (settle) throw new Error('Unexpected concurrent fixture request')
+      const call = ++calls
+      if (pending.size >= (parallel ? 2 : 1)) {
+        if (parallel) process.send?.({ kind: 'provider', call, pending: pending.size })
+        throw new Error('Unexpected concurrent fixture request')
+      }
       signal.throwIfAborted()
       const gate = Promise.withResolvers<Outcome>()
-      settle = gate.resolve
+      pending.set(call, gate.resolve)
+      if (parallel) process.send?.({ kind: 'provider', call, pending: pending.size })
       const abort = () => gate.reject(new Error('Fixture aborted'))
       signal.addEventListener('abort', abort, { once: true })
       try {
@@ -40,7 +60,7 @@ const server = await startServer({
         onTextDelta?.(second)
         return first + second
       } finally {
-        settle = undefined
+        pending.delete(call)
         signal.removeEventListener('abort', abort)
       }
     },
@@ -62,4 +82,5 @@ process.on('message', (message: unknown) => {
 })
 process.once('disconnect', () => void close())
 if (!process.connected) await close()
+else if (parallel) process.send({ kind: 'ready', url: server.wsUrl, token: server.token })
 else process.send('ready')
