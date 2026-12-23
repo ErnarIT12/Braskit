@@ -34,25 +34,56 @@ const unavailable = () => new BatchRefusal('unavailable', 'Review batch status i
 const terminal = (phase: ReviewBatchPhase) =>
   phase === 'completed' || phase === 'failed' || phase === 'interrupted'
 
-function phase(
+type VerifiedChild = {
+  session: AgentSession
+  message: Extract<AgentItem, { kind: 'user_message' }>
+}
+
+function scopedFirstTurn(
   storage: CoreStorage,
   projectId: string,
   link: ReviewBatchReceipt['children'][number],
-): ReviewBatchPhase {
+): VerifiedChild | null {
   const { sessionId, messageId, turnId } = link
   const session = AgentSession.safeParse(storage.get(AGENT_SESSIONS_COLLECTION, sessionId))
-  const message = AgentItem.safeParse(storage.get(AGENT_ITEMS_COLLECTION, messageId))
   if (
     !session.success ||
+    session.data.id !== sessionId ||
     session.data.projectId !== projectId ||
-    session.data.provider !== 'openai-review' ||
+    session.data.provider !== 'openai-review'
+  )
+    return null
+
+  // A receipt may have a valid session but a foreign message identifier. Filter by the
+  // verified session and original-turn identity before fetching any transcript JSON.
+  const rows = storage.listWhere(
+    AGENT_ITEMS_COLLECTION,
+    { sessionId, turnId, id: messageId, kind: 'user_message', seq: 0 },
+    { orderBy: 'seq', direction: 'asc', limit: 2 },
+  )
+  if (rows.length !== 1) return null
+  const message = AgentItem.safeParse(rows[0])
+  if (
     !message.success ||
     message.data.kind !== 'user_message' ||
+    message.data.id !== messageId ||
     message.data.sessionId !== sessionId ||
-    message.data.turnId !== turnId
-  ) {
-    return 'unavailable'
-  }
+    message.data.turnId !== turnId ||
+    message.data.seq !== 0 ||
+    message.data.mode !== 'turn' ||
+    message.data.retryOfTurnId !== undefined
+  )
+    return null
+  return { session: session.data, message: message.data }
+}
+
+function phase(
+  storage: CoreStorage,
+  link: ReviewBatchReceipt['children'][number],
+  child: VerifiedChild | null,
+): ReviewBatchPhase {
+  if (!child) return 'unavailable'
+  const { sessionId, turnId } = link
   const ends = storage.listWhere(
     AGENT_ITEMS_COLLECTION,
     { sessionId, turnId, kind: 'turn_end' },
@@ -64,12 +95,13 @@ function phase(
     end.success &&
     end.data.kind === 'turn_end' &&
     end.data.sessionId === sessionId &&
-    end.data.turnId === turnId
+    end.data.turnId === turnId &&
+    end.data.seq > child.message.seq
   ) {
     return end.data.outcome === 'success' ? 'completed' : end.data.outcome
   }
-  if (ends.length !== 0 || session.data.activeTurnId !== turnId) return 'unavailable'
-  const { status, activeTurnStartedAt } = session.data
+  if (ends.length !== 0 || child.session.activeTurnId !== turnId) return 'unavailable'
+  const { status, activeTurnStartedAt } = child.session
   if (status === 'starting' && activeTurnStartedAt === null) return 'queued'
   if (status === 'running' && activeTurnStartedAt !== null) return 'running'
   return 'unavailable'
@@ -90,6 +122,49 @@ function validReceipt(raw: unknown, { projectId, runId }: Run): ReviewBatchRecei
     : null
 }
 
+function readChildren(storage: CoreStorage, receipt: ReviewBatchReceipt) {
+  return [
+    scopedFirstTurn(storage, receipt.projectId, receipt.children[0]),
+    scopedFirstTurn(storage, receipt.projectId, receipt.children[1]),
+  ] as const
+}
+
+function snapshotFromChildren(
+  storage: CoreStorage,
+  receipt: ReviewBatchReceipt,
+  children: readonly [VerifiedChild | null, VerifiedChild | null],
+): FoundBatch {
+  return {
+    kind: 'found',
+    receipt: publicLink(receipt),
+    phases: [
+      phase(storage, receipt.children[0], children[0]),
+      phase(storage, receipt.children[1], children[1]),
+    ],
+  }
+}
+
+// The existing admission/status path retains its original unavailable-phase semantics.
+export function readReviewBatchSnapshot(
+  storage: CoreStorage,
+  receipt: ReviewBatchReceipt,
+): FoundBatch {
+  return snapshotFromChildren(storage, receipt, readChildren(storage, receipt))
+}
+
+// Discovery must not reveal IDs from a missing, foreign, or otherwise unverifiable child.
+// Unlike getReviewBatch, this read never reconciles the active reservation.
+export function readScopedReviewBatchSnapshot(
+  storage: CoreStorage,
+  receipt: ReviewBatchReceipt,
+): FoundBatch | null {
+  const first = scopedFirstTurn(storage, receipt.projectId, receipt.children[0])
+  if (!first) return null
+  const second = scopedFirstTurn(storage, receipt.projectId, receipt.children[1])
+  if (!second) return null
+  return snapshotFromChildren(storage, receipt, [first, second])
+}
+
 export function reviewBatchMethods(
   core: EventCore,
   storage: CoreStorage,
@@ -101,14 +176,7 @@ export function reviewBatchMethods(
   const historyFull = () =>
     new BatchRefusal('rejected', 'Review batch history limit reached', { reason: 'history_limit' })
   let admission: Admission | null = null
-  const read = (receipt: ReviewBatchReceipt): FoundBatch => ({
-    kind: 'found',
-    receipt: publicLink(receipt),
-    phases: [
-      phase(storage, receipt.projectId, receipt.children[0]),
-      phase(storage, receipt.projectId, receipt.children[1]),
-    ],
-  })
+  const read = (receipt: ReviewBatchReceipt) => readReviewBatchSnapshot(storage, receipt)
   const reservedFor = ({ projectId, runId }: Run) =>
     admission?.kind === 'reserved' && admission.projectId === projectId && admission.runId === runId
   const reconcile = (receipt: ReviewBatchReceipt) => {
