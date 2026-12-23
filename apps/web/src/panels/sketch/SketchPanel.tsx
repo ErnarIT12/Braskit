@@ -26,11 +26,14 @@ import {
   WIDTH,
   type Point,
   type Stroke,
+  type Tool,
+  shapeStroke,
 } from './model.ts'
 
 type Input = number | 'keyboard'
 type HistoryAction = 'undo' | 'redo'
-type ActiveStroke = { input: Input; points: Stroke }
+type ActiveStroke = { input: Input; tool: Tool; anchor: Point; points: Stroke }
+const TOOLS = ['pen', 'rectangle', 'arrow'] as const
 const CONTROL_CLASS = 'h-auto min-h-(--bk-row-height) max-w-full whitespace-normal wrap-anywhere'
 const CENTER: Point = { x: WIDTH / 2, y: HEIGHT / 2 }
 const DIRECTION: Readonly<Record<string, Point | undefined>> = {
@@ -65,6 +68,7 @@ function Sketch({ api }: { api: PanelHostApi }) {
   const drawing = useSyncExternalStore(boards.subscribe, () => boards.get(scope))
   const canAdd = useSyncExternalStore(boards.subscribe, () => boards.canAdd(scope))
   const canRedo = useSyncExternalStore(boards.subscribe, () => boards.canRedo(scope))
+  const [tool, setTool] = useState<Tool>('pen')
   const [draft, setDraft] = useState<Stroke>([])
   const [cursor, setCursor] = useState<Point | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
@@ -104,7 +108,7 @@ function Sketch({ api }: { api: PanelHostApi }) {
   function start(input: Input, point: Point) {
     if (active.current || !boards?.canAdd(scope) || confirmClear) return false
     const points = [point]
-    active.current = { input, points }
+    active.current = { input, tool, anchor: point, points }
     setDraft(points)
     return true
   }
@@ -112,7 +116,10 @@ function Sketch({ api }: { api: PanelHostApi }) {
   function add(input: Input, point: Point) {
     const stroke = active.current
     if (!stroke || stroke.input !== input) return
-    const points = appendPoint(stroke.points, point)
+    const points =
+      stroke.tool === 'pen'
+        ? appendPoint(stroke.points, point)
+        : shapeStroke(stroke.tool, stroke.anchor, point)
     if (points === stroke.points) return
     stroke.points = points
     setDraft(points)
@@ -123,7 +130,8 @@ function Sketch({ api }: { api: PanelHostApi }) {
     if (!stroke || stroke.input !== input) return
     active.current = null
     setDraft([])
-    if (commit) boards?.add(scope, stroke.points)
+    if (commit && (stroke.tool === 'pen' || stroke.points.length > 1))
+      boards?.add(scope, stroke.points)
     if (typeof input === 'number' && canvas.current?.hasPointerCapture(input))
       canvas.current.releasePointerCapture(input)
   }
@@ -159,6 +167,11 @@ function Sketch({ api }: { api: PanelHostApi }) {
       if (!event.repeat) changeHistory(action)
       return
     }
+    if (event.key === 'Escape' && active.current) {
+      event.preventDefault()
+      finish(active.current.input, false)
+      return
+    }
     if (active.current && active.current.input !== 'keyboard') return
     const direction = DIRECTION[event.key]
     if (direction) {
@@ -172,10 +185,6 @@ function Sketch({ api }: { api: PanelHostApi }) {
       setCursor(point)
       add('keyboard', point)
       return
-    }
-    if (event.key === 'Escape' && active.current) {
-      event.preventDefault()
-      finish('keyboard', false)
     }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
@@ -201,6 +210,26 @@ function Sketch({ api }: { api: PanelHostApi }) {
 
   return (
     <section className="flex h-full min-w-0 flex-col gap-(--bk-space-2) overflow-auto p-(--bk-space-3)">
+      <div
+        role="group"
+        aria-label={t('panel.sketch.tools.label')}
+        className="flex flex-wrap gap-(--bk-space-2)"
+      >
+        {TOOLS.map((item) => (
+          <Button
+            key={item}
+            variant={tool === item ? 'default' : 'secondary'}
+            className={CONTROL_CLASS}
+            aria-pressed={tool === item}
+            disabled={confirmClear || draft.length > 0}
+            onClick={() => {
+              if (!active.current && !confirmClear) setTool(item)
+            }}
+          >
+            {t(`panel.sketch.tools.${item}`)}
+          </Button>
+        ))}
+      </div>
       <div className="flex flex-wrap gap-(--bk-space-2)">
         <Button
           variant="secondary"
@@ -302,7 +331,7 @@ function Sketch({ api }: { api: PanelHostApi }) {
         onFocus={() => setCursor(position.current)}
         onBlur={() => {
           setCursor(null)
-          finish('keyboard', false)
+          if (active.current) finish(active.current.input, false)
         }}
         onKeyDown={onKeyDown}
         onPointerDown={(event) => {
@@ -310,7 +339,12 @@ function Sketch({ api }: { api: PanelHostApi }) {
           const point = pointOf(event, false)
           if (!point || !start(event.pointerId, point)) return
           event.preventDefault()
-          event.currentTarget.setPointerCapture(event.pointerId)
+          try {
+            event.currentTarget.setPointerCapture(event.pointerId)
+          } catch {
+            finish(event.pointerId, false)
+            return
+          }
           event.currentTarget.focus({ preventScroll: true })
           setCursor(null)
         }}
@@ -322,7 +356,11 @@ function Sketch({ api }: { api: PanelHostApi }) {
         onPointerUp={(event) => {
           if (active.current?.input !== event.pointerId) return
           const point = pointOf(event, true)
-          if (point) add(event.pointerId, point)
+          if (!point) {
+            finish(event.pointerId, false)
+            return
+          }
+          add(event.pointerId, point)
           finish(event.pointerId, true)
         }}
         onPointerCancel={(event) => finish(event.pointerId, false)}
@@ -333,7 +371,7 @@ function Sketch({ api }: { api: PanelHostApi }) {
           {drawing.map((points, index) => (
             <Ink key={index} points={points} />
           ))}
-          <Ink points={draft} />
+          <Ink points={tool === 'pen' || draft.length > 1 ? draft : []} />
           {cursor && (
             <circle
               cx={cursor.x}
