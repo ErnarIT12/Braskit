@@ -3,6 +3,7 @@ import { definePanel, type PanelHostApi } from '@braskit/workbench'
 import { FileTextIcon } from 'lucide-react'
 import {
   useCallback,
+  useContext,
   useId,
   useLayoutEffect,
   useMemo,
@@ -12,9 +13,8 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
-import { useDraftHold } from '../../project-switch/context.ts'
+import { DraftMarkersContext, useDraftHold } from '../../project-switch/context.ts'
 import { useConnection, useSession, useWorkbenchProject } from '../../providers.tsx'
-import { textareaDisplayValue } from '../../review-handoff/model.ts'
 import {
   diffReview as diffText,
   reviewComparisonFits as textFits,
@@ -23,6 +23,7 @@ import {
 import { requestDraftDownload } from './download-draft.ts'
 import { readLocalBatch, type LocalFileBatch } from './read-text.ts'
 import { useReviewHandoffPreview } from '../../review-handoff/preview.tsx'
+import { LocalDraftEditor } from './LocalDraftEditor.tsx'
 
 type LocalFile = { id: number; name: string; size: number; original: string; draft: string }
 type State = {
@@ -81,7 +82,19 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     source: !loading ? file : null,
     sourceLive: () => file !== null && downloadable.current === file && !active.current,
   })
+  const markers = useContext(DraftMarkersContext)
+  const pendingEdit = useRef<(() => void) | null>(null)
+  const releasePendingEdit = useCallback(() => {
+    const release = pendingEdit.current
+    pendingEdit.current = null
+    release?.()
+  }, [])
   useDraftHold(view?.files.some((f) => f.draft !== f.original) ?? false, view?.files)
+  useLayoutEffect(() => {
+    // The committed ordinary draft hold is installed before the synchronous one is released.
+    releasePendingEdit()
+  }, [state, markers, releasePendingEdit])
+  useLayoutEffect(() => releasePendingEdit, [markers, releasePendingEdit])
 
   const cancel = useCallback(() => {
     const read = active.current
@@ -94,13 +107,17 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     picker.current = null
     focusAfterClose.current = null
     cancel()
+    releasePendingEdit()
     setState(null)
-  }, [cancel, retireHandoff])
+  }, [cancel, retireHandoff, releasePendingEdit])
 
   useLayoutEffect(() => {
     clear()
     return cancel
   }, [owner, clear, cancel])
+
+  // A reconnect and restoration can occur before React commits a different connection.
+  useLayoutEffect(() => session.connection.subscribe(clear), [session, clear])
 
   useLayoutEffect(() => {
     if (!location) return
@@ -146,6 +163,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     if (
       !chosen?.length ||
       requested !== owner ||
+      (file !== null && !loading && downloadable.current !== file) ||
       input !== inputRef.current ||
       !location ||
       location.isPoppedOut() ||
@@ -204,11 +222,17 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   }
 
   function edit(draft: string): void {
-    if (!view || !file || loading) return
+    if (!view || !file || loading || downloadable.current !== file) return
     retireHandoff()
     if (!textFits(draft) || draft.includes('\0')) {
       setState({ ...view, diff: null, status: 'draftLimit' })
       return
+    }
+    if (markers && draft !== file.draft) {
+      // Even before React commits, a project switch must see the new unsent edit.
+      const previous = pendingEdit.current
+      pendingEdit.current = markers.hold()
+      previous?.()
     }
     downloadable.current = null
     setState({
@@ -237,7 +261,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   }
 
   function closeFile(): void {
-    if (!view || !file || loading) return
+    if (!view || !file || loading || downloadable.current !== file) return
     retireHandoff()
     downloadable.current = null
     const files = view.files.filter((_, i) => i !== view.index)
@@ -300,7 +324,11 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                     className="max-w-full rounded-(--bk-radius) border border-border bg-bg p-1 text-fg"
                     onChange={(event) => {
                       const next = event.currentTarget.selectedIndex
-                      if (view.files[next] && view.index !== next) {
+                      if (
+                        downloadable.current === file &&
+                        view.files[next] &&
+                        view.index !== next
+                      ) {
                         retireHandoff()
                         downloadable.current = null
                         setState({ ...view, index: next, diff: null, status: 'idle' })
@@ -319,23 +347,21 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
               <p data-testid="local-file-name" dir="auto">
                 {file.name}
               </p>
-              <div className="grid min-w-0 gap-1">
-                <label htmlFor={draftId}>{t('panel.localFile.draft')}</label>
-                <textarea
-                  key={file.id}
-                  id={draftId}
-                  ref={draftRef}
-                  value={textareaDisplayValue(file.draft)}
-                  onChange={(event) => edit(event.target.value)}
-                  onSelect={selectionChanged}
-                  rows={10}
-                  spellCheck={false}
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  className="min-w-0 resize-y rounded-(--bk-radius) border border-border bg-bg p-2 font-mono text-fg"
-                />
-              </div>
+              <LocalDraftEditor
+                key={file.id}
+                file={file}
+                draftRef={draftRef}
+                draftId={draftId}
+                location={location}
+                sourceLive={() =>
+                  downloadable.current === file &&
+                  !active.current &&
+                  location?.isPoppedOut() === false &&
+                  connection === session.connection.getState()
+                }
+                edit={edit}
+                selectionChanged={selectionChanged}
+              />
             </>
           )}
           {view && (
@@ -345,13 +371,14 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                   <Button
                     type="button"
                     size="sm"
-                    onClick={() =>
+                    onClick={() => {
+                      if (downloadable.current !== file) return
                       setState({
                         ...view,
                         diff: diffText(file.original, file.draft),
                         status: 'idle',
                       })
-                    }
+                    }}
                   >
                     {t('panel.localFile.compare')}
                   </Button>
