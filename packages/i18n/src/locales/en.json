@@ -150,7 +150,7 @@
     },
     "localFile": {
       "title": "Local file",
-      "disclosure": "Open up to 6 text files from this device (128 KiB total). No autosave or agent access. Download a copy to keep a draft. Closing this panel, moving it to another window, switching workspaces, or reconnecting clears the open drafts.",
+      "disclosure": "Open up to 6 text files from this device (128 KiB total). No autosave or automatic agent access. Download a copy to keep a draft. Closing this panel, moving it to another window, switching workspaces, or reconnecting clears the open drafts.",
       "choose": "Choose local text files",
       "loading": "Reading selected files…",
       "draft": "Local draft",
@@ -164,6 +164,16 @@
       "modified": "edited",
       "closeActive": "Close current file",
       "clearAll": "Clear all files",
+      "handoff": {
+        "prepare": "Prepare selected text for Review",
+        "title": "Selected text for a new Review",
+        "description": "{{count}} UTF-16 code units. Put exactly this text in the empty new Review draft in this project. No filename, path, or other text is added. This does not send anything. Check for secrets before a later, separate Send.",
+        "preview": "Exact selected text",
+        "confirm": "Put in Review draft",
+        "select": "Select nonblank text in the local draft first. Split Unicode characters cannot be copied.",
+        "unavailable": "No eligible Review destination. In the same registered project, keep Local file and Review chat docked in the main window (split the panels if needed). Select New session, leave the task empty, and close Review activity when you are done with it. Then select text and try again.",
+        "copied": "Selected text was copied to the new Review draft. Nothing was sent. Open Review chat to inspect it and add your instructions."
+      },
       "error": {
         "unsupported": "Could not read the selected file as UTF‑8 text.",
         "tooLarge": "Choose a UTF‑8 text file up to 64 KiB, 20,000 characters and 400 lines.",
