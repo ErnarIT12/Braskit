@@ -36,6 +36,7 @@ export const attachWorktree = defineDomainCommand({
 export const readStagedWorktreeDiff = defineMethod({
   name: 'worktree.staged_diff',
   scope: 'write',
+  replay: false,
   params: ref.strict(),
   result: z.object({ text: z.string().max(STAGED_DIFF_MAX_BYTES) }),
 })
