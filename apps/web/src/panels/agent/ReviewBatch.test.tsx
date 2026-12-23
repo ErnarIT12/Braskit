@@ -14,6 +14,7 @@ import { AppProviders } from '../../providers.tsx'
 import { DraftMarkersContext } from '../../project-switch/context.ts'
 import { createDraftMarkers } from '../../project-switch/drafts.ts'
 import { fakeProjectsSession } from '../projects/fake-session.ts'
+import { Connections } from '../settings/Connections.tsx'
 import { ReviewBatch } from './ReviewBatch.tsx'
 
 afterEach(cleanup)
@@ -24,7 +25,9 @@ const first = '00000000-0000-4000-8000-000000000003'
 const second = '00000000-0000-4000-8000-000000000004'
 const sessionIds: ReviewBatchLink['sessionIds'] = [first, second]
 
-function setup(options: { supported?: boolean; lost?: boolean; language?: 'ru' | 'en' } = {}) {
+function setup(
+  options: { supported?: boolean; lost?: boolean; controls?: boolean; language?: 'ru' | 'en' } = {},
+) {
   const markers = createDraftMarkers()
   const f = fakeProjectsSession([])
   const openSession = vi.fn()
@@ -67,6 +70,7 @@ function setup(options: { supported?: boolean; lost?: boolean; language?: 'ru' |
   }
   const panel = (projectId: string, current = session) => (
     <AppProviders session={current} i18n={i18n}>
+      {options.controls && <Connections location={location} />}
       <DraftMarkersContext value={markers}>
         <ReviewBatch
           key={projectId}
@@ -241,4 +245,44 @@ test('paired consent alone guards a project switch and leaving its panel release
   act(() => h.move(true))
   expect(h.markers.current()).toBeNull()
   expect(h.sends()).toEqual([])
+})
+
+test('paused paired reviews stay editable, keep consent, never submit on toggles, and pause survives project/reconnect', async () => {
+  const h = setup({ controls: true })
+  const user = await prepare()
+  const strings = resources.en.translation.panel
+  const pause = () =>
+    screen.getByRole('checkbox', { name: strings.settings.connections.pause }) as HTMLInputElement
+  const consent = screen.getByRole('checkbox', {
+    name: strings.reviewBatch.accept,
+  }) as HTMLInputElement
+  const send = screen.getByRole('button', { name: strings.reviewBatch.send }) as HTMLButtonElement
+  const left = screen.getByRole('textbox', { name: 'Review 1' }) as HTMLTextAreaElement
+  await user.click(consent)
+  expect(send.disabled).toBe(false)
+  const calls = h.call.mock.calls.length
+  await user.click(pause())
+  await user.click(send)
+  if (!left.form) throw Error('Expected paired Review composer')
+  fireEvent.submit(left.form)
+  expect(send.disabled).toBe(true)
+  expect(consent.checked).toBe(true)
+  expect(left.value).toBe('First review text')
+  expect(h.sends()).toEqual([])
+  expect(h.call).toHaveBeenCalledTimes(calls)
+  await user.click(pause())
+  expect(send.disabled).toBe(false)
+  expect(consent.checked).toBe(true)
+  expect(h.sends()).toEqual([])
+  await user.click(pause())
+  h.rerender(h.panel(beta))
+  expect(pause().checked).toBe(true)
+  const old = h.connection.getState()
+  act(() => h.connection.setState({ status: 'connecting', attempt: 1 }, true))
+  act(() => h.connection.setState(old, true))
+  expect(pause().checked).toBe(true)
+  expect(h.sends()).toEqual([])
+  h.unmount()
+  setup({ controls: true })
+  expect(pause().checked).toBe(false)
 })

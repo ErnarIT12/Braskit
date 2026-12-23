@@ -14,7 +14,7 @@ import type { PanelWindowLocation } from '@braskit/workbench'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useDraftHold } from '../../project-switch/context.ts'
-import { useConnection, useSession } from '../../providers.tsx'
+import { useConnection, useReviewSending, useSession } from '../../providers.tsx'
 
 // Remember only recent IDs for this application instance. Layout and disk do not receive them.
 const remembered = new WeakMap<ClientSession, Map<string, string>>()
@@ -109,6 +109,7 @@ function BatchContent({
 }: Props) {
   const { t } = useTranslation()
   const client = useSession()
+  const { control, snapshot: sending } = useReviewSending()
   const connection = useConnection()
   const [tracked, setTracked] = useState<{
     client: ClientSession
@@ -249,8 +250,10 @@ function BatchContent({
     if (
       !owner ||
       !enabled ||
+      !control.permits(sending) ||
       !maySendNow() ||
       location?.isPoppedOut() !== false ||
+      !event.currentTarget.isConnected ||
       event.currentTarget.ownerDocument.defaultView !== window ||
       pending.current ||
       runId ||
@@ -365,6 +368,7 @@ function BatchContent({
   return enabled ? (
     <form className="max-h-48 space-y-2 overflow-auto p-2" onSubmit={(event) => void submit(event)}>
       <p>{t('panel.reviewBatch.disclosure')}</p>
+      {sending.paused && <p role="status">{t('panel.settings.connections.paused')}</p>}
       {lanes.map((index) => (
         <label key={index} className="grid gap-1">
           {t('panel.reviewBatch.task', { number: index + 1 })}
@@ -392,7 +396,7 @@ function BatchContent({
       <Button
         type="submit"
         size="sm"
-        disabled={!acknowledged || texts.some((text) => !text.trim())}
+        disabled={sending.paused || !acknowledged || texts.some((text) => !text.trim())}
       >
         {t('panel.reviewBatch.send')}
       </Button>
