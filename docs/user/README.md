@@ -32,7 +32,9 @@ Use **Open files** to switch between drafts. **Compare draft** compares the curr
 
 To keep the active draft, choose **Download draft copy (.txt)**. The download contains just its current text in UTF-8 and suggests the name `braskit-draft.txt`, regardless of the source name. If a save dialog opens, choose a different file from the original. Downloading does not reset the draft or its comparison.
 
-This is a list of files you picked, not a project directory. Braskit does not autosave, write edits back to the selected files, or send drafts to an agent. Closing the panel, switching workbenches, reconnecting, or moving the panel into a separate window clears every draft.
+In a registered workbench project, keep **Local file** and **Review chat** docked in the main window (split the panels if needed). In Review choose **New session**, leave its task completely empty, and finish using **Review activity** before closing that section. Select text in the local draft with the pointer or keyboard and choose **Prepare selected text for Review**. Inspect the literal selected text in the confirmation dialog, then cancel or choose **Put in Review draft**. Only the displayed selection is copied in memory, without adding the filename, path, original text, or instructions. The local file stays unchanged. Existing Review drafts are never replaced. No session is created and nothing is sent. Return to Review chat, check the copied text for secrets, and decide whether to add instructions and use the separate **Send** action. The existing pause for new Review submissions still applies. If either panel, project, or connection changes before confirmation, select again; the request is not queued.
+
+This is a list of files you picked, not a project directory. Braskit does not autosave or write edits back to the selected files. Closing the Local file panel, switching workbenches, reconnecting, or moving it into a separate window clears its drafts. Text already copied into Review follows the ordinary Review draft lifetime and project-switch protection.
 
 ## Draw or mark a sample area
 
