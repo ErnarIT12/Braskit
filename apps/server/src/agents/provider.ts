@@ -1,5 +1,7 @@
-import type { Capabilities, ProviderId } from '@braskit/contracts'
+import type { ProviderId } from '@braskit/contracts'
 import type { ReviewTokenReport } from './review-token-report.ts'
+
+export { readOnlyReviewCapabilities as readOnlyCapabilities } from '@braskit/core'
 
 export type AgentTurn = {
   sessionId: string
@@ -18,23 +20,4 @@ export type AgentTurn = {
 export type AgentProvider = {
   readonly id: ProviderId
   run(input: AgentTurn): Promise<string>
-}
-
-export const readOnlyCapabilities: Capabilities = {
-  transcript: 'structured',
-  resume: false,
-  fork: false,
-  rollback: false,
-  steer: null,
-  interrupt: false,
-  approvals: false,
-  questions: false,
-  planMode: false,
-  images: false,
-  subagents: false,
-  usage: null,
-  rateLimitSignals: false,
-  modelSwitch: false,
-  effortSwitch: false,
-  permissionModes: [{ id: 'read-only', risk: 'supervised' }],
 }
