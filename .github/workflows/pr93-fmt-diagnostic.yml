@@ -1,0 +1,157 @@
+name: PR93 formatter diagnostic
+
+on:
+  pull_request:
+    branches: [dot/fmt93-base-1dd0a1e7]
+    types: [opened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr93-fmt-1dd0a1e7
+  cancel-in-progress: false
+
+jobs:
+  formatter:
+    if: >-
+      github.repository == 'ErnarIT12/Braskit' &&
+      github.event.repository.private == true &&
+      github.run_attempt == 1 &&
+      github.event.pull_request.draft == true &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'dot/fmt93-base-1dd0a1e7' &&
+      github.event.pull_request.base.sha == '4b65a33905a3ad15b04ccd652e3f8d4aacb72fcd' &&
+      github.event.pull_request.head.ref == 'dot/fmt93-preview-1dd0a1e7'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      BASE_SHA: 4b65a33905a3ad15b04ccd652e3f8d4aacb72fcd
+      BASE_TREE: 1dd0a1e7c60a6514e24737a7274aec2b5262242f
+      INPUT_FILE: scripts/repo-checks/privacy.ts
+      INPUT_BLOB: ed69d24166831cb75572dfeec02302f146493c55
+      CONFIG_SHA256: a136c172fb6ecec0f967b65d1a8dd653d53c2b5b29b242e81e022179c7f5ec2d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Verify one workflow addition and select the fixed base
+        shell: bash
+        run: |
+          test "$(git show -s --format=%P HEAD)" = "$BASE_SHA"
+          test "$(git rev-parse "$BASE_SHA^{tree}")" = "$BASE_TREE"
+          expected="$(printf 'A\t%s' '.github/workflows/pr93-fmt-diagnostic.yml')"
+          test "$(git diff --no-renames --name-status "$BASE_SHA" HEAD)" = "$expected"
+          git checkout --detach --quiet "$BASE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$BASE_TREE"
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git hash-object "$INPUT_FILE")" = "$INPUT_BLOB"
+          test -z "$(git status --porcelain --untracked-files=no)"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Reflow the single file outside the checkout
+        shell: bash
+        env:
+          DIAGNOSTIC_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          export LC_ALL=C
+          repo="$PWD"
+          work="$(mktemp -d "$RUNNER_TEMP/pr93-fmt.XXXXXXXX")"
+          output="$RUNNER_TEMP/pr93-fmt-artifact"
+          mkdir "$output" "$work/home" "$work/src"
+          mkdir -p "$work/src/$(dirname "$INPUT_FILE")"
+          test "$(sha256sum .oxfmtrc.json | cut -d ' ' -f 1)" = "$CONFIG_SHA256"
+          cp .oxfmtrc.json "$work/src/.oxfmtrc.json"
+          cp "$INPUT_FILE" "$work/src/$INPUT_FILE"
+          clean=(env -i "PATH=$PATH" "HOME=$work/home" CI=1 GIT_CONFIG_NOSYSTEM=1 npm_config_userconfig=/dev/null)
+          test "$("${clean[@]}" pnpm --version)" = 12.23.0
+          test "$("${clean[@]}" node --version)" = v26.13.0
+          "${clean[@]}" pnpm --filter braskit install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --registry=https://registry.npmjs.org/
+          actual="$("${clean[@]}" node -p 'JSON.parse(require("node:fs").readFileSync("node_modules/oxfmt/package.json")).version')"
+          test "$actual" = 0.81.0
+          (
+            cd "$work/src"
+            "${clean[@]}" "$repo/node_modules/.bin/oxfmt" "$INPUT_FILE"
+            "${clean[@]}" "$repo/node_modules/.bin/oxfmt" --check "$INPUT_FILE"
+          )
+          test "$(git hash-object "$INPUT_FILE")" = "$INPUT_BLOB"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          cp "$work/src/$INPUT_FILE" "$output/privacy.ts"
+          test "$(wc -c < "$output/privacy.ts")" -le 16384
+          {
+            printf 'base_commit=%s\nbase_tree=%s\ndiagnostic_head=%s\n' "$BASE_SHA" "$BASE_TREE" "$DIAGNOSTIC_HEAD"
+            printf 'input=%s\ninput_git_blob=%s\noxfmt=%s\nnode=v26.13.0\npnpm=12.23.0\n' "$INPUT_FILE" "$INPUT_BLOB" "$actual"
+            printf 'config_sha256=%s\n' "$(sha256sum .oxfmtrc.json | cut -d ' ' -f 1)"
+            (cd "$output"; sha256sum privacy.ts)
+          } > "$output/provenance.txt"
+          test "$(wc -c < "$output/provenance.txt")" -le 2048
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr93-oxfmt-1dd0a1e7
+          path: |
+            ${{ runner.temp }}/pr93-fmt-artifact/privacy.ts
+            ${{ runner.temp }}/pr93-fmt-artifact/provenance.txt
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Collect original pinned formatter archives
+        id: formatter_archives
+        continue-on-error: true
+        shell: bash
+        run: |
+          ulimit -c 0
+          test "$(sha256sum pnpm-lock.yaml | cut -d ' ' -f 1)" = 49bb1e52b2f99df47a052c9d3dc5b7ae06492a0b52ae30d94a90ff6c6360672e
+          output="$RUNNER_TEMP/pr93-fmt-packages"
+          mkdir -m 700 "$output"
+          remaining=34603008
+          collect() {
+            local name="$1" url="$2" integrity="$3" cap="$4"
+            local size actual
+            if (( remaining < cap )); then cap="$remaining"; fi
+            (( cap > 0 ))
+            env -i "PATH=$PATH" LC_ALL=C prlimit --fsize="$cap:$cap" -- \
+              curl --disable --proto '=https' --proto-redir '=https' --max-redirs 0 \
+                --connect-timeout 8 --max-time 30 --retry 0 --max-filesize "$cap" \
+                --fail --silent --output "$output/$name" "$url"
+            size="$(wc -c < "$output/$name")"
+            (( size > 0 && size <= cap ))
+            actual="$(openssl dgst -sha512 -binary "$output/$name" | base64 -w 0)"
+            test "$actual" = "$integrity"
+            remaining=$((remaining - size))
+          }
+          collect oxfmt-0.81.0.tgz \
+            https://registry.npmjs.org/oxfmt/-/oxfmt-0.81.0.tgz \
+            'EIuSGUDB9hoHgppuQzTKI3DI1UJzPFTUrf3GGPqSef1tbdY1UNHsy240cOsPDxHFdvW6PJLr3WHS2RG1qvnd8Q==' 16777216
+          collect binding-linux-x64-gnu-0.81.0.tgz \
+            https://registry.npmjs.org/@oxfmt/binding-linux-x64-gnu/-/binding-linux-x64-gnu-0.81.0.tgz \
+            'BhYZ9V/2G/yce6mY2cvraetgy37sdwwXFoUhwdb2rruz9wnQY1qD42CIbgV5Yu43oNz1OhJ6EVK0Iw0dLyoUMQ==' 16777216
+          collect tinypool-2.2.0.tgz \
+            https://registry.npmjs.org/tinypool/-/tinypool-2.2.0.tgz \
+            'jBrmx4lYmaC9k/mgPbylxs7kBUxHtD8256up+HjLaDFfXScKJQyil+SWXSvhAtT7XHo+yTVlpB81PGmHP8oLSQ==' 1048576
+          printf '%s\n' 'Verified three original formatter archives.'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.formatter_archives.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: pr93-oxfmt-original-linux-x64-gnu-0.81.0
+          path: |
+            ${{ runner.temp }}/pr93-fmt-packages/oxfmt-0.81.0.tgz
+            ${{ runner.temp }}/pr93-fmt-packages/binding-linux-x64-gnu-0.81.0.tgz
+            ${{ runner.temp }}/pr93-fmt-packages/tinypool-2.2.0.tgz
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
