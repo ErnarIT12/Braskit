@@ -5,12 +5,10 @@ import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { createRun } from './support.ts'
 
-const panel = (page: Page) => page.getByTestId('panel-worktrees')
-
-async function openPanel(page: Page) {
-  const target = panel(page)
+async function openPanel(page: Page, title: 'Projects' | 'Worktrees') {
+  const target = page.getByTestId(`panel-${title.toLowerCase()}`)
   const tools = page.getByRole('navigation', { name: 'Workbench tools' })
-  await tools.getByRole('button', { name: 'Worktrees', exact: true }).click()
+  await tools.getByRole('button', { name: title, exact: true }).click()
   await expect(target).toBeVisible()
   return target
 }
@@ -34,7 +32,7 @@ test('worktree review fails closed on unsupported Windows installations', async 
   try {
     await run.init()
     const { page } = await run.launch()
-    const worktrees = await openPanel(page)
+    const worktrees = await openPanel(page, 'Worktrees')
     await expect(worktrees.getByTestId('worktree-unavailable')).toBeVisible()
     await expect(worktrees.getByRole('button', { name: 'Attach existing worktree…' })).toHaveCount(
       0,
@@ -96,16 +94,13 @@ test('reviews two separate local staged worktrees and retains attachments withou
     }))
 
     const first = await run.launch()
+    const firstProjects = await openPanel(first.page, 'Projects')
     await chooseFolder(first.app, main)
-    await first.page
-      .getByTestId('panel-projects')
-      .getByRole('button', { name: 'Add project…' })
-      .first()
-      .click()
+    await firstProjects.getByRole('button', { name: 'Add project…' }).first().click()
     await expect(
       first.page.locator('[data-testid="project-row"][data-inspection="ok"]'),
     ).toHaveCount(1)
-    const worktrees = await openPanel(first.page)
+    const worktrees = await openPanel(first.page, 'Worktrees')
     const parent = worktrees.getByRole('combobox', { name: 'Parent Git project' })
     const selection = worktrees.getByRole('combobox', { name: 'Attached worktree' })
     const attach = worktrees.getByRole('button', { name: 'Attach existing worktree…' })
@@ -140,7 +135,7 @@ test('reviews two separate local staged worktrees and retains attachments withou
     await first.app.close()
 
     const second = await run.launch()
-    const reopened = await openPanel(second.page)
+    const reopened = await openPanel(second.page, 'Worktrees')
     await reopened
       .getByRole('combobox', { name: 'Parent Git project' })
       .selectOption({ label: 'main' })
@@ -183,19 +178,16 @@ test('reviews two separate local staged worktrees and retains attachments withou
     expect(await readFile(join(b, 'edit.txt'), 'utf8')).toBe('STAGED_BRAVO\n')
     await expect(access(marker)).rejects.toMatchObject({ code: 'ENOENT' })
     // The scoped Workbench cannot browse the other registered Git project.
+    const secondProjects = await openPanel(second.page, 'Projects')
     await chooseFolder(second.app, unrelated)
-    await second.page
-      .getByTestId('panel-projects')
-      .getByRole('button', { name: 'Add project…' })
-      .first()
-      .click()
+    await secondProjects.getByRole('button', { name: 'Add project…' }).first().click()
     await expect(
       second.page.locator('[data-testid="project-row"][data-inspection="ok"]'),
     ).toHaveCount(2)
     await second.page
       .getByRole('combobox', { name: 'Workbench project' })
       .selectOption({ label: 'main' })
-    const scoped = await openPanel(second.page)
+    const scoped = await openPanel(second.page, 'Worktrees')
     const scopedParent = scoped.getByRole('combobox', { name: 'Parent Git project' })
     await expect(scopedParent).toBeDisabled()
     await expect(scopedParent.locator('option:checked')).toHaveText('main')
