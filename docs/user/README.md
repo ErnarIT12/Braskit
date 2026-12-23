@@ -26,7 +26,9 @@ In the main workbench window, open **Local file**, then **Choose local text file
 
 Use **Open files** to switch between drafts. **Compare draft** compares the current draft with its own original; **Reset draft** restores that original. With several files open, **Close current file** drops only the current draft and **Clear all files** drops all of them.
 
-This is a list of files you picked, not a project directory. Originals are never changed and drafts are not saved or sent to an agent. Closing the panel, switching workbenches, reconnecting, or moving the panel into a separate window clears every draft.
+To keep the active draft, choose **Download draft copy (.txt)**. The download contains just its current text in UTF-8 and suggests the name `braskit-draft.txt`, regardless of the source name. If a save dialog opens, choose a different file from the original. Downloading does not reset the draft or its comparison.
+
+This is a list of files you picked, not a project directory. Braskit does not autosave, write edits back to the selected files, or send drafts to an agent. Closing the panel, switching workbenches, reconnecting, or moving the panel into a separate window clears every draft.
 
 ## Draw or mark a sample area
 
