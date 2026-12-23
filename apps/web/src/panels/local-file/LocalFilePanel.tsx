@@ -21,6 +21,7 @@ import {
 } from '../agent/compare-review.ts'
 import { requestDraftDownload } from './download-draft.ts'
 import { readLocalBatch, type LocalFileBatch } from './read-text.ts'
+import { useLocalReviewHandoff } from './review-handoff.tsx'
 
 type LocalFile = { id: number; name: string; size: number; original: string; draft: string }
 type State = {
@@ -67,6 +68,17 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const view = available && state?.owner === owner ? state : null
   const file = view?.files[view.index] ?? null
   const loading = view?.status === 'loading'
+  const {
+    retire: retireHandoff,
+    selectionChanged,
+    action: handoffAction,
+    details: handoffDetails,
+  } = useLocalReviewHandoff({
+    location,
+    draftRef,
+    source: !loading ? file : null,
+    sourceLive: () => file !== null && downloadable.current === file && !active.current,
+  })
   useDraftHold(view?.files.some((f) => f.draft !== f.original) ?? false, view?.files)
 
   const cancel = useCallback(() => {
@@ -75,12 +87,13 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     read?.cancel()
   }, [])
   const clear = useCallback(() => {
+    retireHandoff()
     downloadable.current = null
     picker.current = null
     focusAfterClose.current = null
     cancel()
     setState(null)
-  }, [cancel])
+  }, [cancel, retireHandoff])
 
   useLayoutEffect(() => {
     clear()
@@ -140,6 +153,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
       input.value = ''
       return
     }
+    retireHandoff()
     cancel()
     downloadable.current = null
     const files = view?.files ?? []
@@ -189,6 +203,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
 
   function edit(draft: string): void {
     if (!view || !file || loading) return
+    retireHandoff()
     if (!textFits(draft) || draft.includes('\0')) {
       setState({ ...view, diff: null, status: 'draftLimit' })
       return
@@ -221,6 +236,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
 
   function closeFile(): void {
     if (!view || !file || loading) return
+    retireHandoff()
     downloadable.current = null
     const files = view.files.filter((_, i) => i !== view.index)
     if (!files.length) {
@@ -283,6 +299,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                     onChange={(event) => {
                       const next = event.currentTarget.selectedIndex
                       if (view.files[next] && view.index !== next) {
+                        retireHandoff()
                         downloadable.current = null
                         setState({ ...view, index: next, diff: null, status: 'idle' })
                       }
@@ -308,6 +325,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                   ref={draftRef}
                   value={file.draft}
                   onChange={(event) => edit(event.target.value)}
+                  onSelect={selectionChanged}
                   rows={10}
                   spellCheck={false}
                   autoComplete="off"
@@ -343,6 +361,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                   >
                     {t('panel.localFile.download')}
                   </Button>
+                  {handoffAction}
                   <Button
                     type="button"
                     size="sm"
@@ -375,6 +394,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
               </Button>
             </div>
           )}
+          {handoffDetails}
           {view?.diff && <DraftDiff lines={view.diff} />}
         </>
       ) : (
