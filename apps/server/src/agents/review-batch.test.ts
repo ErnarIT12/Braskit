@@ -388,6 +388,14 @@ test('restart preserves the receipt without starting previously queued work', as
     more: false,
   })
   expect(await after.call(startReviewBatch, action)).toEqual(receipt)
+  // Recovery of accepted links must not depend on a currently configured provider or new text.
+  const withoutProvider = f.connectServer()()
+  expect(
+    await withoutProvider.call(startReviewBatch, {
+      ...action,
+      texts: ['Different synthetic text', 'Still no new delivery'],
+    }),
+  ).toEqual(receipt)
   expect(await after.call(getReviewBatch, { projectId, runId })).toEqual({
     kind: 'found',
     receipt,
@@ -421,6 +429,11 @@ test('the persistent receipt cap rejects new IDs without expiring accepted IDs',
   const worker = f.startWorker()
   const reopened = f.connectServer(f.provider)()
   expect(await reopened.call(startReviewBatch, action)).toEqual(receipt)
+  expect(await reopened.call(getReviewBatch, { projectId: f.alpha, runId: action.runId })).toEqual({
+    kind: 'found',
+    receipt,
+    phases: ['failed', 'failed'],
+  })
   expect(await reopened.call(getReviewBatchSupport, { projectId: f.alpha })).toEqual({
     status: 'history_limit',
   })
@@ -840,7 +853,17 @@ test('discovery never exposes a foreign, non-Review, unlinked or removed child o
   const stored = f.storage.findReceipt(action.runId)
   if (stored?.outcome !== 'accepted') throw Error('Expected accepted fixture receipt')
   const original = ReviewBatchReceipt.parse(stored.result)
-  const read = f.connectServer(undefined)(['read'])
+  const legacy = f.connectServer()
+  const read = legacy(['read'])
+  const writer = legacy()
+  const scope = { projectId: f.alpha, runId: action.runId }
+  const expectNoLegacyLink = async () => {
+    expect(await read.call(getReviewBatch, scope)).toEqual({ kind: 'unknown' })
+    await expect(writer.call(startReviewBatch, action)).rejects.toMatchObject({
+      code: 'unavailable',
+      message: 'Review batch status is unavailable',
+    })
+  }
   const update = f.db.prepare('UPDATE command_receipts SET result=? WHERE command_id=?')
   const position = f.core.position()
   const effects = f.db.prepare('SELECT id, status, attempts FROM outbox ORDER BY id').all()
@@ -848,15 +871,18 @@ test('discovery never exposes a foreign, non-Review, unlinked or removed child o
   // All are unique, schema-valid IDs not referenced by a second pair receipt.
   // Inserting them as a child must not disclose even a session UUID from another project.
   for (const sessionId of [foreign, wrongProvider, unlinked, missing]) {
-    const corrupt = ReviewBatchReceipt.parse({
-      ...original,
-      children: [{ ...original.children[0], sessionId }, original.children[1]],
-    })
-    update.run(JSON.stringify(corrupt), action.runId)
-    const result = await read.call(listReviewBatches, { projectId: f.alpha })
-    expect(result).toEqual({ kind: 'unavailable' })
-    expect(JSON.stringify(result)).not.toContain(sessionId)
-    expect(JSON.stringify(result)).not.toContain(foreign)
+    for (const index of [0, 1] as const) {
+      const children = original.children.map((child, lane) =>
+        lane === index ? { ...child, sessionId } : child,
+      )
+      const corrupt = ReviewBatchReceipt.parse({ ...original, children })
+      update.run(JSON.stringify(corrupt), action.runId)
+      const result = await read.call(listReviewBatches, { projectId: f.alpha })
+      expect(result).toEqual({ kind: 'unavailable' })
+      expect(JSON.stringify(result)).not.toContain(sessionId)
+      expect(JSON.stringify(result)).not.toContain(foreign)
+      await expectNoLegacyLink()
+    }
   }
   // Keep the real Alpha session id, but forge both message and turn ids from a real,
   // independent Beta first turn. The SQL session predicate must reject the item BEFORE
@@ -909,8 +935,36 @@ test('discovery never exposes a foreign, non-Review, unlinked or removed child o
   expect(JSON.stringify(forgedResult)).not.toContain(foreignMessage.turnId)
   expect(itemGets).toEqual([])
   expect(itemQueries).toEqual([{ where, page, returned: [] }])
+  itemQueries.length = 0
+  await expectNoLegacyLink()
+  expect(itemGets).toEqual([])
+  expect(itemQueries).toEqual([
+    { where, page, returned: [] },
+    { where, page, returned: [] },
+  ])
+
+  // A corrupt accepted receipt is not proof that no work was enqueued.
+  update.run(JSON.stringify({ ...original, children: [] }), action.runId)
+  await expectNoLegacyLink()
 
   update.run(JSON.stringify(original), action.runId)
+  itemQueries.length = 0
+  expect(await writer.call(startReviewBatch, action)).toEqual({
+    ...scope,
+    sessionIds: original.children.map((child) => child.sessionId),
+  })
+  // An accepted duplicate needs only the scoped first-turn identities, not phase reads.
+  expect(itemQueries).toEqual(
+    original.children.map(({ sessionId, messageId, turnId }) => ({
+      where: { sessionId, turnId, id: messageId, kind: 'user_message', seq: 0 },
+      page,
+      returned: [messageId],
+    })),
+  )
+  expect(await read.call(getReviewBatch, scope)).toMatchObject({
+    kind: 'found',
+    phases: ['queued', 'queued'],
+  })
   expect(await read.call(listReviewBatches, { projectId: f.alpha })).toMatchObject({
     kind: 'ready',
     items: [{ receipt: { projectId: f.alpha, runId: action.runId } }],
@@ -943,10 +997,124 @@ test('discovery never exposes a foreign, non-Review, unlinked or removed child o
   const result = await read.call(listReviewBatches, { projectId: f.alpha })
   expect(result).toEqual({ kind: 'unavailable' })
   expect(JSON.stringify(result)).not.toContain(removed)
+  await expectNoLegacyLink()
   expect(f.core.position()).toBe(afterDelete)
   expect(f.db.prepare('SELECT id, status, attempts FROM outbox ORDER BY id').all()).toEqual(
     afterEffects,
   )
+  expect(f.requests).toHaveLength(0)
+  expect(f.logger.error).not.toHaveBeenCalled()
+})
+
+test.each([true, false])(
+  'deleted accepted child leaves the lost-ack pair unresolved (first child: %s)',
+  async (first) => {
+    const f = await fixture()
+    const connect = f.connectServer(f.provider)
+    const writer = connect()
+    const read = connect(['read'])
+    const action = input(f.alpha)
+    const scope = { projectId: f.alpha, runId: action.runId }
+    f.failPostCommit()
+    await expect(writer.call(startReviewBatch, action)).rejects.toMatchObject({
+      code: 'unavailable',
+    })
+    const stored = f.storage.findReceipt(action.runId)
+    if (stored?.outcome !== 'accepted') throw Error('Expected committed receipt')
+    const receipt = ReviewBatchReceipt.parse(stored.result)
+    const removed = receipt.children[first ? 0 : 1].sessionId
+    expect(
+      f.core.execute({
+        id: randomUUID(),
+        type: AGENT_COMMANDS.remove,
+        actor: { kind: 'user', id: 'fixture' },
+        payload: { sessionId: removed },
+      }).status,
+    ).toBe('accepted')
+
+    const position = f.core.position()
+    const effects = f.db.prepare('SELECT id, status, attempts FROM outbox ORDER BY id').all()
+    const expectUnavailable = async () => {
+      await expect(writer.call(startReviewBatch, action)).rejects.toMatchObject({
+        code: 'unavailable',
+        message: 'Review batch status is unavailable',
+      })
+    }
+    const expectUnknown = async () => {
+      expect(await read.call(getReviewBatch, scope)).toEqual({ kind: 'unknown' })
+    }
+    // Both duplicate-start and status recovery must retain the reservation boundary.
+    if (first) {
+      await expectUnavailable()
+      await expectUnknown()
+    } else {
+      await expectUnknown()
+      await expectUnavailable()
+    }
+    const competing = input(f.beta)
+    await expect(writer.call(startReviewBatch, competing)).rejects.toMatchObject({
+      code: 'rejected',
+      message: 'A review batch is still active',
+    })
+    expect(f.storage.findReceipt(competing.runId)).toBeNull()
+    expect(f.storage.findReceipt(action.runId)).toEqual(stored)
+    expect(f.core.position()).toBe(position)
+    expect(f.db.prepare('SELECT id, status, attempts FROM outbox ORDER BY id').all()).toEqual(
+      effects,
+    )
+    expect(f.requests).toHaveLength(0)
+    expect(f.logger.error).not.toHaveBeenCalled()
+  },
+)
+
+test('fresh acceptance needs no extra first-turn read, while failed duplicate proof stays uncertain', async () => {
+  const f = await fixture()
+  const writer = f.connectServer(f.provider)()
+  const action = input(f.alpha)
+  const scope = { projectId: f.alpha, runId: action.runId }
+  const listWhere = f.storage.listWhere
+  f.storage.listWhere = (collection, filters, bounds) => {
+    if (
+      collection === AGENT_ITEMS_COLLECTION &&
+      filters.kind === 'user_message' &&
+      filters.seq === 0
+    )
+      throw Error(privateMarker)
+    return listWhere(collection, filters, bounds)
+  }
+  const receipt = await writer.call(startReviewBatch, action)
+  const position = f.core.position()
+  const effects = f.db.prepare('SELECT id, status, attempts FROM outbox ORDER BY id').all()
+  expect(await writer.call(getReviewBatch, scope)).toEqual({ kind: 'unknown' })
+  await expect(writer.call(startReviewBatch, action)).rejects.toMatchObject({
+    code: 'unavailable',
+    message: 'Review batch status is unavailable',
+  })
+  f.storage.listWhere = listWhere
+  expect(await writer.call(startReviewBatch, action)).toEqual(receipt)
+  expect(await writer.call(getReviewBatch, scope)).toEqual({
+    kind: 'found',
+    receipt,
+    phases: ['queued', 'queued'],
+  })
+  // A verified child with uncertain phase is not the same as an unverified link.
+  const session = f.storage.get(AGENT_SESSIONS_COLLECTION, receipt.sessionIds[0])
+  if (!session) throw Error('Expected local session')
+  f.storage.applyOps([
+    {
+      op: 'upsert',
+      collection: AGENT_SESSIONS_COLLECTION,
+      entity: { ...session, status: 'idle', activeTurnId: null, activeTurnStartedAt: null },
+    },
+  ])
+  expect(await writer.call(getReviewBatch, scope)).toEqual({
+    kind: 'found',
+    receipt,
+    phases: ['unavailable', 'queued'],
+  })
+  expect(await writer.call(startReviewBatch, action)).toEqual(receipt)
+  expect(f.core.position()).toBe(position)
+  expect(f.db.prepare('SELECT id, status, attempts FROM outbox ORDER BY id').all()).toEqual(effects)
   expect(f.requests).toHaveLength(0)
   expect(f.logger.error).not.toHaveBeenCalled()
 })
