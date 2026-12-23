@@ -41,9 +41,12 @@ export function ReviewActivity(props: {
   filter: ReviewSessionFilter
   onFilter(filter: ReviewSessionFilter): void
   onToggle(): void
+  openSession: ((id: string) => void) | null
+  blockedByBatch: boolean
 }) {
   const { t, i18n } = useTranslation()
   const bodyId = useId()
+  const sessionHintId = useId()
   const time = new Intl.DateTimeFormat(i18n.resolvedLanguage, {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -150,19 +153,33 @@ export function ReviewActivity(props: {
                   ? t('panel.activity.filter.shown', { shown: sessions.rows.length })
                   : t('panel.activity.filter.noMatch')}
               </p>
+              {props.blockedByBatch && sessions.rows.length > 0 && (
+                <p id={sessionHintId} role="status" className="text-muted">
+                  {t('panel.activity.batchDraftHold')}
+                </p>
+              )}
               {sessions.rows.length > 0 && (
                 <ul className="space-y-1" aria-label={t('panel.activity.sessions')}>
                   {sessions.rows.map((row) => (
-                    <li
-                      key={row.id}
-                      aria-current={row.id === props.sessionId ? 'true' : undefined}
-                      className="flex flex-wrap gap-x-2"
-                    >
-                      <span className="font-medium">
-                        {t('panel.activity.sessionId', { id: row.id.slice(0, 8) })}
-                      </span>
-                      <span>{t(`panel.agent.state.${row.status}`)}</span>
-                      <ActivityTime at={row.at} format={time} />
+                    <li key={row.id} aria-current={row.id === props.sessionId ? 'true' : undefined}>
+                      <button
+                        type="button"
+                        disabled={!props.openSession}
+                        aria-disabled={props.blockedByBatch || undefined}
+                        aria-describedby={props.blockedByBatch ? sessionHintId : undefined}
+                        className="flex min-h-(--bk-row-height) max-w-full flex-wrap items-center gap-x-2 rounded-(--bk-radius) px-1 text-start hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent"
+                        onClick={() => props.openSession?.(row.id)}
+                      >
+                        <span className="sr-only">
+                          {t('panel.activity.openSession')}
+                          {': '}
+                        </span>
+                        <span className="font-medium">
+                          {t('panel.activity.sessionId', { id: row.id.slice(0, 8) })}
+                        </span>
+                        <span>{t(`panel.agent.state.${row.status}`)}</span>
+                        <ActivityTime at={row.at} format={time} />
+                      </button>
                     </li>
                   ))}
                 </ul>

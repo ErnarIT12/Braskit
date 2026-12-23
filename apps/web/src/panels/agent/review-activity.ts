@@ -1,3 +1,4 @@
+import type { CollectionState } from '@braskit/client-core'
 import type { AgentItem, AgentSession, Project } from '@braskit/contracts'
 
 const SESSION_LIMIT = 8
@@ -23,6 +24,25 @@ type SessionFields = Pick<
   AgentSession,
   'id' | 'projectId' | 'provider' | 'status' | 'lastActivityAt'
 >
+
+/** Recheck live store identities, not the eight-character label or a previously rendered row. */
+export function canOpenReviewSession(
+  projects: Pick<CollectionState<Project>, 'status' | 'byId' | 'ids'>,
+  sessions: Pick<CollectionState<AgentSession>, 'status' | 'byId' | 'ids'>,
+  projectId: string,
+  id: string,
+): boolean {
+  if (
+    projects.status !== 'ready' ||
+    sessions.status !== 'ready' ||
+    projects.byId[projectId]?.id !== projectId ||
+    !projects.ids.includes(projectId) ||
+    !sessions.ids.includes(id)
+  )
+    return false
+  const row = sessions.byId[id]
+  return row?.id === id && row.projectId === projectId && row.provider === 'openai-review'
+}
 
 export function reviewSessionActivity(
   rows: readonly SessionFields[],

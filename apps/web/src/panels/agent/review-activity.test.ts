@@ -1,6 +1,7 @@
-import type { AgentItem, AgentSession } from '@braskit/contracts'
+import type { AgentItem, AgentSession, Project } from '@braskit/contracts'
 import { expect, test } from 'vitest'
 import {
+  canOpenReviewSession,
   filterReviewProjects,
   recentReviewEvents,
   reviewSessionActivity,
@@ -142,4 +143,28 @@ test('filters before limiting the overview and does not mutate its source rows',
   expect(filterReviewProjects(input, 'idle')).toEqual({ total: 1, rows: [input[0]] })
   expect(filterReviewProjects(input, 'attention')).toEqual({ total: 0, rows: [] })
   expect(input[0]?.projectKey).toBe('idle')
+})
+
+test('an actionable row needs two current collections and both exact registered identities', () => {
+  const project = { id: 'p' } as Project
+  const row = { id: 's', projectId: 'p', provider: 'openai-review' } as AgentSession
+  const projects = { status: 'ready' as const, ids: ['p'], byId: { p: project } }
+  const sessions = { status: 'ready' as const, ids: ['s'], byId: { s: row } }
+  expect(canOpenReviewSession(projects, sessions, 'p', 's')).toBe(true)
+  for (const status of ['loading', 'stale', 'error'] as const) {
+    expect(canOpenReviewSession({ ...projects, status }, sessions, 'p', 's')).toBe(false)
+    expect(canOpenReviewSession(projects, { ...sessions, status }, 'p', 's')).toBe(false)
+  }
+  expect(canOpenReviewSession({ ...projects, ids: [] }, sessions, 'p', 's')).toBe(false)
+  expect(canOpenReviewSession(projects, { ...sessions, ids: [] }, 'p', 's')).toBe(false)
+  expect(canOpenReviewSession(projects, { ...sessions, byId: {} }, 'p', 's')).toBe(false)
+  for (const replacement of [
+    { ...row, id: 'other' },
+    { ...row, projectId: 'other' },
+    { ...row, provider: 'codex' } as AgentSession,
+  ]) {
+    expect(
+      canOpenReviewSession(projects, { ...sessions, byId: { s: replacement } }, 'p', 's'),
+    ).toBe(false)
+  }
 })

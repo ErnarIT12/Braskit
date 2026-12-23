@@ -45,6 +45,7 @@ type Props = {
   maySendNow(): boolean
   sessions: readonly Pick<AgentSession, 'id' | 'status' | 'nextSeq' | 'activeTurnId'>[]
   openSession(sessionId: string): void
+  onEditingChange?(editing: boolean): void
 }
 
 export function ReviewBatch(props: Props) {
@@ -103,6 +104,7 @@ function BatchContent({
   maySendNow,
   sessions,
   openSession,
+  onEditingChange,
 }: Props) {
   const { t } = useTranslation()
   const client = useSession()
@@ -175,6 +177,13 @@ function BatchContent({
       origin.current = null
     }
   }, [client, connection, projectId])
+
+  // Only expose a boolean. The texts and consent retain their original lifetime and scope.
+  const editing = submitting || (!runId && (texts.some((text) => text.length > 0) || acknowledged))
+  useLayoutEffect(() => {
+    onEditingChange?.(editing)
+    return () => onEditingChange?.(false)
+  }, [editing, onEditingChange])
 
   const snapshot =
     current &&

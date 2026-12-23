@@ -22,7 +22,11 @@ import {
 } from '../../providers.tsx'
 import { ReviewActivity } from './ReviewActivity.tsx'
 import { ReviewBatch } from './ReviewBatch.tsx'
-import { summarizeReviewProjects, type ReviewSessionFilter } from './review-activity.ts'
+import {
+  canOpenReviewSession,
+  summarizeReviewProjects,
+  type ReviewSessionFilter,
+} from './review-activity.ts'
 import { Transcript } from './Transcript.tsx'
 
 type FailureReason =
@@ -65,7 +69,11 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
   const projectId = workbenchProject ?? selectedProjectId
   const [sessionId, setSessionId] = useState('')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
-  const [failure, setFailure] = useState<Failure | null>(null)
+  const [failures, setFailures] = useState<{
+    project: symbol
+    bySession: ReadonlyMap<string, Failure>
+  } | null>(null)
+  const [batchEditing, setBatchEditing] = useState(false)
   const [pending, setPending] = useState(false)
   const [activityExpanded, setActivityExpanded] = useState(false)
   const [overviewOwner, setOverviewOwner] = useState<object | null>(null)
@@ -76,9 +84,12 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
   } | null>(null)
   const [retrying, setRetrying] = useState<string | null>(null)
   const [retried, setRetried] = useState<Record<string, string>>({})
+  const sessionPicker = useRef<HTMLSelectElement>(null)
   const sending = useRef(false)
   const panelRoot = useRef<HTMLDivElement>(null)
   const projectAuthority = useMemo(() => Symbol(), [client, projectId])
+  const failure =
+    failures?.project === projectAuthority ? failures.bySession.get(sessionId) : undefined
   const activeProject = useRef<symbol | null>(null)
   useLayoutEffect(() => {
     activeProject.current = projectAuthority
@@ -151,6 +162,24 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     return { mounted, scoped, onConnection, canDispatch }
   }
 
+  // A response belongs to the session that issued it, not whichever transcript is visible.
+  function recordFailure(target: string, next: Failure | null) {
+    setFailures((old) => {
+      const existing = old?.project === projectAuthority ? old.bySession : undefined
+      if ((existing?.get(target) ?? null) === next) return old
+      const bySession = new Map(existing)
+      if (next) bySession.set(target, next)
+      else bySession.delete(target)
+      return bySession.size ? { project: projectAuthority, bySession } : null
+    })
+  }
+
+  function chooseSession(target: string) {
+    // Ordinary errors are transient. An unknown send outcome must still be visible on return.
+    if (failure && failure !== 'panel.agent.uncertain') recordFailure(sessionId, null)
+    setSessionId(target)
+  }
+
   async function retry(turnId: string) {
     const owner = actionOwner()
     if (
@@ -165,20 +194,19 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     setPending(true)
     setRetrying(turnId)
     setRetried((old) => ({ ...old, [sessionId]: turnId }))
-    setFailure(null)
+    recordFailure(sessionId, null)
     try {
       await client.dispatch(retryAgentTurn, { sessionId, turnId })
     } catch (error) {
       if (!owner.scoped()) return
       // If the reply was lost, do not make a second paid attempt from the same row.
-      // Definitive protocol rejections are safe to try again when their blocker clears.
       const refused =
         error instanceof RpcCallError &&
         ['rejected', 'unknown_method', 'forbidden', 'bad_request'].includes(error.code)
       if (refused) {
         setRetried(({ [sessionId]: _turn, ...rest }) => rest)
       }
-      setFailure(refused ? failureKey(error) : 'panel.agent.uncertain')
+      recordFailure(sessionId, refused ? failureKey(error) : 'panel.agent.uncertain')
     } finally {
       if (owner.mounted()) {
         sending.current = false
@@ -194,7 +222,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     if (disabled || sending.current || !owner.canDispatch()) return
     sending.current = true
     setPending(true)
-    setFailure(null)
+    recordFailure(sessionId, null)
     let target = sessionId
     let issued = false
     try {
@@ -227,14 +255,29 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
         })
       }
     } catch (error) {
-      if (owner.onConnection()) setFailure(failureKey(error))
-      else if (issued && owner.scoped()) setFailure('panel.agent.uncertain')
+      if (owner.onConnection()) recordFailure(target, failureKey(error))
+      else if (issued && owner.scoped()) recordFailure(target, 'panel.agent.uncertain')
     } finally {
       if (owner.mounted()) {
         sending.current = false
         setPending(false)
       }
     }
+  }
+
+  function openActivitySession(id: string) {
+    if (
+      sending.current ||
+      pending ||
+      batchEditing ||
+      !canRead ||
+      !actionOwner().onConnection() ||
+      !canOpenReviewSession(projectStore.getState(), sessionStore.getState(), projectId, id)
+    )
+      return
+    chooseSession(id)
+    // The activity moves into the selected transcript; keep keyboard focus in its stable header.
+    sessionPicker.current?.focus()
   }
 
   function showActivity(events: readonly AgentItem[] | null) {
@@ -278,6 +321,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
               key={project.id}
               projectId={project.id}
               location={api.windowLocation}
+              onEditingChange={setBatchEditing}
               canRead={linked && canRead}
               canStart={linked && batchConfigured}
               maySendNow={() => actionOwner().canDispatch()}
@@ -285,12 +329,13 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
               openSession={(id) => {
                 const selected = choices.some((session) => session.id === id)
                 if (!selected || !actionOwner().onConnection()) return
-                setSessionId(id)
-                setFailure(null)
+                chooseSession(id)
               }}
             />
           ) : undefined
         }
+        openSession={linked && canRead && !pending ? openActivitySession : null}
+        blockedByBatch={batchEditing}
         expanded={activityExpanded}
         filter={
           activityFilter?.projectId === projectId && activityFilter.connection === connection
@@ -321,7 +366,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
             setProjectId(event.target.value)
             setActivityFilter(null)
             setSessionId('')
-            setFailure(null)
+            setFailures(null)
           }}
         >
           <option value="">{t('panel.agent.project')}</option>
@@ -338,12 +383,10 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
           <select
             className="min-w-0 flex-1 rounded-(--bk-radius) border border-border bg-surface p-1"
             aria-label={t('panel.agent.session')}
+            ref={sessionPicker}
             value={sessionId}
             disabled={pending || !linked}
-            onChange={(event) => {
-              setSessionId(event.target.value)
-              setFailure(null)
-            }}
+            onChange={(event) => chooseSession(event.target.value)}
           >
             <option value="">{t('panel.agent.new')}</option>
             {choices.map((row) => (

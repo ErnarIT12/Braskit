@@ -2,7 +2,9 @@ import { RpcCallError, type ClientSession, type CollectionState } from '@braskit
 import {
   agentSessionsTopic,
   getReviewAvailability,
+  getReviewBatchSupport,
   getReviewTokenUsage,
+  startReviewBatch,
   type ReviewTokenUsage,
   type AgentItem,
   type AgentLivePatch,
@@ -10,6 +12,7 @@ import {
   type AgentSession,
 } from '@braskit/contracts'
 import { createI18n, resources } from '@braskit/i18n'
+import type { PanelWindowLocation } from '@braskit/workbench'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -42,6 +45,7 @@ function setup(
   showConnections = false,
   language: 'en' | 'ru' = 'en',
   workbenchProject: string | null = null,
+  windowLocation?: PanelWindowLocation,
 ) {
   const { session, store, connection } = fakeProjectsSession([
     project(first, 'Alpha', {
@@ -91,7 +95,13 @@ function setup(
       kind: 'unavailable',
     }),
   )
+  const startBatch = vi.fn(async (_params: unknown) => {
+    throw new Error('Unexpected paired review start')
+  })
   function rpcCall(definition: { name: string }, params: unknown) {
+    if (definition.name === getReviewBatchSupport.name)
+      return Promise.resolve({ status: 'configured' })
+    if (definition.name === startReviewBatch.name) return startBatch(params)
     if (definition.name === getReviewAvailability.name) return call(definition, params)
     if (definition.name === getReviewTokenUsage.name) return usageCall(definition, params)
     throw new Error('Unexpected test RPC')
@@ -108,12 +118,22 @@ function setup(
     <AppProviders i18n={createI18n(language)} session={client}>
       {showConnections && <Connections />}
       <WorkbenchProjectContext value={workbenchProject}>
-        <Panel params={{}} panelId="agent" api={{ setTitle() {}, close() {}, updateParams() {} }} />
+        <Panel
+          params={{}}
+          panelId="agent"
+          api={{
+            setTitle() {},
+            close() {},
+            updateParams() {},
+            ...(windowLocation && { windowLocation }),
+          }}
+        />
       </WorkbenchProjectContext>
     </AppProviders>,
   )
   return {
     call,
+    startBatch,
     usageCall,
     dispatch,
     subscribe,
@@ -1111,4 +1131,238 @@ test('keeps cross-project activity out of project workbenches in Russian', async
   expect(screen.getByText(activity.noSessions)).toBeTruthy()
   expect(screen.queryByRole('button', { name: activity.overview.toggle })).toBeNull()
   expect(screen.queryByRole('region', { name: activity.overview.title })).toBeNull()
+})
+
+const activityRow = (key: string, owner: string) =>
+  ({
+    id: key,
+    projectId: owner,
+    provider: 'openai-review',
+    status: 'idle',
+    title: key,
+    lastActivityAt: '2026-12-09T10:00:00.000Z',
+    activeTurnId: null,
+    stopPending: false,
+    requested: { permissionMode: 'read-only', model: null, effort: null },
+    queue: { count: 0, paused: false },
+  }) as AgentSession
+
+test('activity opens the actual scoped session by keyboard, retaining each unsent draft without dispatch or token reads', async () => {
+  const { sessions, projects, dispatch, subscribe, usageCall } = setup(
+    undefined,
+    false,
+    'en',
+    first,
+  )
+  const a = activityRow('11111111-0000-4000-8000-111111111111', first)
+  const b = activityRow('22222222-0000-4000-8000-222222222222', first)
+  const other = activityRow('33333333-0000-4000-8000-333333333333', second)
+  act(() =>
+    sessions.setState({
+      ids: [a.id, b.id, other.id],
+      byId: { [a.id]: a, [b.id]: b, [other.id]: other },
+    }),
+  )
+  const user = userEvent.setup()
+  const selector = () => screen.getByRole('combobox', { name: 'Session' }) as HTMLSelectElement
+  await user.click(screen.getByRole('button', { name: 'Review activity' }))
+  const open = (prefix: string) =>
+    screen.getByRole('button', { name: new RegExp('Open review session: Session ' + prefix) })
+  expect(screen.queryByText('Session 33333333')).toBeNull()
+  expect(subscribe).not.toHaveBeenCalled()
+  await user.type(task(), 'A new review draft')
+  open('11111111').focus()
+  await user.keyboard('{Enter}')
+  expect(selector().value).toBe(a.id)
+  expect(document.activeElement).toBe(selector())
+  expect(task().value).toBe('')
+  await user.type(task(), 'First session draft')
+  await user.click(open('22222222'))
+  expect(selector().value).toBe(b.id)
+  await user.type(task(), 'Second session draft')
+  await user.click(open('11111111'))
+  expect(task().value).toBe('First session draft')
+  await user.selectOptions(selector(), '')
+  expect(task().value).toBe('A new review draft')
+  // A row can receive an event before React has painted a collection's synchronous change.
+  const stale = open('22222222')
+  act(() => {
+    sessions.setState({
+      byId: { [a.id]: a, [b.id]: { ...b, projectId: second }, [other.id]: other },
+    })
+    stale.click()
+  })
+  expect(selector().value).toBe('')
+  const unregistered = open('11111111')
+  act(() => {
+    projects.setState({ status: 'stale' })
+    unregistered.click()
+  })
+  expect(selector().value).toBe('')
+  expect(subscribe.mock.calls.map(([, params]) => params)).toEqual([
+    { sessionId: a.id },
+    { sessionId: b.id },
+    { sessionId: a.id },
+  ])
+  expect(dispatch).not.toHaveBeenCalled()
+  expect(usageCall).not.toHaveBeenCalled()
+})
+
+const activityA = '11111111-0000-4000-8000-111111111111'
+const activityB = '22222222-0000-4000-8000-222222222222'
+
+function activityNavigation(host?: PanelWindowLocation) {
+  const h = setup(undefined, false, 'en', first, host)
+  act(() =>
+    h.sessions.setState({
+      ids: [activityA, activityB],
+      byId: {
+        [activityA]: activityRow(activityA, first),
+        [activityB]: activityRow(activityB, first),
+      },
+    }),
+  )
+  return {
+    ...h,
+    user: userEvent.setup(),
+    picker: () => screen.getByRole('combobox', { name: 'Session' }) as HTMLSelectElement,
+    row: (key: string) =>
+      screen.getByRole('button', {
+        name: new RegExp('Open review session: Session ' + key.slice(0, 8)),
+      }),
+  }
+}
+
+function dockedLocation(): PanelWindowLocation {
+  const listeners = new Set<(outside: boolean) => void>()
+  return {
+    isPoppedOut: () => false,
+    onChange(listener) {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+  }
+}
+
+test.each([false, true])(
+  'activity links preserve both parallel drafts and consent before switching (transcript open: %s)',
+  async (selected) => {
+    const h = activityNavigation(dockedLocation())
+    if (selected) await h.user.selectOptions(h.picker(), activityA)
+    await h.user.click(screen.getByRole('button', { name: 'Review activity' }))
+    await h.user.click(screen.getByRole('button', { name: 'Parallel text review' }))
+    const left = (await screen.findByRole('textbox', { name: 'Review 1' })) as HTMLTextAreaElement
+    const right = screen.getByRole('textbox', { name: 'Review 2' }) as HTMLTextAreaElement
+    const consent = screen.getByRole('checkbox') as HTMLInputElement
+    await h.user.type(left, 'First unsent review')
+    await h.user.type(right, 'Second unsent review')
+    await h.user.click(consent)
+    const link = h.row(activityB)
+    const hint = screen.getByText(resources.en.translation.panel.activity.batchDraftHold)
+    expect(hint.getAttribute('role')).toBe('status')
+    expect(link.getAttribute('aria-describedby')).toBe(hint.id)
+    expect(link.getAttribute('aria-disabled')).toBe('true')
+    await h.user.click(link)
+    link.focus()
+    await h.user.keyboard('{Enter}')
+    expect(document.activeElement).toBe(link)
+    expect(h.picker().value).toBe(selected ? activityA : '')
+    expect(left.isConnected && right.isConnected).toBe(true)
+    expect(left.value).toBe('First unsent review')
+    expect(right.value).toBe('Second unsent review')
+    expect(consent.checked).toBe(true)
+    expect(h.subscribe).toHaveBeenCalledTimes(selected ? 1 : 0)
+    await h.user.clear(left)
+    expect(link.getAttribute('aria-disabled')).toBe('true')
+    await h.user.clear(right)
+    expect(link.getAttribute('aria-disabled')).toBe('true')
+    await h.user.click(consent)
+    expect(link.getAttribute('aria-disabled')).toBeNull()
+    link.focus()
+    await h.user.keyboard('{Enter}')
+    expect(h.picker().value).toBe(activityB)
+    expect(document.activeElement).toBe(h.picker())
+    expect(h.dispatch).not.toHaveBeenCalled()
+    expect(h.startBatch).not.toHaveBeenCalled()
+  },
+)
+
+test('activity waits for pair submission and preserves both drafts on definitive refusal', async () => {
+  const h = activityNavigation(dockedLocation())
+  const pending = Promise.withResolvers<never>()
+  h.startBatch.mockImplementationOnce(() => pending.promise)
+  await h.user.selectOptions(h.picker(), activityA)
+  await h.user.click(screen.getByRole('button', { name: 'Review activity' }))
+  await h.user.click(screen.getByRole('button', { name: 'Parallel text review' }))
+  await h.user.type(await screen.findByRole('textbox', { name: 'Review 1' }), 'First draft')
+  await h.user.type(screen.getByRole('textbox', { name: 'Review 2' }), 'Second draft')
+  await h.user.click(screen.getByRole('checkbox'))
+  await h.user.click(screen.getByRole('button', { name: 'Send two text reviews' }))
+  expect(screen.queryByRole('textbox', { name: 'Review 1' })).toBeNull()
+  const link = h.row(activityB)
+  const hint = screen.getByText(resources.en.translation.panel.activity.batchDraftHold)
+  expect(link.getAttribute('aria-describedby')).toBe(hint.id)
+  expect(link.getAttribute('aria-disabled')).toBe('true')
+  await h.user.click(link)
+  link.focus()
+  await h.user.keyboard('{Enter}')
+  expect(document.activeElement).toBe(link)
+  expect(h.picker().value).toBe(activityA)
+  expect(h.subscribe.mock.calls.map(([, params]) => params)).toEqual([{ sessionId: activityA }])
+
+  await act(async () => pending.reject(new RpcCallError('rejected', 'Synthetic refusal')))
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    resources.en.translation.panel.reviewBatch.refused,
+  )
+  expect(screen.getByRole('textbox', { name: 'Review 1' })).toHaveProperty('value', 'First draft')
+  expect(screen.getByRole('textbox', { name: 'Review 2' })).toHaveProperty('value', 'Second draft')
+  expect(screen.getByRole('checkbox')).toHaveProperty('checked', true)
+  expect(h.row(activityB).getAttribute('aria-disabled')).toBe('true')
+  expect(h.picker().value).toBe(activityA)
+  expect(h.startBatch).toHaveBeenCalledExactlyOnceWith({
+    runId: expect.any(String),
+    projectId: first,
+    acknowledged: true,
+    texts: ['First draft', 'Second draft'],
+  })
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.usageCall).not.toHaveBeenCalled()
+})
+
+test('an unconfirmed send warns only in its original session on return, with no repeat dispatch', async () => {
+  const h = activityNavigation()
+  const ack = Promise.withResolvers<{ position: number }>()
+  h.dispatch.mockImplementationOnce(() => ack.promise)
+  await h.user.selectOptions(h.picker(), activityA)
+  await h.user.click(screen.getByRole('button', { name: 'Review activity' }))
+  await h.user.type(task(), 'Only for A')
+  await h.user.click(send())
+  await h.user.click(h.row(activityB))
+  expect(h.picker().value).toBe(activityA)
+  expect(h.subscribe).toHaveBeenCalledTimes(1)
+  await act(async () => ack.reject(new RpcCallError('timeout', 'Synthetic timeout')))
+  const warning = resources.en.translation.panel.agent.uncertain
+  expect((await screen.findByRole('alert')).textContent).toBe(warning)
+  await h.user.click(h.row(activityB))
+  expect(h.picker().value).toBe(activityB)
+  expect(h.subscribe.mock.lastCall?.[1]).toEqual({ sessionId: activityB })
+  expect(screen.queryByText(warning)).toBeNull()
+  expect(task().value).toBe('')
+  await h.user.selectOptions(h.picker(), activityA)
+  expect(screen.getByRole('alert').textContent).toBe(warning)
+  expect(task().value).toBe('Only for A')
+  await h.user.selectOptions(h.picker(), activityB)
+  expect(screen.queryByText(warning)).toBeNull()
+  h.row(activityA).focus()
+  await h.user.keyboard('{Enter}')
+  expect(h.picker().value).toBe(activityA)
+  expect(h.subscribe.mock.lastCall?.[1]).toEqual({ sessionId: activityA })
+  expect(screen.getByRole('alert').textContent).toBe(warning)
+  expect(task().value).toBe('Only for A')
+  expect(h.dispatch).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ name: 'agent.message.send' }),
+    expect.objectContaining({ sessionId: activityA, text: 'Only for A' }),
+  )
+  expect(h.startBatch).not.toHaveBeenCalled()
+  expect(h.usageCall).not.toHaveBeenCalled()
 })
