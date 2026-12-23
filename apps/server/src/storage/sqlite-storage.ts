@@ -58,6 +58,11 @@ export function createSqliteStorage(db: DatabaseSync): CoreStorage {
     'INSERT OR REPLACE INTO command_receipts(command_id,type,outcome,position,result,code,message,received_at) VALUES(?,?,?,?,?,?,?,?)',
   )
   const receipt = db.prepare('SELECT * FROM command_receipts WHERE command_id=?')
+  const accepted = db.prepare(
+    `SELECT count(*) AS count FROM (
+      SELECT 1 FROM command_receipts WHERE type=? AND outcome='accepted' LIMIT ?
+    )`,
+  )
   const upsert = db.prepare(
     'INSERT INTO projection_rows(collection,id,data) VALUES(?,?,?) ON CONFLICT(collection,id) DO UPDATE SET data=excluded.data',
   )
@@ -226,6 +231,14 @@ export function createSqliteStorage(db: DatabaseSync): CoreStorage {
         ok ? null : r.message,
         Math.trunc(r.receivedAt),
       )
+    },
+    countAcceptedReceipts(type, limit) {
+      if (!Number.isSafeInteger(limit) || limit < 1) throw Error('Invalid receipt count limit')
+      const count = accepted.get(type, limit)?.count
+      if (typeof count !== 'number' || !Number.isSafeInteger(count)) {
+        throw Error('Invalid receipt count')
+      }
+      return count
     },
     findReceipt(commandId) {
       const row = receipt.get(commandId)
