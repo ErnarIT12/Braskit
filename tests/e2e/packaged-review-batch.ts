@@ -138,6 +138,15 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
       })
       await expect(success).toBeVisible()
       await expect(failure).toBeVisible()
+      const history = agent.getByRole('region', { name: 'Recent paired reviews' })
+      expect(relay.historyReads).toBe(0)
+      await history.getByRole('button', { name: 'Load recent pairs' }).click()
+      await expect(history.getByText('Completed', { exact: true })).toBeVisible()
+      await expect(history.getByText('Failed', { exact: true })).toBeVisible()
+      await expect(history.getByText(alpha, { exact: true })).toBeVisible()
+      expect(relay.historyReads).toBe(1)
+      expect(relay.originalCalls).toBe(1)
+      expect(fixture.observedCalls).toHaveLength(2)
       const successLink = success.getByRole('button', { name: /Open Review [12] transcript/ })
       const number = (await successLink.textContent())?.match(/[12]/)?.[0]
       if (number !== '1' && number !== '2') throw Error('Expected a numbered Review transcript')
@@ -155,6 +164,11 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
       await expect(transcript.getByRole('alert')).toContainText('Turn failed')
 
       await pick(beta)
+      await expect(history.getByText('Completed', { exact: true })).toHaveCount(0)
+      expect(relay.historyReads).toBe(1)
+      await history.getByRole('button', { name: 'Load recent pairs' }).click()
+      await expect(history.getByText('No accepted review pairs for this project.')).toBeVisible()
+      expect(relay.historyReads).toBe(2)
       if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
       const betaDraft = group.getByRole('textbox', { name: 'Review 1' })
       await expect(betaDraft).toHaveValue('')
@@ -175,6 +189,7 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
         moved.getByText('Open parallel text review in the main workbench window.'),
       ).toBeVisible()
       expect(relay.originalCalls).toBe(1)
+      expect(relay.historyReads).toBe(2)
       expect(fixture.observedCalls).toHaveLength(2)
     } finally {
       try {
