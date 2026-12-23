@@ -3,6 +3,10 @@ import {
   AgentSession,
   agentSessionsTopic,
   getReviewAvailability,
+  readStagedWorktreeDiff,
+  worktreesTopic,
+  worktreeSupport,
+  type Worktree,
   type AgentItem,
   type AgentLiveSnapshot,
 } from '@braskit/contracts'
@@ -15,7 +19,9 @@ import { createStore } from 'zustand/vanilla'
 import { agentPanel } from '../panels/agent/AgentPanel.tsx'
 import { stubDraftUrls } from '../panels/local-file/download-test-urls.ts'
 import { localFilePanel } from '../panels/local-file/LocalFilePanel.tsx'
+import { worktreesPanel } from '../panels/worktrees.tsx'
 import { fakeProjectsSession, project, NOW } from '../panels/projects/fake-session.ts'
+import { folderBridge } from '../panels/projects/render.tsx'
 import { Connections } from '../panels/settings/Connections.tsx'
 import { DraftMarkersContext } from '../project-switch/context.ts'
 import { createDraftMarkers } from '../project-switch/drafts.ts'
@@ -122,8 +128,34 @@ function setup(
   language: 'en' | 'ru' = 'en',
   initialTarget: 'one' | 'none' | 'two' | 'unknown' = 'one',
   settings = false,
+  staged = false,
 ) {
-  const h = fakeProjectsSession([project(alpha, 'Alpha'), project(beta, 'Beta')])
+  const inspection = { status: 'ok' as const, isGitRepo: staged, inspectedAt: NOW }
+  const h = fakeProjectsSession([
+    project(alpha, 'Alpha', { inspection }),
+    project(beta, 'Beta', { inspection }),
+  ])
+  const worktree: Worktree = {
+    id: '00000000-0000-4000-8000-000000000004',
+    projectId: alpha,
+    path: '/fixture/tree-a',
+    gitDir: '/fixture/git-a',
+  }
+  const other: Worktree = {
+    ...worktree,
+    id: '00000000-0000-4000-8000-000000000005',
+    path: '/fixture/tree-b',
+    gitDir: '/fixture/git-b',
+  }
+  const worktrees = createStore<CollectionState<Worktree>>(() => ({
+    status: 'ready',
+    seq: 0,
+    ids: [worktree.id, other.id],
+    byId: { [worktree.id]: worktree, [other.id]: other },
+  }))
+  const read = vi.fn(async (): Promise<{ text: string }> => ({ text: original }))
+  const pickFolder = vi.fn(async (): Promise<string | null> => null)
+  const bridge = staged ? folderBridge(pickFolder) : undefined
   const i18n = createI18n(language)
   const target = host()
   const source = host()
@@ -135,6 +167,8 @@ function setup(
     byId: { [review]: sessionRow },
   }))
   const call = vi.fn(async (def: { name: string }) => {
+    if (def.name === worktreeSupport.name && staged) return { available: true }
+    if (def.name === readStagedWorktreeDiff.name && staged) return read()
     if (def.name !== getReviewAvailability.name) throw new Error('Unexpected RPC')
     return { configured: true }
   })
@@ -165,7 +199,11 @@ function setup(
   const client = {
     ...h.session,
     collection: (topic: { name: string }) =>
-      topic.name === agentSessionsTopic.name ? sessions : h.store,
+      topic.name === agentSessionsTopic.name
+        ? sessions
+        : topic.name === worktreesTopic.name
+          ? worktrees
+          : h.store,
     rpc: { call, subscribe, subscribeLive },
   } as unknown as ClientSession
   const contexts = new Map(
@@ -175,12 +213,12 @@ function setup(
     ),
   )
   const chosen = vi.fn()
-  const Local = localFilePanel.component
+  const Local = staged ? worktreesPanel.component : localFilePanel.component
   const Agent = agentPanel.component
   function tree(id: string, mode: typeof initialTarget = 'one') {
     const context = contexts.get(id)!
     return (
-      <AppProviders session={client} i18n={i18n}>
+      <AppProviders session={client} i18n={i18n} bridge={bridge}>
         <ProjectSwitcher
           client={client}
           value={id}
@@ -224,9 +262,178 @@ function setup(
     subscribe,
     subscribeLive,
     sessions,
+    worktree,
+    other,
+    worktrees,
+    read,
+    pickFolder,
     tree,
   }
 }
+
+const stagedText = strings.worktrees
+function setupStaged() {
+  return setup('en', 'one', false, true)
+}
+const loadedDiff = () =>
+  screen.getByRole('textbox', { name: stagedText.snapshotText }) as HTMLTextAreaElement
+const stagedPrepare = () => screen.getByRole('button', { name: stagedText.handoff.prepare })
+const stagedPicker = () => screen.getByRole('combobox', { name: stagedText.selection })
+const stagedRefresh = () => screen.getByRole('button', { name: stagedText.refresh })
+async function loadStaged(h: ReturnType<typeof setupStaged>) {
+  await waitFor(() => expect(stagedPicker()).toHaveProperty('disabled', false))
+  await userEvent.selectOptions(stagedPicker(), h.worktree.id)
+  await userEvent.click(stagedRefresh())
+  await screen.findByRole('textbox', { name: stagedText.snapshotText })
+}
+function selectStaged() {
+  const input = loadedDiff()
+  const start = input.value.indexOf(selected)
+  expect(start).toBeGreaterThanOrEqual(0)
+  input.focus()
+  input.setSelectionRange(start, start + selected.length)
+  fireEvent.select(input)
+}
+
+test('loaded staged snapshot copies only confirmed displayed text into actual new Review, without a call', async () => {
+  const h = setupStaged()
+  await loadStaged(h)
+  expect(loadedDiff().readOnly).toBe(true)
+  expect(loadedDiff().value).toBe(original.replace(/\r\n/g, '\n'))
+  expect(h.read).toHaveBeenCalledTimes(1)
+  expect(h.call).toHaveBeenCalledTimes(3)
+  const before = h.call.mock.calls.length
+  const user = userEvent.setup()
+  selectStaged()
+  const input = loadedDiff()
+  const offsets = [input.selectionStart, input.selectionEnd]
+  stagedPrepare().focus()
+  await user.keyboard('{Enter}')
+  expect(within(dialog()).getByLabelText(stagedText.handoff.preview).textContent).toBe(selected)
+  expect(dialog().textContent).not.toContain(h.worktree.path)
+  expect(dialog().textContent).not.toContain('prefix')
+  expect(document.activeElement).toBe(within(dialog()).getByRole('button', { name: 'Cancel' }))
+  await user.keyboard('{Escape}')
+  expect(reviewDraft().value).toBe('')
+  selectStaged()
+  await user.click(stagedPrepare())
+  expect([input.selectionStart, input.selectionEnd]).toEqual(offsets)
+  await user.click(within(dialog()).getByRole('button', { name: stagedText.handoff.confirm }))
+  expect(reviewDraft().value).toBe(selected)
+  expect(loadedDiff().value).toBe(original.replace(/\r\n/g, '\n'))
+  expect(h.call).toHaveBeenCalledTimes(before)
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.contexts.get(alpha)!.markers.current()).not.toBeNull()
+})
+
+test.each(['project', 'tree', 'dock', 'connection'] as const)(
+  'same-batch %s restoration retires a loaded staged snapshot before stale confirmation',
+  async (event) => {
+    const h = setupStaged()
+    await loadStaged(h)
+    selectStaged()
+    await userEvent.click(stagedPrepare())
+    const old = within(dialog()).getByRole('button', { name: stagedText.handoff.confirm })
+    const row = h.store.getState().byId[alpha]!
+    const trees = h.worktrees.getState()
+    const link = h.connection.getState()
+    act(() => {
+      if (event === 'tree') {
+        h.worktrees.setState({ ids: [h.other.id], byId: { [h.other.id]: h.other } })
+        h.worktrees.setState(trees, true)
+      } else if (event === 'project') {
+        h.confirm({ remove: [alpha] })
+        h.confirm({ upsert: [row] })
+      } else if (event === 'dock') {
+        h.source.move(true)
+        h.source.move(false)
+      } else {
+        h.connection.setState({ status: 'connecting', attempt: 1 }, true)
+        h.connection.setState(link, true)
+      }
+      expect(old.isConnected).toBe(true)
+      old.click()
+    })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.queryByTestId('worktree-diff')).toBeNull()
+    expect(reviewDraft().value).toBe('')
+    expect(h.dispatch).not.toHaveBeenCalled()
+    expect(h.read).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(stagedRefresh()).toHaveProperty('disabled', false))
+    await userEvent.click(stagedRefresh())
+    expect(await screen.findByRole('textbox', { name: stagedText.snapshotText })).toBeTruthy()
+    expect(h.read).toHaveBeenCalledTimes(2)
+  },
+)
+
+test('late staged result after a same-ID reconnect cannot revive the old snapshot', async () => {
+  const h = setupStaged()
+  let finish!: (value: { text: string }) => void
+  h.read.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  await waitFor(() => expect(stagedPicker()).toHaveProperty('disabled', false))
+  await userEvent.selectOptions(stagedPicker(), h.worktree.id)
+  await userEvent.click(stagedRefresh())
+  expect(h.read).toHaveBeenCalledTimes(1)
+  const previous = h.connection.getState()
+  await act(async () => {
+    h.connection.setState({ status: 'connecting', attempt: 1 }, true)
+    h.connection.setState(previous, true)
+    finish({ text: 'old snapshot must not return' })
+  })
+  expect(screen.queryByTestId('worktree-diff')).toBeNull()
+  expect(screen.queryByRole('button', { name: stagedText.handoff.prepare })).toBeNull()
+  await waitFor(() => expect(stagedRefresh()).toHaveProperty('disabled', false))
+  await userEvent.click(stagedRefresh())
+  expect(loadedDiff().value).toBe(original.replace(/\r\n/g, '\n'))
+  expect(h.read).toHaveBeenCalledTimes(2)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test.each([false, true])(
+  'same-batch Refresh then Attach keeps the existing operation lock (dock changed: %s)',
+  async (move) => {
+    const h = setupStaged()
+    let finish!: (value: { text: string }) => void
+    h.read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    await waitFor(() => expect(stagedPicker()).toHaveProperty('disabled', false))
+    await userEvent.selectOptions(stagedPicker(), h.worktree.id)
+    const refresh = stagedRefresh()
+    const attach = screen.getByRole('button', { name: stagedText.attach }) as HTMLButtonElement
+    expect(refresh).toHaveProperty('disabled', false)
+    expect(attach.disabled).toBe(false)
+    act(() => {
+      refresh.click()
+      if (move) {
+        h.source.move(true)
+        h.source.move(false)
+      }
+      expect(attach.isConnected).toBe(true)
+      expect(attach.disabled).toBe(false)
+      attach.click()
+    })
+    expect(h.read).toHaveBeenCalledTimes(1)
+    expect(h.pickFolder).not.toHaveBeenCalled()
+    expect(h.dispatch).not.toHaveBeenCalled()
+    expect(attach.disabled).toBe(true)
+    await act(async () => finish({ text: original }))
+    if (move) expect(screen.queryByTestId('worktree-diff')).toBeNull()
+    else expect(loadedDiff().value).toBe(original.replace(/\r\n/g, '\n'))
+    await waitFor(() => expect(attach.disabled).toBe(false))
+    await userEvent.click(attach)
+    expect(h.pickFolder).toHaveBeenCalledTimes(1)
+    expect(h.dispatch).not.toHaveBeenCalled()
+  },
+)
 
 async function upload(text = original) {
   const input = screen.getByLabelText(strings.localFile.choose)
