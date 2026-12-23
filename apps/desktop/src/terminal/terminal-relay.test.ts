@@ -56,7 +56,7 @@ test('Pipe sends only canonical parsed request fields with correct size and gene
   assert.equal(toBrokerFrame(request, 8), undefined)
 })
 
-test('Dedicated relay stops on epoch change and never forwards stale pipe output or port input', () => {
+test('Dedicated relay sends framed bytes to the child and stops on an epoch change', () => {
   const seen: unknown[] = []
   class Port extends EventEmitter {
     start() {}
@@ -84,6 +84,9 @@ test('Dedicated relay stops on epoch change and never forwards stale pipe output
       invalidations++
     },
   })
+  const request = { kind: 'input', generation: 7, text: 'typed é' }
+  port.emit('message', { data: request, ports: [] })
+  assert.deepEqual(handled.splice(0), [wire(request)])
   output.write(wire({ kind: 'output', generation: 7, sequence: 1, text: 'only one' }))
   assert.equal(seen.length, 1)
   active = false

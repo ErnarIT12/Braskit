@@ -95,7 +95,7 @@ export function bindTerminalRelay(options: {
         }
         pendingSequence = undefined
       }
-      if (!writes.push(frame)) stop()
+      if (!writes.push(frame.bytes)) stop()
     })
     fromChild.on('data', (chunk: unknown) => {
       if (closed || !current() || stepping || !(chunk instanceof Uint8Array)) {
