@@ -3,7 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  AGENT_ITEMS_COLLECTION,
   AGENT_SESSIONS_COLLECTION,
+  AgentItem,
+  ReviewBatchReceipt,
+  RECENT_REVIEW_BATCH_LIMIT,
+  listReviewBatches,
   getReviewBatch,
   getReviewBatchSupport,
   MAX_REVIEW_BATCH_TEXT,
@@ -12,7 +17,9 @@ import {
   type Timers,
 } from '@braskit/contracts'
 import {
+  AGENT_COMMANDS,
   AGENT_EFFECTS,
+  readOnlyReviewCapabilities,
   MAX_REVIEW_BATCH_RECEIPTS,
   PROJECT_COMMANDS,
   REVIEW_BATCH_COMMAND,
@@ -26,11 +33,12 @@ import { createRpcClient, createRpcServer } from '@braskit/rpc'
 import { afterEach, expect, test, vi } from 'vitest'
 import { resolveProjectPath } from '../projects/paths.ts'
 import { openStateDatabase } from '../storage/database.ts'
-import { createSqliteStorage } from '../storage/sqlite-storage.ts'
+import { buildListQuery, createSqliteStorage } from '../storage/sqlite-storage.ts'
 import { agentDelivery, recoverPendingDeliveries } from './delivery.ts'
 import { createAgentPreviews } from './preview.ts'
 import type { AgentProvider } from './provider.ts'
 import { reviewBatchMethods } from './review-batch.ts'
+import { reviewBatchHistoryMethod } from './review-batch-history.ts'
 
 const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => {
@@ -160,7 +168,10 @@ async function fixture() {
       },
     }
     const server = createRpcServer({
-      methods: reviewBatchMethods(commandPort, storage, selected),
+      methods: [
+        ...reviewBatchMethods(commandPort, storage, selected),
+        reviewBatchHistoryMethod(state.db, storage),
+      ],
       topics: [],
       logger,
       position: () => actual.position(),
@@ -233,6 +244,9 @@ async function fixture() {
     },
     get storage() {
       return storage
+    },
+    get db() {
+      return state.db
     },
     fail() {
       failAtSecondMessage = true
@@ -366,6 +380,13 @@ test('restart preserves the receipt without starting previously queued work', as
   f.reopen()
   const worker = f.startWorker()
   const after = f.connectServer(f.provider)()
+  expect(await after.call(listReviewBatches, { projectId })).toEqual({
+    kind: 'ready',
+    items: [
+      { receipt, acceptedAt: new Date(clock.now()).toISOString(), phases: ['failed', 'failed'] },
+    ],
+    more: false,
+  })
   expect(await after.call(startReviewBatch, action)).toEqual(receipt)
   expect(await after.call(getReviewBatch, { projectId, runId })).toEqual({
     kind: 'found',
@@ -450,6 +471,9 @@ test('a removed project hides its batch and cannot start or relaunch it', async 
   expect(await client.call(getReviewBatch, { projectId: f.alpha, runId: action.runId })).toEqual({
     kind: 'unknown',
   })
+  expect(await client.call(listReviewBatches, { projectId: f.alpha })).toEqual({
+    kind: 'unavailable',
+  })
   await expect(client.call(startReviewBatch, action)).rejects.toMatchObject({ code: 'rejected' })
   expect(f.core.findOutcome(action.runId, REVIEW_BATCH_COMMAND)?.status).toBe('accepted')
 })
@@ -494,6 +518,15 @@ test('a failure after a normal core commit keeps the reservation until a read', 
     message: 'Another review batch is unresolved',
   })
   expect(f.storage.findReceipt(competing.runId)).toBeNull()
+  const history = await other.call(listReviewBatches, { projectId })
+  expect(history).toMatchObject({
+    kind: 'ready',
+    items: [{ receipt: { projectId, runId }, phases: ['queued', 'queued'] }],
+  })
+  await expect(other.call(startReviewBatch, competing)).rejects.toMatchObject({
+    code: 'rejected',
+    message: 'Another review batch is unresolved',
+  })
   expect(await other.call(getReviewBatch, { projectId: f.beta, runId })).toEqual({
     kind: 'unknown',
   })
@@ -541,4 +574,379 @@ test('storage faults in a support probe or an unstarted call do not expose detai
   expect(f.requests).toHaveLength(0)
   expect(f.logger.error).not.toHaveBeenCalled()
   expect(f.logger.warn).not.toHaveBeenCalled()
+})
+
+test('read-only project history reflects original mixed outcomes even after a later retry, with no new work', async () => {
+  const f = await fixture()
+  const connect = f.connectServer(f.provider)
+  const client = connect()
+  const action = input(f.alpha)
+  const first = await client.call(startReviewBatch, action)
+  const worker = f.startWorker()
+  await expect.poll(() => f.requests.length).toBe(2)
+  const original = f.storage.findReceipt(action.runId)
+  if (original?.outcome !== 'accepted') throw Error('Expected an original receipt')
+  const privateLink = ReviewBatchReceipt.parse(original.result)
+  for (const request of f.requests) {
+    if (request.sessionId === first.sessionIds[0]) request.settle('Private synthetic answer')
+    else request.fail()
+  }
+  await worker.idle()
+  const reader = f.connectServer(undefined)(['read'])
+  const initial = await reader.call(listReviewBatches, { projectId: f.alpha })
+  expect(initial).toEqual({
+    kind: 'ready',
+    items: [
+      {
+        receipt: first,
+        acceptedAt: new Date(clock.now()).toISOString(),
+        phases: ['completed', 'failed'],
+      },
+    ],
+    more: false,
+  })
+  expect(JSON.stringify(initial)).not.toContain('Private synthetic')
+  for (const child of privateLink.children) {
+    expect(JSON.stringify(initial)).not.toContain(child.messageId)
+    expect(JSON.stringify(initial)).not.toContain(child.turnId)
+  }
+  const retry = f.core.execute({
+    id: randomUUID(),
+    type: 'agent.turn.retry',
+    actor: { kind: 'user', id: 'fixture' },
+    payload: {
+      sessionId: privateLink.children[1].sessionId,
+      turnId: privateLink.children[1].turnId,
+    },
+  })
+  expect(retry.status).toBe('accepted')
+  await expect.poll(() => f.requests.length).toBe(3)
+  f.requests[2]!.settle('Successful later synthetic retry')
+  await worker.idle()
+
+  const other = await client.call(startReviewBatch, input(f.beta))
+  await expect.poll(() => f.requests.length).toBe(5)
+  for (const request of f.requests.slice(3)) request.settle('Separate synthetic review')
+  await worker.idle()
+  const position = f.core.position()
+  const before = f.db.prepare('SELECT id, status, attempts FROM outbox ORDER BY id').all()
+  expect(await reader.call(listReviewBatches, { projectId: f.alpha })).toEqual(initial)
+  expect(await reader.call(listReviewBatches, { projectId: f.beta })).toEqual({
+    kind: 'ready',
+    items: [
+      {
+        receipt: other,
+        acceptedAt: new Date(clock.now()).toISOString(),
+        phases: ['completed', 'completed'],
+      },
+    ],
+    more: false,
+  })
+  expect(await reader.call(listReviewBatches, { projectId: randomUUID() })).toEqual({
+    kind: 'unavailable',
+  })
+  await expect(
+    f.connectServer(undefined)(['write']).call(listReviewBatches, { projectId: f.alpha }),
+  ).rejects.toMatchObject({ code: 'forbidden' })
+  expect(f.core.position()).toBe(position)
+  expect(f.db.prepare('SELECT id, status, attempts FROM outbox ORDER BY id').all()).toEqual(before)
+  expect(f.requests).toHaveLength(5)
+  expect(f.logger.error).not.toHaveBeenCalled()
+})
+
+test('bounded history returns the last eight accepted pairs of the exact selected project in commit order', async () => {
+  const f = await fixture()
+  const accepted: string[] = []
+  for (let index = 0; index < RECENT_REVIEW_BATCH_LIMIT + 2; index++) {
+    const action = input(f.alpha)
+    const result = f.core.execute({
+      id: action.runId,
+      type: REVIEW_BATCH_COMMAND,
+      actor: { kind: 'user', id: 'fixture' },
+      payload: action,
+    })
+    expect(result.status).toBe('accepted')
+    accepted.unshift(action.runId)
+    if (index === 4) {
+      const other = input(f.beta)
+      expect(
+        f.core.execute({
+          id: other.runId,
+          type: REVIEW_BATCH_COMMAND,
+          actor: { kind: 'user', id: 'fixture' },
+          payload: other,
+        }).status,
+      ).toBe('accepted')
+    }
+  }
+  f.storage.saveReceipt({
+    commandId: randomUUID(),
+    type: REVIEW_BATCH_COMMAND,
+    receivedAt: clock.now(),
+    outcome: 'rejected',
+    code: 'fixture',
+    message: privateMarker,
+  })
+  const read = f.connectServer(undefined)(['read'])
+  const result = await read.call(listReviewBatches, { projectId: f.alpha })
+  if (result.kind !== 'ready') throw Error('Expected recent accepted pairs')
+  expect(result.more).toBe(true)
+  expect(result.items.map((item) => item.receipt.runId)).toEqual(
+    accepted.slice(0, RECENT_REVIEW_BATCH_LIMIT),
+  )
+  expect(result.items.every(({ phases }) => phases[0] === 'queued' && phases[1] === 'queued')).toBe(
+    true,
+  )
+  const other = await read.call(listReviewBatches, { projectId: f.beta })
+  expect(other).toMatchObject({
+    kind: 'ready',
+    more: false,
+    items: [{ receipt: { projectId: f.beta } }],
+  })
+  expect(f.requests).toHaveLength(0)
+  expect(JSON.stringify(result)).not.toContain(privateMarker)
+  const indexed = f.db
+    .prepare(
+      "EXPLAIN QUERY PLAN SELECT command_id, position, received_at, result FROM command_receipts WHERE type = 'agent.reviewBatch.start' AND outcome = 'accepted' ORDER BY position DESC, command_id DESC LIMIT ?",
+    )
+    .all(MAX_REVIEW_BATCH_RECEIPTS + 1)
+  expect(
+    indexed.some((row) => String(row.detail).includes('command_receipts_review_batches')),
+  ).toBe(true)
+})
+
+test('malformed, oversized or mismatched durable receipt fails closed instead of appearing as an empty history', async () => {
+  const f = await fixture()
+  const action = input(f.alpha)
+  const client = f.connectServer(f.provider)()
+  await client.call(startReviewBatch, action)
+  const row = f.storage.findReceipt(action.runId)
+  if (row?.outcome !== 'accepted') throw Error('Expected the accepted receipt')
+  const read = f.connectServer(undefined)(['read'])
+  const update = f.db.prepare('UPDATE command_receipts SET result = ? WHERE command_id = ?')
+  for (const raw of [
+    'not JSON ' + privateMarker,
+    JSON.stringify({ ...ReviewBatchReceipt.parse(row.result), runId: randomUUID() }),
+    JSON.stringify({ ...ReviewBatchReceipt.parse(row.result), extra: privateMarker }),
+    'x'.repeat(4097),
+  ]) {
+    update.run(raw, action.runId)
+    expect(await read.call(listReviewBatches, { projectId: f.alpha })).toEqual({
+      kind: 'unavailable',
+    })
+  }
+  update.run(JSON.stringify(row.result), action.runId)
+  expect(await read.call(listReviewBatches, { projectId: f.alpha })).toMatchObject({
+    kind: 'ready',
+  })
+  const duplicate = randomUUID()
+  f.storage.saveReceipt({
+    commandId: duplicate,
+    type: REVIEW_BATCH_COMMAND,
+    outcome: 'accepted',
+    position: f.core.position() + 1,
+    receivedAt: clock.now(),
+    result: { ...ReviewBatchReceipt.parse(row.result), runId: duplicate },
+  })
+  expect(await read.call(listReviewBatches, { projectId: f.alpha })).toEqual({
+    kind: 'unavailable',
+  })
+  expect(f.requests).toHaveLength(0)
+  expect(f.logger.error).not.toHaveBeenCalled()
+})
+
+test('a corrupted count above the accepted-pair cap fails closed and does not enumerate unbounded receipts', async () => {
+  const f = await fixture()
+  f.storage.transaction(() => {
+    for (let index = 1; index <= MAX_REVIEW_BATCH_RECEIPTS + 1; index++) {
+      const runId = randomUUID()
+      f.storage.saveReceipt({
+        commandId: runId,
+        type: REVIEW_BATCH_COMMAND,
+        receivedAt: clock.now(),
+        outcome: 'accepted',
+        position: index,
+        result: {
+          projectId: f.alpha,
+          runId,
+          children: Array.from({ length: 2 }, () => ({
+            sessionId: randomUUID(),
+            messageId: randomUUID(),
+            turnId: randomUUID(),
+          })),
+        },
+      })
+    }
+  })
+  const read = f.connectServer(undefined)(['read'])
+  expect(await read.call(listReviewBatches, { projectId: f.alpha })).toEqual({
+    kind: 'unavailable',
+  })
+  expect(f.requests).toHaveLength(0)
+})
+
+test('discovery never exposes a foreign, non-Review, unlinked or removed child of a schema-valid receipt', async () => {
+  const f = await fixture()
+  const createUnpaired = (projectId: string, provider: 'openai-review' | 'replay') => {
+    const result = f.core.execute({
+      id: randomUUID(),
+      type: AGENT_COMMANDS.create,
+      actor: { kind: 'user', id: 'fixture' },
+      payload: {
+        projectId,
+        provider,
+        capabilities: readOnlyReviewCapabilities,
+        title: null,
+        model: null,
+        effort: null,
+        permissionMode: 'read-only',
+      },
+    })
+    if (
+      result.status !== 'accepted' ||
+      typeof result.result !== 'object' ||
+      result.result === null ||
+      !('sessionId' in result.result) ||
+      typeof result.result.sessionId !== 'string'
+    )
+      throw Error('Expected the local unpaired fixture session')
+    return result.result.sessionId
+  }
+  const foreign = createUnpaired(f.beta, 'openai-review')
+  const wrongProvider = createUnpaired(f.alpha, 'replay')
+  const unlinked = createUnpaired(f.alpha, 'openai-review')
+  const missing = randomUUID()
+  const foreignMessageId = randomUUID()
+  expect(
+    f.core.execute({
+      id: randomUUID(),
+      type: AGENT_COMMANDS.send,
+      actor: { kind: 'user', id: 'fixture' },
+      payload: {
+        sessionId: foreign,
+        messageId: foreignMessageId,
+        mode: 'turn',
+        text: 'Synthetic foreign message',
+      },
+    }).status,
+  ).toBe('accepted')
+  const foreignMessage = AgentItem.parse(f.storage.get(AGENT_ITEMS_COLLECTION, foreignMessageId))
+  if (foreignMessage.kind !== 'user_message' || !foreignMessage.turnId)
+    throw Error('Expected the foreign first-turn fixture item')
+  expect(foreignMessage.sessionId).toBe(foreign)
+  expect(foreignMessage.seq).toBe(0)
+  const action = input(f.alpha)
+  await f.connectServer(f.provider)().call(startReviewBatch, action)
+  const stored = f.storage.findReceipt(action.runId)
+  if (stored?.outcome !== 'accepted') throw Error('Expected accepted fixture receipt')
+  const original = ReviewBatchReceipt.parse(stored.result)
+  const read = f.connectServer(undefined)(['read'])
+  const update = f.db.prepare('UPDATE command_receipts SET result=? WHERE command_id=?')
+  const position = f.core.position()
+  const effects = f.db.prepare('SELECT id, status, attempts FROM outbox ORDER BY id').all()
+
+  // All are unique, schema-valid IDs not referenced by a second pair receipt.
+  // Inserting them as a child must not disclose even a session UUID from another project.
+  for (const sessionId of [foreign, wrongProvider, unlinked, missing]) {
+    const corrupt = ReviewBatchReceipt.parse({
+      ...original,
+      children: [{ ...original.children[0], sessionId }, original.children[1]],
+    })
+    update.run(JSON.stringify(corrupt), action.runId)
+    const result = await read.call(listReviewBatches, { projectId: f.alpha })
+    expect(result).toEqual({ kind: 'unavailable' })
+    expect(JSON.stringify(result)).not.toContain(sessionId)
+    expect(JSON.stringify(result)).not.toContain(foreign)
+  }
+  // Keep the real Alpha session id, but forge both message and turn ids from a real,
+  // independent Beta first turn. The SQL session predicate must reject the item BEFORE
+  // app code obtains the foreign projection JSON; checking after a bare get is insufficient.
+  const forged = ReviewBatchReceipt.parse({
+    ...original,
+    children: [
+      { ...original.children[0], messageId: foreignMessage.id, turnId: foreignMessage.turnId },
+      original.children[1],
+    ],
+  })
+  update.run(JSON.stringify(forged), action.runId)
+  const where = {
+    sessionId: original.children[0].sessionId,
+    turnId: foreignMessage.turnId,
+    id: foreignMessage.id,
+    kind: 'user_message',
+    seq: 0,
+  }
+  const page = { orderBy: 'seq', direction: 'asc' as const, limit: 2 }
+  const { sql, params } = buildListQuery(AGENT_ITEMS_COLLECTION, where, page)
+  expect(f.db.prepare(sql).all(...params)).toEqual([])
+  const plan = f.db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...params)
+  expect(plan.some((row) => String(row.detail).includes('projection_rows_agent_items'))).toBe(true)
+  const itemGets: string[] = []
+  const itemQueries: Array<{
+    where: Readonly<Record<string, string | number>>
+    page: unknown
+    returned: string[]
+  }> = []
+  const get = f.storage.get
+  const listWhere = f.storage.listWhere
+  f.storage.get = (collection, id) => {
+    if (collection === AGENT_ITEMS_COLLECTION) itemGets.push(id)
+    return get(collection, id)
+  }
+  f.storage.listWhere = (collection, filters, bounds) => {
+    const result = listWhere(collection, filters, bounds)
+    if (collection === AGENT_ITEMS_COLLECTION)
+      itemQueries.push({
+        where: { ...filters },
+        page: bounds,
+        returned: result.map((row) => row.id),
+      })
+    return result
+  }
+  const forgedResult = await read.call(listReviewBatches, { projectId: f.alpha })
+  expect(forgedResult).toEqual({ kind: 'unavailable' })
+  expect(JSON.stringify(forgedResult)).not.toContain(foreignMessage.id)
+  expect(JSON.stringify(forgedResult)).not.toContain(foreignMessage.turnId)
+  expect(itemGets).toEqual([])
+  expect(itemQueries).toEqual([{ where, page, returned: [] }])
+
+  update.run(JSON.stringify(original), action.runId)
+  expect(await read.call(listReviewBatches, { projectId: f.alpha })).toMatchObject({
+    kind: 'ready',
+    items: [{ receipt: { projectId: f.alpha, runId: action.runId } }],
+  })
+  expect(itemGets).toEqual([])
+  expect(
+    itemQueries.some(({ returned }) => returned.includes(original.children[0].messageId)),
+  ).toBe(true)
+  expect(itemQueries.some(({ returned }) => returned.includes(foreignMessageId))).toBe(false)
+  expect(await read.call(listReviewBatches, { projectId: f.beta })).toEqual({
+    kind: 'ready',
+    items: [],
+    more: false,
+  })
+  expect(f.core.position()).toBe(position)
+  expect(f.db.prepare('SELECT id, status, attempts FROM outbox ORDER BY id').all()).toEqual(effects)
+
+  // A real session removal is intentional, but its old receipt must not invent a live link.
+  const removed = original.children[0].sessionId
+  expect(
+    f.core.execute({
+      id: randomUUID(),
+      type: AGENT_COMMANDS.remove,
+      actor: { kind: 'user', id: 'fixture' },
+      payload: { sessionId: removed },
+    }).status,
+  ).toBe('accepted')
+  const afterDelete = f.core.position()
+  const afterEffects = f.db.prepare('SELECT id, status, attempts FROM outbox ORDER BY id').all()
+  const result = await read.call(listReviewBatches, { projectId: f.alpha })
+  expect(result).toEqual({ kind: 'unavailable' })
+  expect(JSON.stringify(result)).not.toContain(removed)
+  expect(f.core.position()).toBe(afterDelete)
+  expect(f.db.prepare('SELECT id, status, attempts FROM outbox ORDER BY id').all()).toEqual(
+    afterEffects,
+  )
+  expect(f.requests).toHaveLength(0)
+  expect(f.logger.error).not.toHaveBeenCalled()
 })
