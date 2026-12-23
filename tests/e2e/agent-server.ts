@@ -1,16 +1,28 @@
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
+import type { Page } from '@playwright/test'
 
 const entry = fileURLToPath(new URL('../../apps/server/src/test-agent-server.ts', import.meta.url))
 
 // The real desktop discovers this server over its normal authenticated loopback bootstrap.
 // Launching a source fixture keeps the test tooling independent of the server package.
-export async function launchAgentFixture(home: string) {
-  const child = fork(entry, [home], {
+export async function launchAgentFixture(home: string, mode: 'single' | 'parallel' = 'single') {
+  const marks: Array<{ call: number; pending: number }> = []
+  const child = fork(entry, mode === 'parallel' ? [home, mode] : [home], {
     execArgv: [],
     env: { ...process.env, NODE_ENV: 'test', BRASKIT_REVIEW_API_KEY: '', BRASKIT_REVIEW_MODEL: '' },
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+  })
+  child.on('message', (message: unknown) => {
+    const data = record(message)
+    if (
+      data?.kind === 'provider' &&
+      typeof data.call === 'number' &&
+      typeof data.pending === 'number'
+    ) {
+      marks.push({ call: data.call, pending: data.pending })
+    }
   })
   const exited = once(child, 'close')
   let ready: unknown
@@ -25,8 +37,27 @@ export async function launchAgentFixture(home: string) {
     child.kill()
     throw new Error('Agent fixture readiness timed out', { cause: error })
   }
-  if (ready !== 'ready') throw new Error('Agent fixture exited before readiness')
+  let endpoint: ReturnType<typeof readFixtureEndpoint> | null = null
+  try {
+    if (mode === 'parallel') endpoint = readFixtureEndpoint(ready)
+    else if (ready !== 'ready') throw new Error('Agent fixture exited before readiness')
+  } catch (error) {
+    child.kill()
+    await exited
+    throw error
+  }
   return {
+    get observedCalls() {
+      return [...marks]
+    },
+    releaseParallel(call: number, outcome: 'complete' | 'fail') {
+      if (!endpoint) throw Error('Expected the parallel Review fixture')
+      child.send({ call, outcome })
+    },
+    async routeParallel(page: Page, packagedSocket: string) {
+      if (!endpoint) throw Error('Expected the parallel Review fixture')
+      return routeFixture(page, exactLoopbackSocket(packagedSocket), endpoint)
+    },
     release(outcome: 'complete' | 'fail') {
       child.send(outcome)
     },
@@ -41,4 +72,136 @@ export async function launchAgentFixture(home: string) {
       }
     },
   }
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function readFixtureEndpoint(value: unknown) {
+  const data = record(value)
+  if (data?.kind !== 'ready' || typeof data.url !== 'string' || typeof data.token !== 'string') {
+    throw Error('Parallel Review fixture did not become ready')
+  }
+  return { url: exactLoopbackSocket(data.url), token: data.token }
+}
+
+function exactLoopbackSocket(value: string) {
+  const url = URL.parse(value)
+  if (
+    !url ||
+    url.protocol !== 'ws:' ||
+    url.hostname !== '127.0.0.1' ||
+    url.pathname !== '/ws' ||
+    url.port === '' ||
+    url.search ||
+    url.hash ||
+    url.username ||
+    url.password
+  ) {
+    throw Error('Expected a synthetic loopback Review socket')
+  }
+  return url.href
+}
+
+function frame(value: unknown) {
+  if (typeof value !== 'string') return null
+  try {
+    return record(JSON.parse(value) as unknown)
+  } catch {
+    return null
+  }
+}
+
+// The untouched packaged renderer talks to a real synthetic loopback server via
+// Playwright. Only the fixture token is forwarded; no bundled-server token is reused.
+async function routeFixture(
+  page: Page,
+  packagedSocket: string,
+  endpoint: { url: string; token: string },
+) {
+  const state = { originalCalls: 0, duplicateAccepted: 0, lostReplies: 0, welcomes: 0 }
+  const duplicateId = 1_000_000_000
+  await page.routeWebSocket(packagedSocket, (renderer) => {
+    const upstream = new WebSocket(endpoint.url)
+    const queued: string[] = []
+    let stopped = false
+    let original: number | null = null
+    let accepted = false
+    let duplicate = false
+
+    function close() {
+      if (stopped) return
+      stopped = true
+      upstream.close()
+      void renderer.close({ code: 1012 }).catch(() => {})
+    }
+
+    function forward(data: string) {
+      if (upstream.readyState === WebSocket.OPEN) upstream.send(data)
+      else if (queued.length < 32) queued.push(data)
+      else close()
+    }
+
+    renderer.onClose(() => {
+      if (stopped) return
+      stopped = true
+      upstream.close()
+    })
+    renderer.onMessage((raw) => {
+      const data = frame(raw)
+      if (stopped || !data || typeof raw !== 'string') return
+      if (data.type === 'hello') {
+        forward(
+          JSON.stringify({
+            type: 'hello',
+            protocol: data.protocol,
+            client: data.client,
+            token: endpoint.token,
+          }),
+        )
+        return
+      }
+      forward(raw)
+      if (data.type === 'call' && data.method === 'agent.reviewBatch.start') {
+        state.originalCalls++
+        if (state.originalCalls === 1 && typeof data.id === 'number') {
+          original = data.id
+          // Same exact committed ID under a different test RPC envelope.
+          forward(JSON.stringify({ ...data, id: duplicateId }))
+        }
+      }
+    })
+    upstream.addEventListener('open', () => {
+      for (const item of queued.splice(0)) if (!stopped) upstream.send(item)
+    })
+    upstream.addEventListener('error', close)
+    upstream.addEventListener('close', close)
+    upstream.addEventListener('message', (event) => {
+      if (stopped) return
+      const data = frame(event.data)
+      if (!data || typeof event.data !== 'string') return
+      if (data.type === 'welcome') state.welcomes++
+      if (data.type === 'result' && original !== null && data.id === original) {
+        if (data.ok !== true) {
+          renderer.send(event.data)
+          return
+        }
+        accepted = true
+      } else if (data.type === 'result' && original !== null && data.id === duplicateId) {
+        duplicate = data.ok === true
+        if (duplicate) state.duplicateAccepted++
+        else close()
+      } else {
+        renderer.send(event.data)
+      }
+      if (accepted && duplicate && !stopped) {
+        state.lostReplies++
+        close()
+      }
+    })
+  })
+  return state
 }
