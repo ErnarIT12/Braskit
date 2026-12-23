@@ -418,11 +418,34 @@ test('staged Windows desktop downloads only the chosen draft without changing ei
     await expect(draft).toHaveValue('edited locally')
     await draft.press('Control+y')
     await expect(draft).toHaveValue('edited locally')
-    const edited = 'second temporary 😀\nend'
-    await draft.fill(edited)
+    await draft.fill('second temporary 😀\nend')
+    const edited = 'second revised 😀\nend'
+    await panel.getByRole('button', { name: 'Find in draft' }).click()
+    const search = panel.getByRole('textbox', { name: 'Find literal text' })
+    await expect(search).toBeFocused()
+    await search.fill('temporary')
+    await panel.getByRole('textbox', { name: 'Replace with' }).fill('revised')
+    await search.press('Enter')
+    await expect(draft).toBeFocused()
+    await expect(panel.getByText('Match 1 of 1', { exact: true })).toBeVisible()
+    expect(
+      await draft.evaluate((node) => {
+        const area = node as unknown as {
+          value: string
+          selectionStart: number
+          selectionEnd: number
+        }
+        return area.value.slice(area.selectionStart, area.selectionEnd)
+      }),
+    ).toBe('temporary')
+    await panel.getByRole('button', { name: 'Replace selected match' }).click()
+    await expect(draft).toHaveValue(edited)
+    await draft.press('Escape')
+    await expect(search).toHaveCount(0)
+    await expect(draft).toBeFocused()
     await panel.getByRole('button', { name: 'Compare draft' }).click()
     const comparison = panel.getByTestId('local-file-diff')
-    await expect(comparison).toContainText('+ second temporary')
+    await expect(comparison).toContainText('+ second revised')
     expect(await gate.evaluate((s) => s.count)).toBe(0)
     await gate.evaluate((s) => {
       s.armed = true
@@ -431,7 +454,7 @@ test('staged Windows desktop downloads only the chosen draft without changing ei
     await expect.poll(() => gate.evaluate((s) => s.result)).toBe('completed')
     expect(await readFile(copy)).toEqual(Buffer.from(edited, 'utf8'))
     await expect(draft).toHaveValue(edited)
-    await expect(comparison).toContainText('+ second temporary')
+    await expect(comparison).toContainText('+ second revised')
     await switcher.focus()
     await switcher.press('Home')
     await expect(draft).toHaveValue('edited locally')
