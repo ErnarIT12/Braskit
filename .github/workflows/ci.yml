@@ -126,10 +126,8 @@ jobs:
             pnpm --filter @braskit/desktop exec vite build --config "$config"
           done
           pnpm --filter @braskit/desktop exec node scripts/verify-terminal-preloads.ts
-          out=apps/desktop/out/terminal
-          for file in fixture/fixture-main.mjs worker/terminal-worker.mjs renderer/terminal.js renderer/terminal.css renderer/.vite/license.md; do
-            test -s "$out/$file"
-          done
+          python3 -B tests/e2e/terminal-fixture/test-stage-fixture.py
+          python3 -B tests/e2e/terminal-fixture/stage-fixture.py --check-build
           qa=$(mktemp -d "$RUNNER_TEMP/braskit-terminal-build.XXXXXXXX")
           /usr/bin/cc -std=c11 -Wall -Wextra -Wpedantic -Werror -O2 -D_FORTIFY_SOURCE=3 -fstack-protector-strong -Wl,-z,relro,-z,now tests/e2e/terminal-fixture/staged-pty-reporter.c -o "$qa/braskit-pty-reporter"
           test -s "$qa/braskit-pty-reporter"
