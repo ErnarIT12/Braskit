@@ -487,8 +487,7 @@ test.each(['repository', 'list', 'filter', 'clear', 'dock', 'connection'] as con
           target: { value: 'pulls' },
         })
       else if (change === 'filter') fireEvent.change(status, { target: { value: 'closed' } })
-      else if (change === 'clear')
-        fireEvent.click(screen.getByRole('button', { name: 'Clear', exact: true }))
+      else if (change === 'clear') fireEvent.click(screen.getByRole('button', { name: /^Clear$/ }))
       else if (change === 'dock') {
         h.move(true)
         h.move(false)
