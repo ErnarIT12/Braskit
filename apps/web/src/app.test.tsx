@@ -196,13 +196,28 @@ test('notices from the start and from the workbench are shown until dismissed', 
 })
 
 test('a removed project falls back to shared and cancellation does not silently reselect it', async () => {
-  const { projects } = setup({ status: 'connecting', attempt: 1 }, [], true)
+  const { connection, projects } = setup({ status: 'connecting', attempt: 1 }, [], true)
   const id = '00000000-0000-4000-8000-000000000001'
   const registered = project(id, 'Alpha')
   const add = () => projects.setState({ ids: [id], byId: { [id]: registered } })
   act(add)
   const pick = screen.getByRole('combobox', { name: 'Workbench project' }) as HTMLSelectElement
   expect(pick.value).toBe('')
+  expect(pick.disabled).toBe(true)
+  await userEvent.selectOptions(pick, id)
+  expect(pick.value).toBe('')
+  act(() =>
+    connection.setState(
+      {
+        status: 'open',
+        server: { name: 'braskit-server', version: '1.0.0' },
+        protocol: PROTOCOL_VERSION,
+        session: { id: 's', scopes: ['read'] },
+      },
+      true,
+    ),
+  )
+  expect(pick.disabled).toBe(false)
   await userEvent.selectOptions(pick, id)
   expect(pick.value).toBe(id)
   act(() => projects.setState({ ids: [], byId: {} }))
