@@ -12,9 +12,9 @@ Switching workbenches clears the current Review selection and unsent draft. Save
 
 ## Run a text review
 
-Open **Review chat** in the toolbar. The optional provider needs [server-side configuration](../operations/server.md#optional-openai-review). **Settings → Connections** reports configuration, not account access or billing. Only explicitly submitted text goes to the OpenAI API; files and local paths are not sent automatically. Completed replies are saved to the local transcript.
+Open **Review chat** in the toolbar. The optional provider needs [server-side configuration](../operations/server.md#optional-openai-review). The **OpenAI Review** status at the bottom opens **Settings → Connections**. It reports server configuration, not account access or billing. Only explicitly submitted text goes to the OpenAI API; files and local paths are not sent automatically. Completed replies are saved to the local transcript.
 
-Expand **Review activity** to filter sessions and inspect recent events. Select a session. If its latest turn succeeded, choose **Show measured tokens** when offered. Reported input and output counts are kept for up to five minutes, not saved with the transcript. A missing count is not zero.
+Expand **Review activity** to filter sessions and inspect recent events. Choose a session row to open its transcript. Switching sessions keeps each session’s unsent task and any unconfirmed-send warning with that session. Opening a transcript does not send a message. Activity links stay paused while you edit a pair of reviews or wait for its submission result. A definitive refusal does not discard your drafts or send them again. If its latest turn succeeded, choose **Show measured tokens** when offered. Reported input and output counts are kept for up to five minutes, not saved with the transcript. A missing count is not zero.
 
 In **Shared workbench**, choose **Review activity → Across projects** for a read-only summary of recorded session statuses. It does not start or coordinate agents.
 
