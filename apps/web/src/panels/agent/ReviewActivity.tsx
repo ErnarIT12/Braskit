@@ -12,12 +12,15 @@ import {
   type ReviewSessionFilter,
 } from './review-activity.ts'
 
-function ActivityTime({ at, format }: { at: string; format: Intl.DateTimeFormat }) {
+function activityTimeLabel(at: string, format: Intl.DateTimeFormat): string | null {
   const timestamp = Date.parse(at)
-  if (!Number.isFinite(timestamp)) return null
-  return (
+  return Number.isFinite(timestamp) ? format.format(timestamp) : null
+}
+
+function ActivityTime({ at, label }: { at: string; label: string | null }) {
+  return label === null ? null : (
     <time dateTime={at} className="text-muted">
-      {format.format(timestamp)}
+      {label}
     </time>
   )
 }
@@ -160,28 +163,34 @@ export function ReviewActivity(props: {
               )}
               {sessions.rows.length > 0 && (
                 <ul className="space-y-1" aria-label={t('panel.activity.sessions')}>
-                  {sessions.rows.map((row) => (
-                    <li key={row.id} aria-current={row.id === props.sessionId ? 'true' : undefined}>
-                      <button
-                        type="button"
-                        disabled={!props.openSession}
-                        aria-disabled={props.blockedByBatch || undefined}
-                        aria-describedby={props.blockedByBatch ? sessionHintId : undefined}
-                        className="flex min-h-(--bk-row-height) max-w-full flex-wrap items-center gap-x-2 rounded-(--bk-radius) px-1 text-start hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent"
-                        onClick={() => props.openSession?.(row.id)}
+                  {sessions.rows.map((row) => {
+                    const session = t('panel.activity.sessionId', { id: row.id.slice(0, 8) })
+                    const status = t(`panel.agent.state.${row.status}`)
+                    const at = activityTimeLabel(row.at, time)
+                    const name = [`${t('panel.activity.openSession')}: ${session}`, status, at]
+                      .filter(Boolean)
+                      .join(', ')
+                    return (
+                      <li
+                        key={row.id}
+                        aria-current={row.id === props.sessionId ? 'true' : undefined}
                       >
-                        <span className="sr-only">
-                          {t('panel.activity.openSession')}
-                          {': '}
-                        </span>
-                        <span className="font-medium">
-                          {t('panel.activity.sessionId', { id: row.id.slice(0, 8) })}
-                        </span>
-                        <span>{t(`panel.agent.state.${row.status}`)}</span>
-                        <ActivityTime at={row.at} format={time} />
-                      </button>
-                    </li>
-                  ))}
+                        <button
+                          type="button"
+                          disabled={!props.openSession}
+                          aria-label={name}
+                          aria-disabled={props.blockedByBatch || undefined}
+                          aria-describedby={props.blockedByBatch ? sessionHintId : undefined}
+                          className="flex min-h-(--bk-row-height) max-w-full flex-wrap items-center gap-x-2 rounded-(--bk-radius) px-1 text-start hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent"
+                          onClick={() => props.openSession?.(row.id)}
+                        >
+                          <span className="font-medium">{session}</span>
+                          <span>{status}</span>
+                          <ActivityTime at={row.at} label={at} />
+                        </button>
+                      </li>
+                    )
+                  })}
                 </ul>
               )}
               {sessions.limited && (
@@ -206,7 +215,7 @@ export function ReviewActivity(props: {
                     {events.map((event) => (
                       <li key={event.id} className="flex flex-wrap gap-x-2">
                         <span>{t(`panel.activity.event.${event.label}`)}</span>
-                        <ActivityTime at={event.at} format={time} />
+                        <ActivityTime at={event.at} label={activityTimeLabel(event.at, time)} />
                       </li>
                     ))}
                   </ol>

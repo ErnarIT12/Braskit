@@ -1403,3 +1403,25 @@ test('an unconfirmed send warns only in its original session on return, with no 
   expect(h.startBatch).not.toHaveBeenCalled()
   expect(h.usageCall).not.toHaveBeenCalled()
 })
+
+test.each(['en', 'ru'] as const)(
+  'uses a distinct spoken Review action, session, status and displayed time (%s)',
+  async (language) => {
+    const h = setup(undefined, false, language, first)
+    const row = activityRow(activityA, first)
+    act(() => h.sessions.setState({ ids: [row.id], byId: { [row.id]: row } }))
+    const { activity, agent } = resources[language].translation.panel
+    await userEvent.click(screen.getByRole('button', { name: activity.title }))
+    const listing = within(screen.getByRole('list', { name: activity.sessions }))
+    const time = new Intl.DateTimeFormat(language, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(Date.parse(row.lastActivityAt))
+    const value = activity.sessionId.replace('{{id}}', row.id.slice(0, 8))
+    const button = listing.getByRole('button', {
+      name: `${activity.openSession}: ${value}, ${agent.state.idle}, ${time}`,
+    })
+    expect(button.querySelector('time')?.getAttribute('datetime')).toBe(row.lastActivityAt)
+    expect(h.dispatch).not.toHaveBeenCalled()
+  },
+)
