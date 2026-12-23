@@ -11,6 +11,11 @@ export function validReviewHandoffText(text: string): boolean {
   )
 }
 
+/** Keep the controlled value identical to the DOM; a repeated CRLF write can reset selection. */
+export function textareaDisplayValue(text: string): string {
+  return text.replace(/\r\n?/g, '\n')
+}
+
 /** Selection offsets address the displayed textarea value, including its normalized line breaks. */
 export function selectedReviewText(
   draft: string,
@@ -19,7 +24,7 @@ export function selectedReviewText(
   end: number,
 ): TextSelection | null {
   if (
-    displayed !== draft.replace(/\r\n?/g, '\n') ||
+    displayed !== textareaDisplayValue(draft) ||
     !Number.isSafeInteger(start) ||
     !Number.isSafeInteger(end) ||
     start < 0 ||
