@@ -91,6 +91,28 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
       await consent.check()
       await expect(consent).toBeChecked()
       await expect(send).toBeEnabled()
+      const sourceTab = page.locator('.dv-tab').filter({ hasText: /^Agent$/ })
+      const pause = page.getByRole('checkbox', {
+        name: 'Pause new Review submissions in this window',
+      })
+      await tools.getByRole('button', { name: 'Settings' }).click()
+      await pause.check()
+      await sourceTab.click()
+      await expect(send).toBeDisabled()
+      await expect(consent).toBeChecked()
+      for (const index of [0, 1] as const) {
+        await expect(group.getByRole('textbox', { name: `Review ${index + 1}` })).toHaveValue(
+          prompts[index],
+        )
+      }
+      expect(relay.originalCalls).toBe(0)
+      expect(fixture.observedCalls).toEqual([])
+      await tools.getByRole('button', { name: 'Settings' }).click()
+      await pause.uncheck()
+      await sourceTab.click()
+      await expect(send).toBeEnabled()
+      expect(relay.originalCalls).toBe(0)
+      expect(fixture.observedCalls).toEqual([])
       await send.click()
 
       await expect.poll(() => relay.lostReplies).toBe(1)
