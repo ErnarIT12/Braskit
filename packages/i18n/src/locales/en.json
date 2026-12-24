@@ -170,7 +170,34 @@
       "modeLabel": "Run view",
       "mode": {
         "single": "Single",
-        "parallel": "Parallel"
+        "parallel": "Parallel",
+        "overview": "Across projects"
+      },
+      "overview": {
+        "title": "Across-project coding status",
+        "scope": "Registered projects shown on this page. Current connection only.",
+        "disclosure": "Check coding runs owned by this local connection, not a global agent inventory. Review sessions are separate in Review Activity. No reported run does not mean the server is idle or that charges are absent. A local proposal may still await your decision. No task contents or provider requests.",
+        "statusLabel": "Across-project coding status",
+        "status": {
+          "scopeUnavailable": "A visible main-workbench connection with read and write access is required.",
+          "empty": "No registered projects to check.",
+          "initial": "Project status has not been checked.",
+          "loading": "Checking the shown projects on the local server…",
+          "ready": "Local snapshot checked. Status may change and the snapshot expires after 10 seconds.",
+          "unavailable": "Project status could not be verified.",
+          "expired": "Snapshot expired. Check the shown projects again."
+        },
+        "range": "Showing projects {{start}}–{{end}} of {{total}}",
+        "projects": "Shown registered projects",
+        "previous": "Previous projects",
+        "next": "Next projects",
+        "refresh": "Check shown projects",
+        "unchecked": "Not checked",
+        "rowUnavailable": "Project status unavailable.",
+        "single": "Single Draft Coding",
+        "parallel": "Parallel Draft Coding",
+        "none": "No own run reported",
+        "nonePair": "No own pair reported"
       },
       "parallel": {
         "title": "Parallel Draft Coding (API)",
