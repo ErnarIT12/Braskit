@@ -3,6 +3,7 @@ import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { exerciseLinuxWorkspaceFoundation } from './linux-workspace-foundation.ts'
 import { createRun } from './support.ts'
 
 async function openPanel(page: Page, title: 'Projects' | 'Worktrees') {
@@ -275,6 +276,11 @@ test('reviews two separate local staged worktrees and retains attachments withou
       1,
     )
     await expect(agent.getByRole('button', { name: 'Send task' })).toBeDisabled()
+    // The existing handoff was only a local Review draft. Clear it before exercising a
+    // separate Local file draft in the same already-open, nonpackaged Linux workbench.
+    await task.fill('')
+    await expect(task).toHaveValue('')
+    await exerciseLinuxWorkspaceFoundation(second.app, second.page, root)
     expect(
       [main, a, b].map((folder) => ({
         status: git(folder, 'status', '--porcelain=v1'),
