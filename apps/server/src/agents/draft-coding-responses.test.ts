@@ -74,10 +74,10 @@ test('only a completed single tool call and bounded continuation reasoning are d
 
 test('flat literal arguments reject duplicate, disguised duplicate, nested and ambiguous inputs', () => {
   assert.deepEqual(Object.keys(parseLiteralArguments(' { } \n\t ', [])), [])
-  const args = parseLiteralArguments(
-    '{"new_text":"a\\n\\t\\uD83D\\uDE00","old_text":"\\\"b\\\""}',
-    ['old_text', 'new_text'],
-  )
+  const args = parseLiteralArguments('{"new_text":"a\\n\\t\\uD83D\\uDE00","old_text":"\\"b\\""}', [
+    'old_text',
+    'new_text',
+  ])
   assert.equal(args.old_text, '"b"')
   assert.equal(args.new_text, 'a\n\t😀')
   for (const raw of [
@@ -98,6 +98,15 @@ test('flat literal arguments reject duplicate, disguised duplicate, nested and a
     assert.throws(() => parseLiteralArguments(raw, ['old_text', 'new_text']), failure)
   }
   assert.throws(() => parseLiteralArguments('{"path":"x"}', []), failure)
+  for (let code = 0; code < 32; code++)
+    assert.throws(
+      () =>
+        parseLiteralArguments('{"old_text":"a' + String.fromCharCode(code) + 'b","new_text":"c"}', [
+          'old_text',
+          'new_text',
+        ]),
+      failure,
+    )
 })
 
 test('rejects invalid status, content type, byte cap, and malformed UTF-8 before parsing', async () => {

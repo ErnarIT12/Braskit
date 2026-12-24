@@ -175,7 +175,6 @@ export function parseLiteralArguments(
 ): Record<string, string> {
   if (raw.length > maxArgumentsUnits) throw draftCodingFailure()
   let index = 0
-  const token = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y
   const skip = () => {
     while (index < raw.length && /[ \t\n\r]/.test(raw[index]!)) index++
   }
@@ -187,13 +186,26 @@ export function parseLiteralArguments(
   }
   function literal(): string {
     skip()
-    token.lastIndex = index
-    const found = token.exec(raw)
-    if (!found) throw draftCodingFailure()
-    index = token.lastIndex
-    const parsed: unknown = JSON.parse(found[0])
-    if (typeof parsed !== 'string' || !parsed.isWellFormed()) throw draftCodingFailure()
-    return parsed
+    const start = index
+    if (raw[index++] !== '"') throw draftCodingFailure()
+    while (index < raw.length) {
+      const char = raw[index++]!
+      if (char === '"') {
+        const parsed: unknown = JSON.parse(raw.slice(start, index))
+        if (typeof parsed !== 'string' || !parsed.isWellFormed()) throw draftCodingFailure()
+        return parsed
+      }
+      // JSON strings must escape every C0 control. Scan explicitly rather than
+      // accepting arbitrary content or relying on a control-character regex.
+      if (char.charCodeAt(0) < 32) throw draftCodingFailure()
+      if (char !== '\\') continue
+      const escape = raw[index++]
+      if (escape === 'u') {
+        if (!/^[0-9a-fA-F]{4}$/.test(raw.slice(index, index + 4))) throw draftCodingFailure()
+        index += 4
+      } else if (!escape || !'"\\/bfnrt'.includes(escape)) throw draftCodingFailure()
+    }
+    throw draftCodingFailure()
   }
   if (!take('{')) throw draftCodingFailure()
   const result: Record<string, string> = Object.create(null) as Record<string, string>
@@ -264,6 +276,8 @@ export async function readDraftCodingJson(
   signal.addEventListener('abort', onAbort, { once: true })
   if (signal.aborted) onAbort()
   let complete = false
+  let succeeded = false
+  let value: unknown
   try {
     const decoder = new TextDecoder('utf-8', { fatal: true })
     const parts: string[] = []
@@ -278,22 +292,27 @@ export async function readDraftCodingJson(
       signal.throwIfAborted()
       if (chunk.done) {
         parts.push(decoder.decode())
-        return JSON.parse(parts.join('')) as unknown
+        value = JSON.parse(parts.join('')) as unknown
+        succeeded = true
+        break
       }
       bytes += chunk.value.byteLength
       if (++chunks > maxChunks || bytes > maxResponseBytes) throw draftCodingFailure()
       parts.push(decoder.decode(chunk.value, { stream: true }))
     }
   } catch {
-    throw draftCodingFailure()
-  } finally {
-    signal.removeEventListener('abort', onAbort)
-    try {
-      if (cancellation) await cancellation
-      else if (!complete) await cancel()
-      reader.releaseLock()
-    } catch {
-      throw new DraftCodingTransportCleanupError()
-    }
+    // Report the outcome only after transport cleanup has actually settled.
   }
+  signal.removeEventListener('abort', onAbort)
+  try {
+    if (cancellation) await cancellation
+    else if (!complete) await cancel()
+    reader.releaseLock()
+  } catch {
+    // An uncertain cleanup must poison the adapter transport lease, even if
+    // JSON parsing succeeded. Do not return a result before this check.
+    throw new DraftCodingTransportCleanupError()
+  }
+  if (!succeeded) throw draftCodingFailure()
+  return value
 }
