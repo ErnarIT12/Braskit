@@ -8,7 +8,7 @@ Braskit is a desktop workbench for local Git projects. Keep a separate layout fo
 
 ## What works today
 
-- **Project workbenches.** Open tools from the toolbar and arrange them as tabs or splits. Each project keeps its own layout. Theme, density, language, keyboard shortcuts, and saved layout presets are shared.
+- **Project workbenches.** Open tools from the toolbar and arrange them as tabs or splits. Each project keeps its own layout. The project’s Welcome panel shows its last folder check, text Review readiness, and shortcuts to existing tools. Theme, density, language, keyboard shortcuts, and saved layout presets are shared.
 - **Review chat.** Optional OpenAI Review sends text only on explicit submission. It does not read project files, run commands, or edit code. Compare a saved reply with text you paste. Settings shows whether the server is configured, not whether your API account is authenticated.
 - **Review activity.** Filter sessions and see recent events. In the shared workbench, opt in to a read-only status summary across projects. When the selected session's latest turn succeeded, you can check its measured input and output tokens if reported. Choose **Show recent project tokens** to see a snapshot of the latest measured Review in each contributing session of this project (up to five minutes). These counts are not costs, subscription usage, or session totals.
 - **Local file drafts.** Open up to six text files you choose, switch between temporary drafts, and compare each with its original. Download the active draft as a separate UTF-8 text file. Braskit does not write edits back to the selected files. You can explicitly prepare selected text in an empty new Review draft; only a separate Send transmits text.
