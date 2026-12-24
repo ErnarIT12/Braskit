@@ -312,6 +312,12 @@
         "noMatch": "No projects have reviews in this status.",
         "count": "Showing {{shown}} of {{total}} matching projects."
       },
+      "projectTokens": {
+        "show": "Show recent project tokens",
+        "hint": "Only the latest successful Review per session can count. The server keeps measurements for up to five minutes across at most 32 sessions. Not lifetime usage, cost or quota.",
+        "reported": "Measured sessions: {{sessions}} · {{input}} input tokens · {{output}} output tokens",
+        "unavailable": "No recent project measurements available."
+      },
       "tokenUsage": {
         "show": "Show measured tokens",
         "loading": "Checking token usage…",
