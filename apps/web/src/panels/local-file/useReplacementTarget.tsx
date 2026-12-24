@@ -12,6 +12,7 @@ import {
   selectedReplacementText,
 } from '../../review-handoff/replacement-model.ts'
 import { useHandoffScope } from '../../review-handoff/scope.ts'
+import type { ReplacementTarget } from '../../review-handoff/replacement-broker.ts'
 
 type File = { id: number; name: string; draft: string }
 type Armed<T extends File> = {
@@ -20,6 +21,7 @@ type Armed<T extends File> = {
   element: HTMLTextAreaElement
   ticket: HandoffTicket
   selection: TextSelection
+  name: string
   unbind: (() => void) | null
 }
 type Undo<T extends File> = {
@@ -29,6 +31,13 @@ type Undo<T extends File> = {
   element: HTMLTextAreaElement
   ticket: HandoffTicket
 }
+export type PrivateReplacementTarget = {
+  selection: TextSelection
+  permits(): boolean
+  prepare(replacement: string): ReplacementTarget | null
+  retire(): void
+}
+
 const wrap = 'h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere'
 
 function visible(element: HTMLElement): boolean {
@@ -79,9 +88,11 @@ export function useReplacementTarget<T extends File>({
   const undoButton = useRef<HTMLButtonElement>(null)
   const held = useRef<Armed<T> | null>(null)
   const undoHeld = useRef<Undo<T> | null>(null)
+  const privateHeld = useRef<Armed<T> | null>(null)
   const [armed, setArmed] = useState<Armed<T> | null>(null)
   const [undo, setUndo] = useState<Undo<T> | null>(null)
   const [unavailable, setUnavailable] = useState(false)
+  const [privateActive, setPrivateActive] = useState(false)
 
   // Taking the local permission is silent; broker listeners must not run between
   // the final source/target checks and a committed local mutation.
@@ -90,12 +101,17 @@ export function useReplacementTarget<T extends File>({
     held.current = null
     return item
   }, [])
+  const retirePrivate = useCallback(() => {
+    privateHeld.current = null
+    setPrivateActive(false)
+  }, [])
   const disarm = useCallback(() => {
     const item = takeTarget()
+    retirePrivate()
     setArmed(null)
     setUnavailable(false)
     item?.unbind?.()
-  }, [takeTarget])
+  }, [takeTarget, retirePrivate])
   const retire = useCallback(() => {
     undoHeld.current = null
     setUndo(null)
@@ -116,12 +132,17 @@ export function useReplacementTarget<T extends File>({
       offBroker?.()
       offReplacement?.()
       undoHeld.current = null
+      privateHeld.current = null
       takeTarget()?.unbind?.()
     }
   }, [authority, handoff, projectId, client, retire, takeTarget])
 
   useLayoutEffect(() => {
-    if (held.current && held.current.file !== source) disarm()
+    if (
+      (held.current && held.current.file !== source) ||
+      (privateHeld.current && privateHeld.current.file !== source)
+    )
+      disarm()
     if (undoHeld.current && undoHeld.current.file !== source) {
       undoHeld.current = null
       setUndo(null)
@@ -151,7 +172,11 @@ export function useReplacementTarget<T extends File>({
   }
 
   function selectionChanged() {
-    if (held.current && !exactSelection(held.current)) disarm()
+    if (
+      (held.current && !exactSelection(held.current)) ||
+      (privateHeld.current && !exactSelection(privateHeld.current))
+    )
+      disarm()
   }
 
   function inside(button: HTMLButtonElement) {
@@ -163,30 +188,18 @@ export function useReplacementTarget<T extends File>({
     )
   }
 
-  function choose(button: HTMLButtonElement) {
-    if (held.current || !handoff || !projectId || !source) return
+  function capture(button: HTMLButtonElement): Armed<T> | null {
+    if (!handoff || !projectId || !source) return null
     const ticket = authority.capture()
     const element = draftRef.current
-    if (
-      !ticket ||
-      !element ||
-      !sourceLive(source) ||
-      chooser.current !== button ||
-      !inside(button)
-    ) {
-      setUnavailable(true)
-      return
-    }
+    if (!ticket || !element || !sourceLive(source) || !inside(button)) return null
     const selection = selectedReplacementText(
       source.draft,
       element.value,
       element.selectionStart,
       element.selectionEnd,
     )
-    if (!selection) {
-      setUnavailable(true)
-      return
-    }
+    if (!selection) return null
     const prefix = ordinal + '. '
     const name = prefix + source.name.slice(0, 256 - prefix.length).toWellFormed()
     const item: Armed<T> = {
@@ -195,47 +208,65 @@ export function useReplacementTarget<T extends File>({
       element,
       ticket,
       selection,
+      name,
       unbind: null,
     }
     retireForward()
-    if (!current(item) || !exactSelection(item)) {
+    return current(item) && exactSelection(item) ? item : null
+  }
+
+  function prepare(
+    item: Armed<T>,
+    replacement: string,
+    permits: () => boolean,
+    isolated: boolean,
+  ): ReplacementTarget | null {
+    if (!permits()) return null
+    const { file, element, ticket, selection, name } = item
+    const proposal = proposeReplacement(file.draft, element.value, selection, replacement)
+    if (proposal.kind !== 'ready') return null
+    return {
+      name,
+      oldText: selection.text,
+      permits,
+      apply(permit: () => boolean) {
+        if (!permits() || !permit() || !permits()) return false
+        const consumed = takeTarget()
+        if (isolated) privateHeld.current = null
+        undoHeld.current = null
+        let inverse: Undo<T> | null = null
+        try {
+          const changed = replace(file, proposal.draft)
+          if (!changed) return false
+          inverse = {
+            epoch: ++epoch.current,
+            file: changed,
+            previous: file.draft,
+            element,
+            ticket,
+          }
+          return true
+        } finally {
+          finish(consumed, inverse)
+        }
+      },
+    }
+  }
+
+  function choose(button: HTMLButtonElement) {
+    if (held.current || privateHeld.current || !handoff || !projectId || chooser.current !== button)
+      return
+    const item = capture(button)
+    if (!item) {
       setUnavailable(true)
       return
     }
     const permits = () => held.current === item && current(item) && exactSelection(item)
     held.current = item
-    item.unbind = handoff.replacement.bind(projectId, client, (replacement) => {
-      if (!permits()) return null
-      const proposal = proposeReplacement(item.file.draft, element.value, selection, replacement)
-      if (proposal.kind !== 'ready') return null
-      return {
-        name,
-        oldText: item.selection.text,
-        permits,
-        apply(permit: () => boolean) {
-          if (!permits() || !permit() || !permits()) return false
-          const consumed = takeTarget()
-          undoHeld.current = null
-          let inverse: Undo<T> | null = null
-          try {
-            const changed = replace(item.file, proposal.draft)
-            if (!changed) return false
-            inverse = {
-              epoch: ++epoch.current,
-              file: changed,
-              previous: item.file.draft,
-              element,
-              ticket,
-            }
-            return true
-          } finally {
-            finish(consumed, inverse)
-          }
-        },
-      }
-    })
+    item.unbind = handoff.replacement.bind(projectId, client, (replacement) =>
+      prepare(item, replacement, permits, false),
+    )
     if (!permits()) {
-      // A synchronous binding invalidation may already have retired this target.
       item.unbind?.()
       if (held.current === item) disarm()
       return
@@ -244,8 +275,29 @@ export function useReplacementTarget<T extends File>({
     setUnavailable(false)
   }
 
+  // Draft Coding gets its own unregistered capability. Only the coding run's private
+  // broker may hold this callback, so a regular Review reply cannot consume it.
+  function createPrivate(button: HTMLButtonElement): PrivateReplacementTarget | null {
+    if (privateHeld.current) return null
+    if (held.current) disarm()
+    const item = capture(button)
+    if (!item) return null
+    privateHeld.current = item
+    setPrivateActive(true)
+    const permits = () => privateHeld.current === item && current(item) && exactSelection(item)
+    return {
+      selection: item.selection,
+      permits,
+      prepare: (replacement) => prepare(item, replacement, permits, true),
+      retire: () => {
+        if (privateHeld.current === item) retirePrivate()
+      },
+    }
+  }
+
   function restore(inverse: Undo<T>, button: HTMLButtonElement) {
     if (
+      privateHeld.current !== null ||
       undoHeld.current !== inverse ||
       source !== inverse.file ||
       undoButton.current !== button ||
@@ -268,6 +320,7 @@ export function useReplacementTarget<T extends File>({
     undoHeld.current = inverse
     setUndo(inverse)
     setArmed(null)
+    setPrivateActive(false)
     setUnavailable(false)
     try {
       consumed?.unbind?.()
@@ -280,6 +333,7 @@ export function useReplacementTarget<T extends File>({
     disarm,
     retire,
     selectionChanged,
+    createPrivate,
     controls:
       handoff && projectId && source ? (
         <>
@@ -301,6 +355,7 @@ export function useReplacementTarget<T extends File>({
               variant="secondary"
               className={wrap}
               key={'choose:' + source.id}
+              disabled={privateActive}
               ref={chooser}
               onClick={(event) => choose(event.currentTarget)}
             >
@@ -314,6 +369,7 @@ export function useReplacementTarget<T extends File>({
               variant="secondary"
               className={wrap}
               key={'undo:' + undo.epoch}
+              disabled={privateActive}
               ref={undoButton}
               onClick={(event) => restore(undo, event.currentTarget)}
             >
