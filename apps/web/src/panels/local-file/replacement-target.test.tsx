@@ -7,7 +7,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { DraftMarkersContext } from '../../project-switch/context.ts'
 import { createDraftMarkers } from '../../project-switch/drafts.ts'
 import { AppProviders, WorkbenchProjectContext } from '../../providers.tsx'
-import { createReviewHandoff } from '../../review-handoff/model.ts'
+import { createReviewHandoff, projectChoice } from '../../review-handoff/model.ts'
 import { ReviewHandoffContext } from '../../review-handoff/scope.ts'
 import { fakeProjectsSession, project } from '../projects/fake-session.ts'
 import { stubDraftUrls } from './download-test-urls.ts'
@@ -73,6 +73,9 @@ function setup() {
     )
   }
   const view = render(tree(alpha))
+  // App routes an accepted ProjectSwitcher choice through this real synchronous
+  // retirement boundary, before React commits a different context/layout.
+  const chooseProject = projectChoice(broker, (id) => view.rerender(tree(id)))
   const user = userEvent.setup()
   async function open() {
     await user.upload(choose(), [file('same.txt', raw), file('same.txt', 'other old 😀')])
@@ -100,6 +103,7 @@ function setup() {
     call,
     client,
     tree,
+    chooseProject,
     open,
     arm,
     offer,
@@ -198,8 +202,10 @@ test.each([
       else if (event === 'registration') {
         h.confirm({ remove: [alpha] })
         h.confirm({ upsert: [project(alpha, 'Alpha')] })
-      } else if (event === 'project') h.rerender(h.tree(beta))
-      else if (event === 'reconnect') {
+      } else if (event === 'project') {
+        h.chooseProject(beta)
+        expect(h.broker.matches(alpha, h.client)).toBe(false)
+      } else if (event === 'reconnect') {
         h.connection.setState({ status: 'connecting', attempt: 1 }, true)
         h.connection.setState(connection, true)
       } else {
@@ -238,7 +244,7 @@ test.each(['edit', 'switch', 'picker', 'clear', 'project', 'dock'] as const)(
         })
       else if (event === 'picker') fireEvent.click(choose())
       else if (event === 'clear') screen.getByRole('button', { name: 'Clear all files' }).click()
-      else if (event === 'project') h.rerender(h.tree(beta))
+      else if (event === 'project') h.chooseProject(beta)
       else {
         h.move(true)
         h.move(false)
@@ -328,5 +334,21 @@ test('the armed display name carries the actual numbered draft even when filenam
     oldText: 'old 😀',
     newText: 'new <b>',
   })
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('a committed context change without the switch helper still retires the old destination', async () => {
+  const h = setup()
+  await h.open()
+  await h.arm()
+  const offer = h.offer()
+  expect(offer?.permits()).toBe(true)
+  // Unlike an accepted App switch, a bare context test only promises post-commit cleanup.
+  h.rerender(h.tree(beta))
+  expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  expect(cancelButton()).toBeNull()
+  expect(undoButton()).toBeNull()
+  act(() => expect(offer?.confirm()).toBe(false))
+  expect(h.offer()).toBeNull()
   expect(h.dispatch).not.toHaveBeenCalled()
 })
