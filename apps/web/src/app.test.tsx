@@ -18,8 +18,11 @@ import { project } from './panels/projects/fake-session.ts'
 import { folderBridge } from './panels/projects/render.tsx'
 
 // The real workbench needs a laid out dockview; here it only has to hold its children.
-const shown: { onNotice?: (notice: WorkbenchNotice) => void; openPanel: ReturnType<typeof vi.fn> } =
-  { openPanel: vi.fn() }
+const shown: {
+  onNotice?: (notice: WorkbenchNotice) => void
+  openPanel: ReturnType<typeof vi.fn>
+  navigationReady: boolean
+} = { openPanel: vi.fn(), navigationReady: true }
 vi.mock('@braskit/workbench/react', () => ({
   Workbench: (props: {
     header?: ReactNode
@@ -34,12 +37,16 @@ vi.mock('@braskit/workbench/react', () => ({
       </div>
     )
   },
-  useWorkbench: () => ({ api: { openPanel: shown.openPanel }, navigationReady: true }),
+  useWorkbench: () => ({
+    api: { openPanel: shown.openPanel },
+    navigationReady: shown.navigationReady,
+  }),
 }))
 
 afterEach(() => {
   cleanup()
   shown.openPanel.mockReset()
+  shown.navigationReady = true
 })
 
 function setup(
@@ -99,18 +106,20 @@ test('workbench tools reach real panel types without relying on the Welcome tab'
   setup({ status: 'connecting', attempt: 1 })
   const nav = within(screen.getByRole('navigation', { name: 'Workbench tools' }))
   const user = userEvent.setup()
-  const projects = nav.getByRole('button', { name: 'Projects' })
+  const home = nav.getByRole('button', { name: 'Home', exact: true })
   await user.tab()
-  expect(document.activeElement).toBe(projects)
+  expect(document.activeElement).toBe(home)
   await user.keyboard('{Enter}')
+  await user.click(nav.getByRole('button', { name: 'Projects' }))
   await user.click(nav.getByRole('button', { name: 'Review chat' }))
   await user.click(nav.getByRole('button', { name: 'Runs' }))
   await user.click(nav.getByRole('button', { name: 'Worktrees' }))
   await user.click(nav.getByRole('button', { name: 'Local file' }))
   await user.click(nav.getByRole('button', { name: 'Sketch board' }))
   await user.click(nav.getByRole('button', { name: 'Settings' }))
-  expect(nav.getAllByRole('button')).toHaveLength(7)
+  expect(nav.getAllByRole('button')).toHaveLength(8)
   expect(shown.openPanel.mock.calls).toEqual([
+    ['welcome'],
     ['projects'],
     ['agent'],
     ['runs'],
@@ -121,11 +130,23 @@ test('workbench tools reach real panel types without relying on the Welcome tab'
   ])
 })
 
+test('toolbar navigation is unavailable before the current layout restores', async () => {
+  shown.navigationReady = false
+  setup({ status: 'connecting', attempt: 1 })
+  const tools = within(screen.getByRole('navigation', { name: 'Workbench tools' }))
+  for (const button of tools.getAllByRole('button')) {
+    expect(button).toHaveProperty('disabled', true)
+    await userEvent.click(button)
+  }
+  expect(shown.openPanel).not.toHaveBeenCalled()
+})
+
 test('workbench tools have Russian names without fallback to English', async () => {
   setup({ status: 'connecting', attempt: 1 }, [], false, 'ru')
   const { shell, panel } = resources.ru.translation
   const nav = within(screen.getByRole('navigation', { name: shell.navigation.label }))
   expect(nav.getAllByRole('button').map((button) => button.textContent)).toEqual([
+    shell.navigation.home,
     panel.projects.title,
     shell.navigation.review,
     panel.runs.title,
@@ -134,6 +155,7 @@ test('workbench tools have Russian names without fallback to English', async () 
     panel.sketch.title,
     panel.settings.title,
   ])
+  expect(shell.navigation.home).toMatch(/\p{Script=Cyrillic}/u)
   expect(shell.navigation.review).toMatch(/\p{Script=Cyrillic}/u)
   expect(screen.queryByRole('navigation', { name: 'Workbench tools' })).toBeNull()
   expect(panel.localFile.title).toMatch(/\p{Script=Cyrillic}/u)
