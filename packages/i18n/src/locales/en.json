@@ -337,6 +337,27 @@
       "unknownPanel": "This version has no panel of type “{{type}}”.",
       "invalidParams": "The saved parameters of the “{{type}}” panel cannot be read."
     },
+    "projectHome": {
+      "title": "Project workspace",
+      "folder": "Last folder check",
+      "unavailable": "Current registration unavailable",
+      "git": "Git repository detected at last check.",
+      "noGit": "No Git repository detected at last check.",
+      "reviewOffline": "Review is unavailable while the local server is disconnected.",
+      "reviewNoRead": "Review requires permission to read this project.",
+      "reviewReadOnly": "Read-only connection. New Review submissions are unavailable.",
+      "reviewProject": "Review requires a registered project with a successful folder check.",
+      "configured": "Server configuration present. Provider access is not verified here.",
+      "editTitle": "Edit a local draft",
+      "editHint": "Choose a text file yourself, find or replace text and download an edited copy. The original is not changed.",
+      "reviewTitle": "Review selected text",
+      "reviewHint": "Open the text-only Review chat. Select text in Local file or a loaded staged diff, then prepare a new draft without sending.",
+      "worktreesTitle": "Inspect staged changes",
+      "worktreesHint": "On supported Linux setups, attach an existing Git worktree and explicitly refresh its staged diff. Worktrees checks availability.",
+      "sketchTitle": "Sketch an idea",
+      "sketchHint": "Draw or mark an idea locally; select a local PNG to inspect a region. Nothing is sent automatically.",
+      "openConnections": "Open connection settings"
+    },
     "welcome": {
       "title": "Welcome",
       "connection": "Connection",
