@@ -46,6 +46,7 @@ export async function exerciseLinuxWorkspaceFoundation(
       b: 0,
       reads: 0,
       status: 0,
+      overview: 0,
       setup: 0,
       parallelSetup: 0,
       batchSetup: 0,
@@ -80,6 +81,7 @@ export async function exerciseLinuxWorkspaceFoundation(
           const call = JSON.parse(data) as { type?: unknown; method?: unknown } | null
           if (call?.type === 'call') {
             if (call.method === 'draftCoding.status') counts.status++
+            else if (call.method === 'draftCoding.projectOverview') counts.overview++
             else if (call.method === 'draftCoding.availability') counts.setup++
             else if (call.method === 'draftCoding.parallelAvailability') counts.parallelSetup++
             else if (call.method === 'agent.reviewBatch.available') counts.batchSetup++
@@ -138,6 +140,7 @@ export async function exerciseLinuxWorkspaceFoundation(
       b: 0,
       reads: 0,
       status: 0,
+      overview: 0,
       setup: 0,
       parallelSetup: 0,
       batchSetup: 0,
@@ -154,6 +157,7 @@ export async function exerciseLinuxWorkspaceFoundation(
       b: 1,
       reads: 1,
       status: 0,
+      overview: 0,
       setup: 0,
       parallelSetup: 0,
       batchSetup: 0,
@@ -180,7 +184,14 @@ export async function exerciseLinuxWorkspaceFoundation(
     await draft.fill('edited only in this local draft')
     await expect(draft).toHaveValue('edited only in this local draft')
     await expect(row(0)).toBeEnabled()
-    await picker.selectOption({ label: 'unrelated' })
+    await tools.getByRole('button', { name: 'Runs', exact: true }).click()
+    const switchRuns = page.getByTestId('panel-runs')
+    await switchRuns
+      .getByRole('combobox', { name: 'Run view' })
+      .selectOption({ label: 'Across projects' })
+    const across = switchRuns.getByRole('region', { name: 'Across-project coding status' })
+    await expect(across.getByText('Current workbench', { exact: true })).toBeVisible()
+    await across.getByRole('button', { name: /^Switch workbench: \d+\. unrelated$/ }).click()
     const warning = page.getByRole('alertdialog', { name: 'Switch workbench?' })
     await expect(warning).toBeVisible()
     await warning.getByRole('button', { name: 'Discard and switch', exact: true }).click()
@@ -229,6 +240,7 @@ export async function exerciseLinuxWorkspaceFoundation(
       b: 1,
       reads: 1,
       status: 1,
+      overview: 0,
       setup: 1,
       parallelSetup: 1,
       batchSetup: 1,
