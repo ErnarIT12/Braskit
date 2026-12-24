@@ -24,17 +24,35 @@ export async function preparePreviewPng(
   size: PngSize,
   isCurrent: () => boolean,
 ): Promise<Preparation> {
-  if (!isCurrent()) return { state: 'cancelled' }
-  if (!bounded(size) || canvas.width !== size.width || canvas.height !== size.height)
-    return { state: 'invalid' }
+  const authorized = () => {
+    try {
+      return isCurrent()
+    } catch {
+      return false
+    }
+  }
+  if (!authorized()) return { state: 'cancelled' }
+  const matches = () =>
+    bounded(size) && canvas.width === size.width && canvas.height === size.height
+  if (!matches()) return { state: 'invalid' }
   if (encoding) return { state: 'busy' }
   encoding = true
-  const current = () => isCurrent() && canvas.width === size.width && canvas.height === size.height
+  const current = () => matches() && authorized() && matches()
   try {
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+    const encode = canvas.toBlob
     if (!current()) return { state: 'cancelled' }
+    let released = false
+    const blob = await new Promise<Blob | null>((resolve) => {
+      if (!current()) {
+        released = true
+        resolve(null)
+      } else Reflect.apply(encode, canvas, [resolve, 'image/png'])
+    })
+    if (released || !current()) return { state: 'cancelled' }
     if (!blob || !pngFits(blob)) return { state: 'invalid' }
-    const buffer = await blob.arrayBuffer()
+    const read = blob.arrayBuffer
+    if (!current()) return { state: 'cancelled' }
+    const buffer: ArrayBuffer = await Reflect.apply(read, blob, [])
     if (!current()) return { state: 'cancelled' }
     if (buffer.byteLength !== blob.size || buffer.byteLength > MAX_COPY_BYTES)
       return { state: 'invalid' }
@@ -47,6 +65,7 @@ export async function preparePreviewPng(
       !pngFits(clean.blob)
     )
       return { state: 'invalid' }
+    if (!current()) return { state: 'cancelled' }
     return { state: 'ready', blob: clean.blob }
   } catch {
     return { state: current() ? 'invalid' : 'cancelled' }
@@ -55,9 +74,20 @@ export async function preparePreviewPng(
   }
 }
 
+export type PreviewPngFilename = 'braskit-selection.png' | 'braskit-annotated-selection.png'
+
 /** Only called during a distinct user download gesture with the sanitized, prepared Blob. */
-export function requestPreviewPngDownload(blob: Blob, isCurrent: () => boolean): boolean {
-  if (!pngFits(blob) || !isCurrent()) return false
+export function requestPreviewPngDownload(
+  blob: Blob,
+  isCurrent: () => boolean,
+  filename: PreviewPngFilename = 'braskit-selection.png',
+): boolean {
+  if (
+    (filename !== 'braskit-selection.png' && filename !== 'braskit-annotated-selection.png') ||
+    !pngFits(blob) ||
+    !isCurrent()
+  )
+    return false
   let url: string | undefined
   let timer: number | undefined
   const release = () => {
@@ -66,17 +96,20 @@ export function requestPreviewPngDownload(blob: Blob, isCurrent: () => boolean):
     if (address !== undefined) URL.revokeObjectURL(address)
   }
   try {
-    url = URL.createObjectURL(blob)
+    const makeUrl = URL.createObjectURL
+    if (!isCurrent()) return false
+    url = Reflect.apply(makeUrl, URL, [blob])
     const link = document.createElement('a')
-    link.download = 'braskit-selection.png'
+    link.download = filename
     link.href = url
     timer = window.setTimeout(release, 0)
+    const click = link.click
     if (!isCurrent()) {
       window.clearTimeout(timer)
       release()
       return false
     }
-    link.click()
+    Reflect.apply(click, link, [])
     return true
   } catch {
     if (timer !== undefined) window.clearTimeout(timer)

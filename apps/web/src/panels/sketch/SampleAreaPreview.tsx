@@ -1,4 +1,5 @@
 import { Button } from '@braskit/ui'
+import type { PanelVisibility } from '@braskit/workbench'
 import {
   useEffect,
   useLayoutEffect,
@@ -46,10 +47,12 @@ export function SampleAreaPreview({
   close,
   live,
   scrub,
+  visibility,
 }: {
   close(): void
   live(): boolean
   scrub: RefObject<(() => void) | null>
+  visibility: PanelVisibility | undefined
 }) {
   const { t } = useTranslation()
   const helpId = useId()
@@ -60,6 +63,7 @@ export function SampleAreaPreview({
   const generation = useRef(0)
   const pickerGeneration = useRef<number | null>(null)
   const cropRaster = useRef<HTMLCanvasElement>(null)
+  const annotationScrub = useRef<(() => void) | null>(null)
   const previewButton = useRef<HTMLButtonElement>(null)
   const restorePreviewFocus = useRef(false)
   const [crop, setCrop] = useState<Crop | null>(null)
@@ -92,6 +96,7 @@ export function SampleAreaPreview({
     }
     fileInput?.addEventListener('cancel', cancelPicker)
     const wipe = () => {
+      annotationScrub.current?.()
       retireCopy()
       generation.current++
       pickerGeneration.current = null
@@ -128,6 +133,7 @@ export function SampleAreaPreview({
   }
 
   function resetSource() {
+    annotationScrub.current?.()
     retireCopy()
     generation.current++
     setSource(null)
@@ -247,6 +253,7 @@ export function SampleAreaPreview({
   }
 
   function backToSelection() {
+    annotationScrub.current?.()
     retireCopy()
     generation.current++
     if (cropRaster.current) {
@@ -480,7 +487,14 @@ export function SampleAreaPreview({
                 : t('panel.sketch.sample.none')}
         </p>
       </section>
-      <CropPreview crop={crop} raster={cropRaster} back={backToSelection} copy={pngCopy} />
+      <CropPreview
+        crop={crop}
+        raster={cropRaster}
+        back={backToSelection}
+        copy={pngCopy}
+        visibility={visibility}
+        annotationScrub={annotationScrub}
+      />
     </>
   )
 }

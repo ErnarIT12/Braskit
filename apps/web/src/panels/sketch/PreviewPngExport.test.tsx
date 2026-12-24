@@ -13,6 +13,7 @@ afterEach(() => {
 })
 
 async function openCrop() {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
   const close = vi.fn()
   vi.stubGlobal(
     'createImageBitmap',
@@ -176,4 +177,20 @@ test('Russian copy labels and disclosure use the same placeholders', () => {
   expect(ru.download).toMatch(/\p{Script=Cyrillic}/u)
   for (const key of ['disclosure', 'ready'] as const)
     expect(ru[key].match(/\{\{\w+\}\}/g)?.sort()).toEqual(en[key].match(/\{\{\w+\}\}/g)?.sort())
+})
+
+test('keeps explicitly requested raw PNG export available in visible shared web without a project route', async () => {
+  setup('en', false, false)
+  await openCrop()
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) =>
+    callback(fixtureBlob()),
+  )
+  expect(prepare()).toHaveProperty('disabled', false)
+  expect(screen.getByRole('button', { name: 'Annotate selection' })).toHaveProperty(
+    'disabled',
+    true,
+  )
+  await userEvent.click(prepare())
+  await ready()
+  expect(download()).toHaveProperty('disabled', false)
 })
