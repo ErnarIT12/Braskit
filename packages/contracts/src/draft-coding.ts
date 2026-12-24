@@ -28,6 +28,8 @@ export const DraftCodingStartInput = DraftCodingRunRef.extend({
   acknowledged: z.literal(true),
   instruction: DraftCodingInstruction,
   approvedText: DraftCodingText,
+  // Compatibility opt-in; old clients receive exactly the original result shapes.
+  reportUsage: z.literal(true).optional(),
 })
 export type DraftCodingStartInput = z.infer<typeof DraftCodingStartInput>
 
@@ -35,6 +37,31 @@ export const DraftCodingProposal = z
   .strictObject({ oldText: DraftCodingText, newText: DraftCodingText })
   .refine(({ oldText, newText }) => oldText !== newText)
 export type DraftCodingProposal = z.infer<typeof DraftCodingProposal>
+
+// Defensive report bounds, not a model or account quota. Each response is measured separately.
+const draftCodingTokenCount = z.int().min(0).max(10_000_000)
+export const DraftCodingStageUsage = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('unavailable') }),
+  z.strictObject({
+    kind: z.literal('reported'),
+    inputTokens: draftCodingTokenCount,
+    outputTokens: draftCodingTokenCount,
+  }),
+])
+export type DraftCodingStageUsage = z.infer<typeof DraftCodingStageUsage>
+
+// Measurement is optional and independent of the other strict result fields.
+// Older peers omit it; an invalid included measurement cannot invalidate an edit.
+const optionalDraftCodingUsage = DraftCodingStageUsage.catch({ kind: 'unavailable' }).optional()
+
+// Protocol capability only: no provider request, account or configuration check.
+export const getDraftCodingUsageSupport = defineMethod({
+  name: 'draftCoding.usageSupport',
+  scope: 'read',
+  replay: false,
+  params: z.strictObject({}),
+  result: z.strictObject({ supported: z.literal(true) }),
+})
 
 export const getDraftCodingAvailability = defineMethod({
   name: 'draftCoding.availability',
@@ -49,7 +76,10 @@ export const startDraftCoding = defineMethod({
   scope: 'write',
   replay: false,
   params: DraftCodingStartInput,
-  result: DraftCodingRunRef.extend({ kind: z.literal('read_requested') }),
+  result: DraftCodingRunRef.extend({
+    kind: z.literal('read_requested'),
+    usage: optionalDraftCodingUsage,
+  }),
 })
 
 export const advanceDraftCoding = defineMethod({
@@ -61,6 +91,7 @@ export const advanceDraftCoding = defineMethod({
     kind: z.literal('proposal'),
     oldText: DraftCodingText,
     newText: DraftCodingText,
+    usage: optionalDraftCodingUsage,
   }).refine(({ oldText, newText }) => oldText !== newText),
 })
 

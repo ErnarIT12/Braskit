@@ -9,6 +9,8 @@ import {
   cancelDraftCoding,
   getDraftCodingAvailability,
   getDraftCodingStatus,
+  getDraftCodingUsageSupport,
+  DraftCodingStageUsage,
   DraftCodingStatus,
   startDraftCoding,
 } from './draft-coding.ts'
@@ -134,4 +136,58 @@ test('status is a strict non-replayed scoped snapshot without identifiers or con
     { kind: 'history', results: [] },
   ])
     expect(getDraftCodingStatus.result.safeParse(status).success).toBe(false)
+})
+
+test('usage support is a free non-replayed capability and opt-in preserves legacy result shape', () => {
+  expect(getDraftCodingUsageSupport.name).toBe('draftCoding.usageSupport')
+  expect(getDraftCodingUsageSupport.scope).toBe('read')
+  expect(getDraftCodingUsageSupport.replay).toBe(false)
+  expect(getDraftCodingUsageSupport.params.parse({})).toEqual({})
+  expect(getDraftCodingUsageSupport.params.safeParse({ projectId }).success).toBe(false)
+  expect(getDraftCodingUsageSupport.result.parse({ supported: true })).toEqual({ supported: true })
+  expect(getDraftCodingUsageSupport.result.safeParse({ supported: false }).success).toBe(false)
+  expect(DraftCodingStartInput.parse({ ...start, reportUsage: true })).toEqual({
+    ...start,
+    reportUsage: true,
+  })
+  expect(DraftCodingStartInput.safeParse({ ...start, reportUsage: false }).success).toBe(false)
+  const read = { kind: 'read_requested', runId }
+  const proposal = { kind: 'proposal', runId, oldText: 'old', newText: 'new' }
+  expect(startDraftCoding.result.parse(read)).toEqual(read)
+  expect(advanceDraftCoding.result.parse(proposal)).toEqual(proposal)
+  const usage = { kind: 'reported', inputTokens: 0, outputTokens: 10_000_000 }
+  expect(DraftCodingStageUsage.parse(usage)).toEqual(usage)
+  expect(startDraftCoding.result.parse({ ...read, usage })).toEqual({ ...read, usage })
+  expect(advanceDraftCoding.result.parse({ ...proposal, usage })).toEqual({ ...proposal, usage })
+  for (const bad of [
+    null,
+    {},
+    { kind: 'reported', inputTokens: -1, outputTokens: 0 },
+    { kind: 'reported', inputTokens: 1.1, outputTokens: 2 },
+    { kind: 'reported', inputTokens: '1', outputTokens: 2 },
+    { kind: 'reported', inputTokens: 10_000_001, outputTokens: 2 },
+    { kind: 'reported', inputTokens: 1, outputTokens: 2, cost: 0 },
+    { kind: 'unavailable', path: '/private' },
+  ]) {
+    expect(DraftCodingStageUsage.safeParse(bad).success).toBe(false)
+    expect(startDraftCoding.result.parse({ ...read, usage: bad })).toEqual({
+      ...read,
+      usage: { kind: 'unavailable' },
+    })
+    expect(advanceDraftCoding.result.parse({ ...proposal, usage: bad })).toEqual({
+      ...proposal,
+      usage: { kind: 'unavailable' },
+    })
+  }
+  // Still reject an invalid envelope or unauthorized content field, regardless of usage.
+  expect(advanceDraftCoding.result.safeParse({ ...proposal, runId: 'wrong', usage }).success).toBe(
+    false,
+  )
+  expect(advanceDraftCoding.result.safeParse({ ...proposal, newText: 'old', usage }).success).toBe(
+    false,
+  )
+  expect(
+    advanceDraftCoding.result.safeParse({ ...proposal, path: '/private', usage }).success,
+  ).toBe(false)
+  expect(startDraftCoding.result.safeParse({ ...read, task: 'private', usage }).success).toBe(false)
 })
