@@ -615,6 +615,9 @@
       "reviewHint": "Open the text-only Review chat. Select text in Local file or a loaded staged diff, then prepare a new draft without sending.",
       "worktreesTitle": "Inspect staged changes",
       "worktreesHint": "On supported Linux setups, attach an existing Git worktree and explicitly refresh its staged diff. Worktrees checks availability.",
+      "githubTitle": "Plan GitHub tasks",
+      "githubHint": "Browse public issues and pull requests and organize a temporary local board. Preview a task for an already-open empty Review draft in this project. Opening this tool does not load or send anything.",
+      "openGitHub": "Open GitHub tasks",
       "sketchTitle": "Sketch an idea",
       "sketchHint": "Draw or mark an idea locally; select a local PNG to inspect a region. Nothing is sent automatically.",
       "openConnections": "Open connection settings"
@@ -875,6 +878,7 @@
   "shell": {
     "navigation": {
       "label": "Workbench tools",
+      "home": "Home",
       "review": "Review chat"
     },
     "projectLayout": {
