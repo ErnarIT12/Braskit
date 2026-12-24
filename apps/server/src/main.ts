@@ -8,6 +8,7 @@ import { createLaunchToken } from './auth/token.ts'
 import { createLogger, redactToken } from './logger.ts'
 import { startServer, type RunningServer } from './server.ts'
 import { createOpenAIReviewProvider } from './agents/openai-review-provider.ts'
+import { createOpenAIDraftCodingProvider } from './agents/draft-coding-provider.ts'
 import { StateLockedError } from './storage/database.ts'
 
 async function main(): Promise<void> {
@@ -34,8 +35,10 @@ async function main(): Promise<void> {
   let server: RunningServer
   try {
     const agentProvider = createOpenAIReviewProvider(process.env)
+    const draftCodingProvider = createOpenAIDraftCodingProvider(process.env)
     server = await startServer({
       ...(agentProvider && { agentProvider }),
+      ...(draftCodingProvider && { draftCodingProvider }),
       host: options.host,
       port: options.port,
       home,
