@@ -37,6 +37,8 @@ export type DraftCodingProvider = {
     signal: AbortSignal
   }): Promise<DraftCodingProposalResult>
   discard(ticket: DraftCodingReadTicket): void
+  // Trusted host-only probe; a poisoned or still-settling transport is not available.
+  transportAvailable?(): boolean
 }
 
 const endpoint = 'https://api.openai.com/v1/responses'
@@ -168,6 +170,7 @@ export function createOpenAIDraftCodingProvider(
 
   return {
     id: DRAFT_CODING_PROVIDER_ID,
+    transportAvailable: () => transport === null,
     async begin({ instruction, approvedText, signal }) {
       try {
         // Bind the exact authorized literal before any request, but do not send it yet.

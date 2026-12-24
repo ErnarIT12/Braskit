@@ -28,6 +28,8 @@ const input = {
 function setup() {
   const runs = {
     configured: vi.fn(() => true),
+    occupied: vi.fn(() => false),
+    canAdmit: vi.fn(() => true),
     status: vi.fn((_projectId: string, _owner: RpcConnectionLifetime) => ({
       kind: 'none' as const,
     })),
