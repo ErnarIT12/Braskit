@@ -713,3 +713,176 @@ test('stale download gestures cannot export previously selected text', async () 
   loading.click()
   expect(create).not.toHaveBeenCalled()
 })
+
+const draftSearchInput = () =>
+  screen.getByRole('textbox', { name: 'Search literal text in open drafts' })
+const openSearchHit = (number: number, line: number, column: number) =>
+  screen.getByRole('button', {
+    name: new RegExp(`^${number}\\. same\\.txt · Line ${line}, column ${column}`),
+  })
+
+async function searchDrafts(query: string) {
+  await userEvent.click(screen.getByRole('button', { name: 'Search open drafts' }))
+  expect(document.activeElement).toBe(draftSearchInput())
+  fireEvent.change(draftSearchInput(), { target: { value: query } })
+}
+
+test('an open-draft hit selects its exact draft and text even with duplicate names without editing or sending', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  const raw = 'line\r\n😀 foo\rfoo'
+  const { create } = stubDraftUrls()
+  const blobs: Blob[] = []
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:fixture'
+  })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await user.upload(choose(), [file('same.txt', 'alpha foo'), file('same.txt', raw)])
+  const switcher = await screen.findByRole('combobox', { name: 'Open files' })
+  fireEvent.change(draft(), { target: { value: 'manual foo' } })
+  const dirty = h.markers.current()
+  expect(dirty).not.toBeNull()
+  await searchDrafts('foo')
+  expect(screen.getByText('Matches: 3')).toBeTruthy()
+
+  await user.click(openSearchHit(2, 2, 4))
+  expect((switcher as HTMLSelectElement).value).toBe('1')
+  expect(document.activeElement).toBe(draft())
+  expect(draft().value).toBe('line\n😀 foo\nfoo')
+  expect(selectedRange()).toEqual([8, 11])
+  expect(draft().value.slice(draft().selectionStart, draft().selectionEnd)).toBe('foo')
+  expect(h.markers.current()).toBe(dirty)
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[0]!.text()).toBe(raw)
+
+  await user.click(openSearchHit(1, 1, 8))
+  expect((switcher as HTMLSelectElement).value).toBe('0')
+  expect(draft().value).toBe('manual foo')
+  expect(selectedRange()).toEqual([7, 10])
+  await user.click(screen.getByRole('button', { name: 'Close draft search' }))
+  expect(screen.queryByRole('region', { name: 'Open draft search' })).toBeNull()
+  expect(document.activeElement).toBe(draft())
+  expect(selectedRange()).toEqual([7, 10])
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test.each(['query', 'input', 'edit', 'file', 'clear', 'project', 'reconnect', 'dock'] as const)(
+  'stale cross-draft hits cannot navigate after %s changes',
+  async (event) => {
+    const h = setup()
+    const user = userEvent.setup()
+    await user.upload(choose(), [
+      file('same.txt', 'alpha foo'),
+      file('same.txt', 'beta foo'),
+      file('same.txt', 'gamma'),
+    ])
+    const switcher = await screen.findByRole('combobox', { name: 'Open files' })
+    await searchDrafts('foo')
+    const stale = openSearchHit(2, 1, 6)
+    const current = h.connection.getState()
+    act(() => {
+      if (event === 'query') fireEvent.change(draftSearchInput(), { target: { value: 'gamma' } })
+      else if (event === 'input')
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          draftSearchInput(),
+          'gamma',
+        )
+      else if (event === 'edit') fireEvent.change(draft(), { target: { value: 'updated foo' } })
+      else if (event === 'file') fireEvent.change(switcher, { target: { value: '2' } })
+      else if (event === 'clear') clear().click()
+      else if (event === 'project') h.rerender(h.project(beta))
+      else if (event === 'reconnect') {
+        h.connection.setState({ status: 'connecting', attempt: 1 }, true)
+        h.connection.setState(current, true)
+      } else {
+        h.move(true)
+        h.move(false)
+      }
+      stale.click()
+    })
+    if (event === 'clear' || event === 'project' || event === 'reconnect' || event === 'dock') {
+      expect(screen.queryByRole('region', { name: 'Open draft search' })).toBeNull()
+      expect(screen.queryByTestId('local-file-name')).toBeNull()
+    } else if (event === 'file') {
+      expect(draft().value).toBe('gamma')
+      expect((switcher as HTMLSelectElement).value).toBe('2')
+    } else {
+      expect(draft().value).toBe(event === 'edit' ? 'updated foo' : 'alpha foo')
+      expect((switcher as HTMLSelectElement).value).toBe('0')
+    }
+    expect(h.dispatch).not.toHaveBeenCalled()
+  },
+)
+
+test('draft search cap, updates after edits, and does not interfere with Find in draft', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), [file('same.txt', 'x '.repeat(80)), file('same.txt', 'x')])
+  await screen.findByRole('combobox', { name: 'Open files' })
+  await searchDrafts('x')
+  expect(screen.getByText('Showing the first 80 matches. More matches exist.')).toBeTruthy()
+  expect(screen.getAllByRole('button', { name: /^1\. same\.txt · Line/ })).toHaveLength(80)
+  fireEvent.change(draft(), { target: { value: 'changed' } })
+  expect(screen.getByText('Matches: 1')).toBeTruthy()
+  await user.click(openSearchHit(2, 1, 1))
+  expect(selectedRange()).toEqual([0, 1])
+  await user.click(screen.getByRole('button', { name: 'Close draft search' }))
+  await openFind('x', 'y')
+  await user.click(nextMatch())
+  await user.click(replaceMatch())
+  expect(draft().value).toBe('y')
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('open draft search uses translated labels and Escape returns to the active draft', async () => {
+  setup('ru')
+  const strings = resources.ru.translation.panel.localFile
+  const user = userEvent.setup()
+  await user.upload(screen.getByLabelText(strings.choose), file('fixture', 'a a'))
+  await screen.findByTestId('local-file-name')
+  await user.click(screen.getByRole('button', { name: strings.search.open }))
+  const input = screen.getByRole('textbox', { name: strings.search.query })
+  expect(document.activeElement).toBe(input)
+  await user.type(input, 'a')
+  expect(screen.getByText(strings.search.count.replace('{{count}}', '2'))).toBeTruthy()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('region', { name: strings.search.group })).toBeNull()
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: strings.draft }))
+})
+
+test.each(['project', 'reconnect', 'dock'] as const)(
+  'an accepted cross-draft jump is retired before its destination commits after %s',
+  async (event) => {
+    const h = setup()
+    const user = userEvent.setup()
+    await user.upload(choose(), [file('same.txt', 'old'), file('same.txt', 'old foo')])
+    await screen.findByRole('combobox', { name: 'Open files' })
+    await searchDrafts('foo')
+    const hit = openSearchHit(2, 1, 5)
+    const connection = h.connection.getState()
+    act(() => {
+      hit.click()
+      if (event === 'project') h.rerender(h.project(beta))
+      else if (event === 'reconnect') {
+        h.connection.setState({ status: 'connecting', attempt: 1 }, true)
+        h.connection.setState(connection, true)
+      } else {
+        h.move(true)
+        h.move(false)
+      }
+    })
+    expect(screen.queryByRole('region', { name: 'Open draft search' })).toBeNull()
+    expect(screen.queryByTestId('local-file-name')).toBeNull()
+    await user.upload(choose(), file('same.txt', 'new foo'))
+    await screen.findByTestId('local-file-name')
+    const input = draft()
+    input.setSelectionRange(0, 0)
+    hit.click()
+    expect(input.value).toBe('new foo')
+    expect(selectedRange()).toEqual([0, 0])
+    expect(screen.queryByRole('region', { name: 'Open draft search' })).toBeNull()
+    expect(h.dispatch).not.toHaveBeenCalled()
+  },
+)

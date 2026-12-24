@@ -24,6 +24,8 @@ import { requestDraftDownload } from './download-draft.ts'
 import { readLocalBatch, type LocalFileBatch } from './read-text.ts'
 import { useReviewHandoffPreview } from '../../review-handoff/preview.tsx'
 import { LocalDraftEditor } from './LocalDraftEditor.tsx'
+import { DraftDiff } from './DraftDiff.tsx'
+import { useOpenDraftSearch } from './OpenDraftSearch.tsx'
 
 type LocalFile = { id: number; name: string; size: number; original: string; draft: string }
 type State = {
@@ -55,6 +57,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const owner = useMemo(() => ({}), [session, connection, project, location])
   const [poppedOut, setPoppedOut] = useState(() => location?.isPoppedOut() ?? true)
   const [state, setState] = useState<State | null>(null)
+  const root = useRef<HTMLElement>(null)
   const active = useRef<LocalFileBatch | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const draftRef = useRef<HTMLTextAreaElement>(null)
@@ -82,6 +85,30 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     source: !loading ? file : null,
     sourceLive: () => file !== null && downloadable.current === file && !active.current,
   })
+  const {
+    clear: clearSearch,
+    afterCommit: selectSearchHit,
+    content: search,
+  } = useOpenDraftSearch({
+    owner,
+    root,
+    draftRef,
+    location,
+    files: view?.files,
+    file,
+    canUse: () =>
+      file !== null &&
+      !loading &&
+      downloadable.current === file &&
+      !active.current &&
+      connection === session.connection.getState(),
+    switchTo: (index) => {
+      if (!view) return
+      downloadable.current = null
+      setState({ ...view, index, diff: null, status: 'idle' })
+    },
+    retireSelection: retireHandoff,
+  })
   const markers = useContext(DraftMarkersContext)
   const pendingEdit = useRef<(() => void) | null>(null)
   const releasePendingEdit = useCallback(() => {
@@ -102,6 +129,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     read?.cancel()
   }, [])
   const clear = useCallback(() => {
+    clearSearch()
     retireHandoff()
     downloadable.current = null
     picker.current = null
@@ -109,7 +137,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     cancel()
     releasePendingEdit()
     setState(null)
-  }, [cancel, retireHandoff, releasePendingEdit])
+  }, [cancel, clearSearch, retireHandoff, releasePendingEdit])
 
   useLayoutEffect(() => {
     clear()
@@ -143,6 +171,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
 
   useLayoutEffect(() => {
     downloadable.current = loading ? null : file
+    selectSearchHit()
     return () => {
       downloadable.current = null
     }
@@ -283,6 +312,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
 
   return (
     <section
+      ref={root}
       aria-label={t('panel.localFile.title')}
       className="h-full space-y-3 overflow-auto p-3 text-sm wrap-anywhere"
       data-testid="panel-local-file"
@@ -344,6 +374,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                   </select>
                 </div>
               )}
+              {search}
               <p data-testid="local-file-name" dir="auto">
                 {file.name}
               </p>
@@ -430,33 +461,6 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
         <p role="status">{t('panel.localFile.dockedOnly')}</p>
       )}
     </section>
-  )
-}
-
-function DraftDiff({ lines }: { lines: readonly TextDiffLine[] }) {
-  const { t } = useTranslation()
-  if (lines.every((line) => line.kind === 'same')) {
-    return <p role="status">{t('panel.localFile.noChanges')}</p>
-  }
-  return (
-    <pre
-      aria-label={t('panel.localFile.compare')}
-      className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere border border-border p-2 font-mono"
-      data-testid="local-file-diff"
-    >
-      {lines.map((line, index) => (
-        <span
-          key={index}
-          className={
-            line.kind === 'added' ? 'text-accent' : line.kind === 'removed' ? 'text-error' : ''
-          }
-        >
-          {line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '− ' : '  '}
-          {line.text}
-          {'\n'}
-        </span>
-      ))}
-    </pre>
   )
 }
 
