@@ -9,6 +9,7 @@ import {
   advanceParallelDraftCoding,
   cancelParallelDraftCoding,
   getParallelDraftCodingAvailability,
+  getParallelDraftCodingProjectCapacity,
   getParallelDraftCodingStatus,
   startParallelDraftCoding,
 } from './parallel-draft-coding.ts'
@@ -186,4 +187,26 @@ test('parallel status is only a fixed two-worker phase snapshot without content,
     expect(ParallelDraftCodingStatus.safeParse(status).success).toBe(false)
   expect(ParallelDraftCodingStatus.parse({ kind: 'none' })).toEqual({ kind: 'none' })
   expect(ParallelDraftCodingStatus.parse({ kind: 'unavailable' })).toEqual({ kind: 'unavailable' })
+})
+
+test('configured project-group capacity is a distinct strict nonreplaying read, not quota or idle status', () => {
+  const m = getParallelDraftCodingProjectCapacity
+  expect(m.name).toBe('draftCoding.parallelProjectCapacity')
+  expect(m.scope).toBe('read')
+  expect(m.replay).toBe(false)
+  expect(m.params.parse({})).toEqual({})
+  expect(m.params.safeParse({ projectId }).success).toBe(false)
+  for (const value of [
+    { kind: 'unavailable' },
+    { kind: 'configured', maxGroups: 1 },
+    { kind: 'configured', maxGroups: 2 },
+  ])
+    expect(m.result.parse(value)).toEqual(value)
+  for (const value of [
+    { kind: 'configured', maxGroups: 0 },
+    { kind: 'configured', maxGroups: 3 },
+    { kind: 'configured', maxGroups: 2, free: 1 },
+    { kind: 'unavailable', maxGroups: 1 },
+  ])
+    expect(m.result.safeParse(value).success).toBe(false)
 })
