@@ -9,7 +9,7 @@ import { ProjectSwitchContext } from '../../project-switch/use-project-switch.ts
 import { AppProviders, WorkbenchProjectContext } from '../../providers.tsx'
 import { fakeProjectsSession, project } from '../projects/fake-session.ts'
 import { UsageLimits } from './UsageLimits.tsx'
-import { createReviewHandoff } from '../../review-handoff/model.ts'
+import { createReviewHandoff, projectChoice } from '../../review-handoff/model.ts'
 import { ReviewHandoffContext } from '../../review-handoff/scope.ts'
 const workbench = vi.hoisted(() => ({ current: undefined as unknown }))
 vi.mock('@braskit/workbench/react', async (importActual) => ({
@@ -126,9 +126,15 @@ function setup(
     setRoute(value: boolean) {
       routeAllowed = value
     },
-    choose(value: string | null) {
-      scope = value
-      view.rerender(tree())
+    choose(value: string, beforeRender: () => void) {
+      // The real controller retires its route and projectChoice retires the handoff
+      // synchronously before changing the rendered project.
+      routeAllowed = false
+      projectChoice(broker, (id) => {
+        beforeRender()
+        scope = id
+        view.rerender(tree())
+      })(value)
     },
     remount() {
       instance++
@@ -181,8 +187,12 @@ test.each(['visibility', 'dock', 'page', 'connection', 'project', 'route'] as co
       } else if (event === 'connection') {
         h.connection.setState({ status: 'connecting', attempt: 1 }, true)
         h.connection.setState(connection, true)
-      } else if (event === 'project') h.choose(beta.id)
-      else h.setRoute(false)
+      } else if (event === 'project') {
+        h.choose(beta.id, () => {
+          expect(old.isConnected).toBe(true)
+          old.click()
+        })
+      } else h.setRoute(false)
       old.click()
     })
     expect(h.openPanel).not.toHaveBeenCalled()
