@@ -24,7 +24,7 @@ export function useHandoffScope(
         const element = root.current
         const connection = client.connection.getState()
         if (
-          !handoff ||
+          !handoff?.matches(projectId, client) ||
           !store ||
           !projectId ||
           location?.isPoppedOut() !== false ||

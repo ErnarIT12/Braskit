@@ -1,4 +1,8 @@
 import { MAX_AGENT_MESSAGE_TEXT } from '@braskit/contracts'
+import { createLocalReplacementBroker } from './replacement-broker.ts'
+import { textareaDisplayValue } from './selection-text.ts'
+
+export { textareaDisplayValue } from './selection-text.ts'
 
 export type TextSelection = { start: number; end: number; text: string }
 
@@ -9,11 +13,6 @@ export function validReviewHandoffText(text: string): boolean {
     text.isWellFormed() &&
     !text.includes('\0')
   )
-}
-
-/** Keep the controlled value identical to the DOM; a repeated CRLF write can reset selection. */
-export function textareaDisplayValue(text: string): string {
-  return text.replace(/\r\n?/g, '\n')
 }
 
 /** Selection offsets address the displayed textarea value, including its normalized line breaks. */
@@ -44,6 +43,7 @@ export type HandoffOffer = {
 /** Only target bindings and invalidation listeners live here, never any selected text or queue. */
 export function createReviewHandoff(projectId: string, client: object) {
   const targets = new Map<symbol, () => Accept | null>()
+  const replacement = createLocalReplacementBroker(projectId, client)
   const listeners = new Set<() => void>()
   let revision = {}
   let active = true
@@ -56,10 +56,12 @@ export function createReviewHandoff(projectId: string, client: object) {
   }
   return {
     matches,
+    replacement,
     invalidate,
     retire() {
       if (!active) return
       active = false
+      replacement.retire()
       targets.clear()
       invalidate()
       listeners.clear()
