@@ -17,6 +17,7 @@ export async function launchAgentFixture(home: string, mode: 'single' | 'paralle
       BRASKIT_REVIEW_API_KEY: '',
       BRASKIT_REVIEW_MODEL: '',
       BRASKIT_DRAFT_CODING_ENABLE: '',
+      BRASKIT_DRAFT_CODING_PARALLEL_ENABLE: '',
       BRASKIT_DRAFT_CODING_API_KEY: '',
       BRASKIT_DRAFT_CODING_MODEL: '',
     },
@@ -145,6 +146,10 @@ async function routeFixture(
     codingStarts: 0,
     codingAdvances: 0,
     codingCancels: 0,
+    parallelStarts: 0,
+    parallelStatusReads: 0,
+    parallelAdvances: 0,
+    parallelCancels: 0,
   }
   const duplicateId = 1_000_000_000
   await page.routeWebSocket(packagedSocket, (renderer) => {
@@ -206,6 +211,14 @@ async function routeFixture(
       if (data.type === 'call' && data.method === 'draftCoding.start') state.codingStarts++
       if (data.type === 'call' && data.method === 'draftCoding.advance') state.codingAdvances++
       if (data.type === 'call' && data.method === 'draftCoding.cancel') state.codingCancels++
+      if (data.type === 'call' && data.method === 'draftCoding.parallelStatus')
+        state.parallelStatusReads++
+      if (data.type === 'call' && data.method === 'draftCoding.parallelStart')
+        state.parallelStarts++
+      if (data.type === 'call' && data.method === 'draftCoding.parallelAdvance')
+        state.parallelAdvances++
+      if (data.type === 'call' && data.method === 'draftCoding.parallelCancel')
+        state.parallelCancels++
       if (data.type === 'call' && data.method === 'agent.reviewBatch.start') {
         state.originalCalls++
         if (duplicateReviewBatch && state.originalCalls === 1 && typeof data.id === 'number') {
@@ -302,6 +315,78 @@ export async function launchDraftCodingFixture(home: string) {
       try {
         const [code] = await exited
         if (code !== 0) throw Error('Draft Coding fixture failed to stop cleanly')
+      } finally {
+        clearTimeout(deadline)
+      }
+    },
+  }
+}
+
+/** Two real, separately leased adapters with deliberately delayed synthetic HTTP responses. */
+export async function launchParallelCodingFixture(home: string) {
+  const entry = fileURLToPath(
+    new URL('../../apps/server/src/test-parallel-draft-coding-server.ts', import.meta.url),
+  )
+  const marks: { slot: string; stage: string; call: number }[] = []
+  let unexpectedSolo = 0
+  const child = fork(entry, [home], {
+    execArgv: [],
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) => !/^(braskit_|openai_|node_options)/i.test(key),
+        ),
+      ),
+      NODE_ENV: 'test',
+    },
+    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+  })
+  child.on('message', (message: unknown) => {
+    const data = record(message)
+    if (
+      data?.kind === 'parallel-request' &&
+      typeof data.slot === 'string' &&
+      typeof data.stage === 'string' &&
+      typeof data.call === 'number'
+    )
+      marks.push({ slot: data.slot, stage: data.stage, call: data.call })
+    if (data?.kind === 'unexpected-solo-request') unexpectedSolo++
+  })
+  const exited = once(child, 'close')
+  let endpoint: ReturnType<typeof readFixtureEndpoint>
+  try {
+    const ready = await Promise.race([
+      once(child, 'message', { signal: AbortSignal.timeout(12_000) }).then(
+        (args) => args[0] as unknown,
+      ),
+      exited.then(() => null),
+    ])
+    endpoint = readFixtureEndpoint(ready)
+  } catch (error) {
+    child.kill()
+    await exited
+    throw error
+  }
+  return {
+    get observedCalls() {
+      return [...marks]
+    },
+    get unexpectedSolo() {
+      return unexpectedSolo
+    },
+    release(slot: 'a' | 'b', stage: 'read' | 'proposal') {
+      if (!child.connected) throw Error('Parallel fixture not connected')
+      child.send({ kind: 'release', slot, stage })
+    },
+    route(page: Page, packagedSocket: string) {
+      return routeFixture(page, exactLoopbackSocket(packagedSocket), endpoint, false)
+    },
+    async close() {
+      if (child.connected) child.send('shutdown')
+      const deadline = setTimeout(() => child.kill(), 5_000)
+      try {
+        const [code] = await exited
+        if (code !== 0) throw Error('Parallel fixture failed to stop cleanly')
       } finally {
         clearTimeout(deadline)
       }
