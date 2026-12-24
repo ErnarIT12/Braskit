@@ -32,6 +32,7 @@ export function setup(
     overviewResponse?: (params: unknown) => Promise<unknown>
     projects?: readonly Project[]
     withSwitcher?: boolean
+    composerCall?: (method: { name: string }, params: unknown) => Promise<unknown>
   } = {},
 ) {
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
@@ -54,6 +55,7 @@ export function setup(
       return parallelSnapshots()
     }
     if (method.name === getCodingProjectOverview.name) return overviewSnapshots(params)
+    if (options.composerCall) return options.composerCall(method, params)
     throw new Error('Unexpected test RPC')
   })
   const client = { ...h.session, rpc: { call } } as unknown as ClientSession

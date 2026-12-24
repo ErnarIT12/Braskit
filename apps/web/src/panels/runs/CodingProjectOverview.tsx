@@ -56,16 +56,17 @@ function registeredRows(rows: CollectionState<Project>) {
   })
 }
 
-// Solo and parallel share one server admission boundary. Even a structurally valid response
-// with two visible groups is ambiguous, not evidence of cross-project concurrency.
+// Two distinct project pairs may coexist. A solo run (including a draining one)
+// remains globally exclusive with every pair and every other solo run.
 function consistent(rows: readonly CodingProjectOverviewRow[]) {
-  let visibleRuns = 0
+  let solos = 0,
+    pairs = 0
   for (const row of rows) {
     if (row.kind !== 'reported') continue
-    if (row.single.kind === 'active' || row.single.kind === 'draining') visibleRuns++
-    if (row.parallel.kind === 'active') visibleRuns++
+    if (row.single.kind === 'active' || row.single.kind === 'draining') solos++
+    if (row.parallel.kind === 'active') pairs++
   }
-  return visibleRuns <= 1
+  return solos <= 1 && pairs <= 2 && !(solos && pairs)
 }
 
 /** One explicit, bounded snapshot. No provider calls, no other project's draft or worker grant. */
