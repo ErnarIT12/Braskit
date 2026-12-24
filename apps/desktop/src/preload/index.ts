@@ -1,7 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
 // Types only: a run-time import would bundle the whole contracts package, with its schema
 // library, into a script that runs with extra privileges.
-import type { BraskitBridge, GitHubReadRequest, GitHubReadResult } from '@braskit/contracts'
+import type {
+  BraskitBridge,
+  GitHubReadRequest,
+  GitHubReadResult,
+  GitHubChecksRequest,
+  GitHubChecksResult,
+} from '@braskit/contracts'
 import { GITHUB_DOCUMENT, GITHUB_PACKAGED_ARG, IPC } from '../shared/ipc-channels.ts'
 function boundedString(value: unknown, limit: number): string | undefined {
   return typeof value === 'string' && value.length <= limit ? value : undefined
@@ -40,6 +46,14 @@ const bridge: BraskitBridge = {
               filter: boundedString(request?.filter, 6),
               page: typeof request?.page === 'number' ? request.page : undefined,
               language: boundedString(request?.language, 2),
+            }),
+      readChecks: async (request: GitHubChecksRequest): Promise<GitHubChecksResult> =>
+        githubNonce === undefined
+          ? { kind: 'unavailable' }
+          : ipcRenderer.invoke(IPC.githubChecks, githubNonce, {
+              requestId: boundedString(request?.requestId, 36),
+              pageRequestId: boundedString(request?.pageRequestId, 36),
+              pullNumber: typeof request?.pullNumber === 'number' ? request.pullNumber : undefined,
             }),
       cancel: async (requestId: string) => {
         if (githubNonce !== undefined)
