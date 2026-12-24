@@ -10,6 +10,7 @@ import {
   advanceParallelDraftCoding,
   cancelParallelDraftCoding,
   getParallelDraftCodingAvailability,
+  getParallelDraftCodingProjectCapacity,
   getCodingProjectOverview,
   getParallelDraftCodingStatus,
   projectsTopic,
@@ -78,7 +79,7 @@ async function registered(client: RpcClient, path: string) {
   }
 }
 const usage = { kind: 'reported', inputTokens: 11, outputTokens: 2 } as const
-function lane(replacement: string) {
+function lane(replacement: string, oldText = 'SYNTHETIC_PAIR_SELECTED') {
   const pending = Promise.withResolvers<DraftCodingBeginResult>()
   const ticket: DraftCodingReadTicket = Object.freeze({ kind: 'draft-coding-read-ticket' })
   let busy = false
@@ -91,7 +92,7 @@ function lane(replacement: string) {
     }
   })
   const propose = vi.fn(async () => ({
-    proposal: { oldText: 'SYNTHETIC_PAIR_SELECTED', newText: replacement },
+    proposal: { oldText, newText: replacement },
     usage,
   }))
   const discard = vi.fn()
@@ -240,7 +241,7 @@ test(
         client.call(startDraftCoding, {
           projectId,
           runId: randomUUID(),
-          sequence: 1,
+          sequence: 2,
           acknowledged: true,
           instruction: 'solo',
           approvedText: 'selected',
@@ -271,6 +272,147 @@ test(
       }
       a.release()
       b.release()
+      await server?.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  'actual loopback same connection admits two distinct project pairs and retains exact isolated proposals',
+  { timeout: 30_000 },
+  async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'braskit-two-coding-projects-')))
+    const home = await preparedHome(root)
+    const folders = ['alpha', 'beta', 'third'].map((name) => join(root, name))
+    for (const p of folders) await mkdir(p)
+    const a = lane('SYNTHETIC_MULTI_A1', 'SYNTHETIC_TEXT_A'),
+      b = lane('SYNTHETIC_MULTI_A2', 'SYNTHETIC_TEXT_A'),
+      c = lane('SYNTHETIC_MULTI_B1', 'SYNTHETIC_TEXT_B'),
+      d = lane('SYNTHETIC_MULTI_B2', 'SYNTHETIC_TEXT_B'),
+      solo = lane('solo')
+    const lanes = [a, b, c, d]
+    let server: RunningServer | undefined
+    let first: Awaited<ReturnType<typeof connect>> | undefined,
+      foreign: Awaited<ReturnType<typeof connect>> | undefined
+    try {
+      server = await startServer({
+        home,
+        version: 'test',
+        draftCodingProvider: solo.provider,
+        parallelDraftCodingProviders: [a.provider, b.provider],
+        secondParallelDraftCodingProviders: [c.provider, d.provider],
+      })
+      first = await connect(server)
+      foreign = await connect(server)
+      const client = first.client
+      const ids: string[] = []
+      for (const path of folders) ids.push(await registered(client, path))
+      const [alpha, beta, third] = ids as [string, string, string]
+      expect(await client.call(getParallelDraftCodingProjectCapacity, {})).toEqual({
+        kind: 'configured',
+        maxGroups: 2,
+      })
+      const make = (projectId: string, sequence: number, tag: string) => ({
+        projectId,
+        sequence,
+        groupId: randomUUID(),
+        approvedText: 'SYNTHETIC_TEXT_' + tag,
+        tasks: [
+          { instruction: 'SYNTHETIC_FIRST_' + tag, acknowledged: true },
+          { instruction: 'SYNTHETIC_SECOND_' + tag, acknowledged: true },
+        ] as [
+          { instruction: string; acknowledged: true },
+          { instruction: string; acknowledged: true },
+        ],
+      })
+      const ia = make(alpha, 1, 'A'),
+        ib = make(beta, 2, 'B')
+      const pa = client.call(startParallelDraftCoding, ia),
+        pb = client.call(startParallelDraftCoding, ib)
+      await vi.waitFor(() => lanes.forEach((l) => expect(l.begin).toHaveBeenCalledOnce()))
+      expect(await client.call(getCodingProjectOverview, { projectIds: [alpha, beta] })).toEqual({
+        rows: [alpha, beta].map((projectId) => ({
+          projectId,
+          kind: 'reported',
+          single: { kind: 'none' },
+          parallel: { kind: 'active', workers: ['begin', 'begin'] },
+        })),
+      })
+      expect(
+        await foreign.client.call(getCodingProjectOverview, { projectIds: [alpha, beta] }),
+      ).toEqual({
+        rows: [alpha, beta].map((projectId) => ({
+          projectId,
+          kind: 'reported',
+          single: { kind: 'none' },
+          parallel: { kind: 'none' },
+        })),
+      })
+      await expect(
+        client.call(startParallelDraftCoding, make(third, 3, 'C')),
+      ).rejects.toMatchObject({ code: 'rejected' })
+      expect(
+        await foreign.client.call(cancelParallelDraftCoding, { groupId: ia.groupId, slot: 'all' }),
+      ).toEqual({ cancelled: false })
+      await expect(
+        client.call(startDraftCoding, {
+          projectId: third,
+          runId: randomUUID(),
+          sequence: 4,
+          acknowledged: true,
+          instruction: 'solo',
+          approvedText: 'selected',
+        }),
+      ).rejects.toMatchObject({ code: 'rejected' })
+      expect(solo.begin).not.toHaveBeenCalled()
+      lanes.forEach((l) => l.release())
+      await Promise.all([pa, pb])
+      expect(
+        await client.call(advanceParallelDraftCoding, { groupId: ia.groupId, slot: 'a' }),
+      ).toEqual({
+        groupId: ia.groupId,
+        slot: 'a',
+        oldText: ia.approvedText,
+        newText: 'SYNTHETIC_MULTI_A1',
+        usage,
+      })
+      expect(
+        await client.call(cancelParallelDraftCoding, { groupId: ia.groupId, slot: 'b' }),
+      ).toEqual({ cancelled: true })
+      expect(
+        await client.call(advanceParallelDraftCoding, { groupId: ib.groupId, slot: 'b' }),
+      ).toEqual({
+        groupId: ib.groupId,
+        slot: 'b',
+        oldText: ib.approvedText,
+        newText: 'SYNTHETIC_MULTI_B2',
+        usage,
+      })
+      expect(
+        await client.call(cancelParallelDraftCoding, { groupId: ib.groupId, slot: 'a' }),
+      ).toEqual({ cancelled: true })
+      expect(a.propose).toHaveBeenCalledOnce()
+      expect(b.propose).not.toHaveBeenCalled()
+      expect(c.propose).not.toHaveBeenCalled()
+      expect(d.propose).toHaveBeenCalledOnce()
+      await server.close()
+      const db = await readFile(join(home, 'state.sqlite'))
+      for (const marker of [
+        'SYNTHETIC_TEXT_A',
+        'SYNTHETIC_TEXT_B',
+        'SYNTHETIC_FIRST_A',
+        'SYNTHETIC_SECOND_B',
+        'SYNTHETIC_MULTI_A1',
+        'SYNTHETIC_MULTI_B2',
+      ])
+        expect(db.includes(Buffer.from(marker))).toBe(false)
+    } finally {
+      for (const link of [first, foreign]) {
+        link?.client.dispose()
+        link?.socket.terminate()
+      }
+      lanes.forEach((l) => l.release())
       await server?.close()
       await rm(root, { recursive: true, force: true })
     }

@@ -42,7 +42,8 @@ import type { AgentProvider } from './agents/provider.ts'
 import type { DraftCodingProvider } from './agents/draft-coding-provider.ts'
 import { createDraftCodingRuns } from './agents/draft-coding-runs.ts'
 import { draftCodingMethods } from './agents/draft-coding-rpc.ts'
-import { createParallelDraftCodingRuns } from './agents/parallel-draft-coding-runs.ts'
+import { createParallelDraftCodingPool } from './agents/parallel-draft-coding-pool.ts'
+import { createCodingAdmissionHistory } from './agents/coding-admission-history.ts'
 import { parallelDraftCodingMethods } from './agents/parallel-draft-coding-rpc.ts'
 import { createCodingProjectOverview } from './agents/coding-project-overview.ts'
 import { createAgentPreviews } from './agents/preview.ts'
@@ -104,6 +105,7 @@ export type StartServerOptions = {
   agentProvider?: AgentProvider
   draftCodingProvider?: DraftCodingProvider
   parallelDraftCodingProviders?: readonly [DraftCodingProvider, DraftCodingProvider]
+  secondParallelDraftCodingProviders?: readonly [DraftCodingProvider, DraftCodingProvider]
   allowedOrigins?: string[]
   home: string
   token?: string
@@ -175,7 +177,12 @@ async function serve(
     timers: systemTimers,
     isCommitted: () => !state.db.isTransaction,
   })
-  let parallelRuns: ReturnType<typeof createParallelDraftCodingRuns> | undefined
+  const admissionHistory = createCodingAdmissionHistory()
+  let codingRevision = {}
+  const codingChanged = () => {
+    codingRevision = {}
+  }
+  let parallelRuns: ReturnType<typeof createParallelDraftCodingPool> | undefined
   const codingRuns = createDraftCodingRuns({
     provider: options.draftCodingProvider,
     allowStart: () => !parallelRuns?.occupied(),
@@ -183,15 +190,12 @@ async function serve(
     clock,
     timers: systemTimers,
     isCommitted: () => !state.db.isTransaction,
+    admissionHistory,
   })
-  const configuredPair = options.parallelDraftCodingProviders
-  parallelRuns = createParallelDraftCodingRuns({
-    providers:
-      configuredPair &&
-      options.draftCodingProvider !== configuredPair[0] &&
-      options.draftCodingProvider !== configuredPair[1]
-        ? configuredPair
-        : undefined,
+  parallelRuns = createParallelDraftCodingPool({
+    first: options.parallelDraftCodingProviders,
+    second: options.secondParallelDraftCodingProviders,
+    solo: options.draftCodingProvider,
     storage,
     clock,
     timers: systemTimers,
@@ -199,12 +203,16 @@ async function serve(
     soloOccupied: () =>
       codingRuns.occupied() || (codingRuns.configured() && !codingRuns.canAdmit()),
     newId: randomUUID,
+    history: admissionHistory,
+    changed: codingChanged,
   })
   const codingOverview = createCodingProjectOverview({
     storage,
     single: codingRuns,
     parallel: parallelRuns,
     isCommitted: () => !state.db.isTransaction,
+    maxPairGroups: parallelRuns.groupLimit(),
+    activityRevision: () => codingRevision,
   })
   const worker = createEffectWorker({
     core,
@@ -229,7 +237,7 @@ async function serve(
       ...projectMethods(core),
       ...agentMethods(core, storage, options.agentProvider),
       reviewSessionRenameMethod(core, () => !state.db.isTransaction),
-      ...draftCodingMethods(codingRuns),
+      ...draftCodingMethods(codingRuns, codingChanged),
       ...parallelDraftCodingMethods(parallelRuns),
       codingOverview.method,
       ...reviewBatchMethods(core, storage, options.agentProvider),
