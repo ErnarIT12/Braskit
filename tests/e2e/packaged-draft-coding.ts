@@ -62,8 +62,33 @@ export function registerPackagedDraftCodingSmoke(launch: Launch) {
         const picker = page.getByRole('combobox', { name: 'Workbench project' })
         await picker.selectOption({ label: 'Synthetic coding project' })
         await expect(picker.locator('option:checked')).toHaveText('Synthetic coding project')
+        // Keep the monitor and the selected local draft in separate visible groups.
+        const serverPanel = page.getByTestId('panel-server')
+        await expect(projects).toBeVisible()
+        await expect(serverPanel).toBeVisible()
+        const projectsGroup = page.locator('.dv-groupview').filter({ has: projects })
+        const serverGroup = page.locator('.dv-groupview').filter({ has: serverPanel })
+        await projectsGroup
+          .locator('.dv-tab')
+          .filter({ hasText: /^Projects$/ })
+          .click()
+        await tools.getByRole('button', { name: 'Runs', exact: true }).click()
+        const runs = page.getByTestId('panel-runs')
+        await expect(runs).toBeVisible()
+        await serverGroup
+          .locator('.dv-tab')
+          .filter({ hasText: /^Server$/ })
+          .click()
         await tools.getByRole('button', { name: 'Local file', exact: true }).click()
         const local = page.getByTestId('panel-local-file')
+        await expect(runs).toBeVisible()
+        await expect(local).toBeVisible()
+        const runStatus = runs.getByRole('status', { name: 'Draft Coding run status' })
+        const refresh = runs.getByRole('button', { name: 'Refresh run status' })
+        expect(relay.codingStatusReads).toBe(0)
+        await refresh.click()
+        await expect(runStatus).toContainText('No active run is reported')
+        expect(relay.codingStatusReads).toBe(1)
         const win = await app.browserWindow(page)
         const gate = await win.evaluateHandle((win, paths) => {
           const state = { armed: 0, count: 0, result: 'waiting' }
@@ -139,6 +164,13 @@ export function registerPackagedDraftCodingSmoke(launch: Launch) {
         await expect.poll(() => fixture!.observedCalls).toEqual([{ call: 1, stage: 'read' }])
         expect(relay.codingStarts).toBe(1)
         expect(relay.codingAdvances).toBe(0)
+        await refresh.click()
+        await expect(runStatus).toContainText('waiting for your Continue action')
+        await expect(runs.locator('[aria-current="step"]')).toHaveText('Your confirmation')
+        expect(relay.codingStatusReads).toBe(2)
+        expect(await runs.textContent()).not.toContain('Replace only the selected expression')
+        expect(await runs.textContent()).not.toContain('<old>')
+        expect(await runs.textContent()).not.toContain('source.txt')
         await expect(draft).toHaveValue(normalized(raw))
         expect(await gate.evaluate((s) => s.count)).toBe(0)
         if (mode === 'cancel') {
@@ -201,6 +233,18 @@ export function registerPackagedDraftCodingSmoke(launch: Launch) {
           ])
         }
         await expect(card).toHaveCount(0)
+        await refresh.click()
+        await expect(runStatus).toContainText('No active run is reported')
+        await expect(runs.locator('[aria-current="step"]')).toHaveCount(0)
+        expect(relay.codingStatusReads).toBe(3)
+        expect(fixture.observedCalls).toEqual(
+          mode === 'complete'
+            ? [
+                { call: 1, stage: 'read' },
+                { call: 2, stage: 'proposal' },
+              ]
+            : [{ call: 1, stage: 'read' }],
+        )
         expect(relay.codingAvailability).toBe(1)
         expect(relay.codingStarts).toBe(1)
         expect(relay.originalCalls).toBe(0)
