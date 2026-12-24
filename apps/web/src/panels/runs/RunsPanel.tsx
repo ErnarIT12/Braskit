@@ -14,89 +14,22 @@ import { registration } from '../../project-switch/authority.ts'
 import { useConnection } from '../../providers.tsx'
 import type { HandoffTicket } from '../../review-handoff/model.ts'
 import { useHandoffScope } from '../../review-handoff/scope.ts'
-import { RunsModePicker, RunsStatusView, type RunMode, type RunsView } from './RunsStatusView.tsx'
+import {
+  RunsModePicker,
+  RunsStatusView,
+  type RunMode,
+  type RunsView,
+  type RunsViewMode,
+} from './RunsStatusView.tsx'
+import { now, remaining, readGate, SNAPSHOT_MS, visible, type Clock } from './runs-read-gate.ts'
+import { CodingProjectOverview } from './CodingProjectOverview.tsx'
 
-const SNAPSHOT_MS = 10_000
 const FOLLOW_MS = 120_000
 const POLL_MS = 1_000
 const MAX_READS = 120
-type Clock = { wall: number; mono: number }
 type Follow = Clock & { ticket: HandoffTicket; mode: RunMode; reads: number }
 type Request = Clock & { ticket: HandoffTicket; mode: RunMode; follow: Follow | null }
 type Timer = ReturnType<typeof setTimeout>
-
-function visible(root: HTMLElement): boolean {
-  if (!root.isConnected || root.ownerDocument !== window.document || root.closest('[hidden]'))
-    return false
-  if (window.document.visibilityState === 'hidden') return false
-  if (typeof root.checkVisibility === 'function')
-    return root.checkVisibility({ visibilityProperty: true })
-  for (let node: HTMLElement | null = root; node; node = node.parentElement) {
-    const style = getComputedStyle(node)
-    if (
-      style.display === 'none' ||
-      style.visibility === 'hidden' ||
-      style.visibility === 'collapse'
-    )
-      return false
-  }
-  return true
-}
-
-function now(): Clock {
-  return { wall: Date.now(), mono: performance.now() }
-}
-
-function remaining(clock: Clock, limit = SNAPSHOT_MS) {
-  const wall = Date.now() - clock.wall
-  const mono = performance.now() - clock.mono
-  return !Number.isFinite(wall) || !Number.isFinite(mono) || wall < 0 || mono < 0
-    ? 0
-    : limit - Math.max(wall, mono)
-}
-
-// A read cannot be revoked on the wire. Keep its occupancy (not its result) until the actual
-// promise settles, even if the user stops following or closes and reopens the singleton panel.
-function createReadGate() {
-  let pending: object | null = null
-  const listeners = new Set<() => void>()
-  function notify() {
-    for (const listener of Array.from(listeners)) {
-      try {
-        listener()
-      } catch {
-        // Observer failure cannot strand or release the physical read lease.
-      }
-    }
-  }
-  return {
-    busy: () => pending !== null,
-    subscribe(listener: () => void) {
-      listeners.add(listener)
-      return () => void listeners.delete(listener)
-    },
-    claim(request: object) {
-      if (pending) return false
-      pending = request
-      notify()
-      return true
-    },
-    release(request: object) {
-      if (pending !== request) return
-      pending = null
-      notify()
-    },
-  }
-}
-const gates = new WeakMap<object, ReturnType<typeof createReadGate>>()
-function readGate(client: object) {
-  let gate = gates.get(client)
-  if (!gate) {
-    gate = createReadGate()
-    gates.set(client, gate)
-  }
-  return gate
-}
 
 /** A snapshot of the actual server's own current run, not a task queue or agent inventory. */
 function Runs({ api }: { api: PanelHostApi }) {
@@ -105,8 +38,8 @@ function Runs({ api }: { api: PanelHostApi }) {
   const button = useRef<HTMLButtonElement>(null)
   const followButton = useRef<HTMLButtonElement>(null)
   const modePicker = useRef<HTMLSelectElement>(null)
-  const [mode, setMode] = useState<RunMode>('single')
-  const liveMode = useRef<RunMode>('single')
+  const [mode, setMode] = useState<RunsViewMode>('single')
+  const liveMode = useRef<RunsViewMode>('single')
   const { handoff, authority, client, projectId } = useHandoffScope(api.windowLocation, root)
   const connection = useConnection()
   const rows = useStore(client.collection(projectsTopic))
@@ -201,7 +134,7 @@ function Runs({ api }: { api: PanelHostApi }) {
     )
   }
 
-  function modePermits(expected: RunMode) {
+  const modePermits = useCallback((expected: RunsViewMode) => {
     const picker = modePicker.current
     return (
       liveMode.current === expected &&
@@ -210,7 +143,7 @@ function Runs({ api }: { api: PanelHostApi }) {
       picker.ownerDocument === window.document &&
       root.current?.contains(picker) === true
     )
-  }
+  }, [])
 
   function current(request: Request) {
     return (
@@ -373,6 +306,7 @@ function Runs({ api }: { api: PanelHostApi }) {
   }
 
   function refresh(source: HTMLButtonElement) {
+    if (mode === 'overview') return
     const ticket = capture(source, button.current, false)
     if (!ticket) return
     reset(null)
@@ -380,6 +314,7 @@ function Runs({ api }: { api: PanelHostApi }) {
   }
 
   function startFollow(source: HTMLButtonElement) {
+    if (mode === 'overview') return
     const ticket = capture(source, followButton.current, true)
     if (!ticket) return
     reset(null)
@@ -423,7 +358,11 @@ function Runs({ api }: { api: PanelHostApi }) {
     )
       return
     const next = source.value
-    if ((next !== 'single' && next !== 'parallel') || next === liveMode.current) return
+    if (
+      (next !== 'single' && next !== 'parallel' && next !== 'overview') ||
+      next === liveMode.current
+    )
+      return
     // Retire continuously, even before React commits this selection. The physical
     // gate is still held by any unresolved old-mode read until its promise settles.
     liveMode.current = next
@@ -439,52 +378,62 @@ function Runs({ api }: { api: PanelHostApi }) {
     >
       <header className="grid min-w-0 gap-1">
         <h2 className="text-base font-semibold">{t('panel.runs.title')}</h2>
-        {ready && typeof project === 'object' && project && (
+        {mode !== 'overview' && ready && typeof project === 'object' && project && (
           <p className="text-sm text-muted wrap-anywhere" dir="auto">
             {project.name}
           </p>
         )}
-        <p className="text-sm text-muted">{t('panel.runs.scope')}</p>
+        <p className="text-sm text-muted">
+          {t(mode === 'overview' ? 'panel.runs.overview.scope' : 'panel.runs.scope')}
+        </p>
       </header>
       <div className="grid min-w-0 gap-3 rounded-(--bk-radius) border border-border bg-surface p-3">
         <RunsModePicker mode={mode} picker={modePicker} changeMode={changeMode} />
-        <h3 className="flex items-center gap-2 font-semibold">
-          <ActivityIcon aria-hidden="true" className="size-4 shrink-0 text-accent" />
-          {t(mode === 'single' ? 'panel.runs.coding' : 'panel.runs.parallel.title')}
-        </h3>
-        <RunsStatusView mode={mode} ready={ready} displayed={displayed} />
-        <Button
-          key={generation}
-          ref={button}
-          type="button"
-          size="sm"
-          variant="secondary"
-          className="h-auto min-h-(--bk-row-height) max-w-full whitespace-normal wrap-anywhere"
-          disabled={!ready || !!follow || busy}
-          onClick={(event) => refresh(event.currentTarget)}
-        >
-          {t('panel.runs.refresh')}
-        </Button>
-        <Button
-          key={`follow:${generation}:${gesture}`}
-          ref={followButton}
-          type="button"
-          size="sm"
-          variant="secondary"
-          className="h-auto min-h-(--bk-row-height) max-w-full whitespace-normal wrap-anywhere"
-          disabled={!follow && (!ready || busy || api.panelVisibility?.isVisible() !== true)}
-          onClick={(event) =>
-            follow ? stopFollow(event.currentTarget) : startFollow(event.currentTarget)
-          }
-        >
-          {t(follow ? 'panel.runs.stopFollowing' : 'panel.runs.follow')}
-        </Button>
-        <p className="text-xs text-muted">{t('panel.runs.followDisclosure')}</p>
-        <p className="text-xs text-muted">{t('panel.runs.snapshot')}</p>
+        {mode === 'overview' ? (
+          <CodingProjectOverview api={api} permitsMode={modePermits} />
+        ) : (
+          <>
+            <h3 className="flex items-center gap-2 font-semibold">
+              <ActivityIcon aria-hidden="true" className="size-4 shrink-0 text-accent" />
+              {t(mode === 'single' ? 'panel.runs.coding' : 'panel.runs.parallel.title')}
+            </h3>
+            <RunsStatusView mode={mode} ready={ready} displayed={displayed} />
+            <Button
+              key={generation}
+              ref={button}
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-auto min-h-(--bk-row-height) max-w-full whitespace-normal wrap-anywhere"
+              disabled={!ready || !!follow || busy}
+              onClick={(event) => refresh(event.currentTarget)}
+            >
+              {t('panel.runs.refresh')}
+            </Button>
+            <Button
+              key={`follow:${generation}:${gesture}`}
+              ref={followButton}
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-auto min-h-(--bk-row-height) max-w-full whitespace-normal wrap-anywhere"
+              disabled={!follow && (!ready || busy || api.panelVisibility?.isVisible() !== true)}
+              onClick={(event) =>
+                follow ? stopFollow(event.currentTarget) : startFollow(event.currentTarget)
+              }
+            >
+              {t(follow ? 'panel.runs.stopFollowing' : 'panel.runs.follow')}
+            </Button>
+            <p className="text-xs text-muted">{t('panel.runs.followDisclosure')}</p>
+            <p className="text-xs text-muted">{t('panel.runs.snapshot')}</p>
+          </>
+        )}
       </div>
-      <p className="text-sm text-muted">
-        {t(mode === 'single' ? 'panel.runs.disclosure' : 'panel.runs.parallel.disclosure')}
-      </p>
+      {mode !== 'overview' && (
+        <p className="text-sm text-muted">
+          {t(mode === 'single' ? 'panel.runs.disclosure' : 'panel.runs.parallel.disclosure')}
+        </p>
+      )}
     </section>
   )
 }

@@ -3,6 +3,7 @@ import type { RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
 export type RunMode = 'single' | 'parallel'
+export type RunsViewMode = RunMode | 'overview'
 export type RunsView =
   | { kind: 'loading' | 'expired' | 'followStopped' | 'followExpired' }
   | DraftCodingStatus
@@ -98,7 +99,7 @@ export function RunsModePicker({
   picker,
   changeMode,
 }: {
-  mode: RunMode
+  mode: RunsViewMode
   picker: RefObject<HTMLSelectElement | null>
   changeMode(source: HTMLSelectElement): void
 }) {
@@ -114,6 +115,7 @@ export function RunsModePicker({
       >
         <option value="single">{t('panel.runs.mode.single')}</option>
         <option value="parallel">{t('panel.runs.mode.parallel')}</option>
+        <option value="overview">{t('panel.runs.mode.overview')}</option>
       </select>
     </label>
   )
