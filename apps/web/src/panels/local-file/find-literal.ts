@@ -1,4 +1,4 @@
-import { textareaDisplayValue } from '../../review-handoff/model.ts'
+import { rawTextareaOffset, textareaDisplayValue } from '../../review-handoff/selection-text.ts'
 import { reviewComparisonFits as textFits } from '../agent/compare-review.ts'
 
 export const FIND_LITERAL_LIMIT = 256
@@ -46,15 +46,6 @@ export function stepLiteralMatch(
   return matches.findLast((match) => match.end <= selection.start) ?? matches.at(-1) ?? null
 }
 
-/** Translate a displayed UTF-16 offset without changing any unselected raw line endings. */
-function rawOffset(draft: string, displayed: number): number {
-  let index = 0
-  for (let offset = 0; offset < displayed; offset++) {
-    index += draft[index] === '\r' && draft[index + 1] === '\n' ? 2 : 1
-  }
-  return index
-}
-
 export function replaceLiteralMatch(
   draft: string,
   displayed: string,
@@ -68,8 +59,8 @@ export function replaceLiteralMatch(
     !findLiteralMatches(draft, query).some((item) => sameMatch(item, match))
   )
     return { kind: 'invalid' }
-  const start = rawOffset(draft, match.start)
-  const end = rawOffset(draft, match.end)
+  const start = rawTextareaOffset(draft, match.start)
+  const end = rawTextareaOffset(draft, match.end)
   const next = draft.slice(0, start) + replacement + draft.slice(end)
   if (!next.isWellFormed() || next.includes('\0')) return { kind: 'invalid' }
   // Deleting text between a bare CR and LF would fuse two untouched line breaks.

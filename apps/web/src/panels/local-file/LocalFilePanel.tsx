@@ -3,7 +3,6 @@ import { definePanel, type PanelHostApi } from '@braskit/workbench'
 import { FileTextIcon } from 'lucide-react'
 import {
   useCallback,
-  useContext,
   useId,
   useLayoutEffect,
   useMemo,
@@ -13,12 +12,10 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
-import { DraftMarkersContext, useDraftHold } from '../../project-switch/context.ts'
 import { useConnection, useSession, useWorkbenchProject } from '../../providers.tsx'
 import {
   diffReview as diffText,
   reviewComparisonFits as textFits,
-  type ReviewDiffLine as TextDiffLine,
 } from '../agent/compare-review.ts'
 import { requestDraftDownload } from './download-draft.ts'
 import { readLocalBatch, type LocalFileBatch } from './read-text.ts'
@@ -26,27 +23,9 @@ import { useReviewHandoffPreview } from '../../review-handoff/preview.tsx'
 import { LocalDraftEditor } from './LocalDraftEditor.tsx'
 import { DraftDiff } from './DraftDiff.tsx'
 import { useOpenDraftSearch } from './OpenDraftSearch.tsx'
-
-type LocalFile = { id: number; name: string; size: number; original: string; draft: string }
-type State = {
-  owner: object
-  files: readonly LocalFile[]
-  index: number
-  diff: readonly TextDiffLine[] | null
-  status:
-    | 'idle'
-    | 'loading'
-    | 'unsupported'
-    | 'tooLarge'
-    | 'draftLimit'
-    | 'batchLimit'
-    | 'downloadFailed'
-}
-
-/** A selected filename is display data, not a path or a workbench title. */
-function displayName(name: string): string {
-  return name.slice(0, 255).replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, '�')
-}
+import { displayName, type LocalFile, type State } from './local-draft-state.ts'
+import { useDraftGuard } from './useDraftGuard.ts'
+import { useReplacementTarget } from './useReplacementTarget.tsx'
 
 function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
@@ -85,6 +64,27 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     source: !loading ? file : null,
     sourceLive: () => file !== null && downloadable.current === file && !active.current,
   })
+  function sourceLive(expected: LocalFile) {
+    return (
+      downloadable.current === expected &&
+      !loading &&
+      !active.current &&
+      !picker.current &&
+      location?.isPoppedOut() === false &&
+      connection === session.connection.getState()
+    )
+  }
+  const replacement = useReplacementTarget({
+    source: !loading ? file : null,
+    ordinal: (view?.index ?? 0) + 1,
+    sourceLive,
+    root,
+    draftRef,
+    location,
+    replace: commitDraft,
+    retireForward: retireHandoff,
+  })
+  const { disarm, retire: retireReplacement } = replacement
   const {
     clear: clearSearch,
     invalidateResults: invalidateSearchResults,
@@ -97,32 +97,19 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     location,
     files: view?.files,
     file,
-    canUse: () =>
-      file !== null &&
-      !loading &&
-      downloadable.current === file &&
-      !active.current &&
-      connection === session.connection.getState(),
+    canUse: () => file !== null && sourceLive(file),
     switchTo: (index) => {
       if (!view) return
+      retireReplacement()
       downloadable.current = null
       setState({ ...view, index, diff: null, status: 'idle' })
     },
-    retireSelection: retireHandoff,
+    retireSelection: () => {
+      disarm()
+      retireHandoff()
+    },
   })
-  const markers = useContext(DraftMarkersContext)
-  const pendingEdit = useRef<(() => void) | null>(null)
-  const releasePendingEdit = useCallback(() => {
-    const release = pendingEdit.current
-    pendingEdit.current = null
-    release?.()
-  }, [])
-  useDraftHold(view?.files.some((f) => f.draft !== f.original) ?? false, view?.files)
-  useLayoutEffect(() => {
-    // The committed ordinary draft hold is installed before the synchronous one is released.
-    releasePendingEdit()
-  }, [state, markers, releasePendingEdit])
-  useLayoutEffect(() => releasePendingEdit, [markers, releasePendingEdit])
+  const { release: releasePendingEdit, hold: holdDraft } = useDraftGuard(state, view?.files)
 
   const cancel = useCallback(() => {
     const read = active.current
@@ -131,6 +118,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   }, [])
   const clear = useCallback(() => {
     clearSearch()
+    retireReplacement()
     retireHandoff()
     downloadable.current = null
     picker.current = null
@@ -138,7 +126,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     cancel()
     releasePendingEdit()
     setState(null)
-  }, [cancel, clearSearch, retireHandoff, releasePendingEdit])
+  }, [cancel, clearSearch, retireReplacement, retireHandoff, releasePendingEdit])
 
   useLayoutEffect(() => {
     clear()
@@ -204,6 +192,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
       return
     }
     invalidateSearchResults()
+    retireReplacement()
     retireHandoff()
     cancel()
     downloadable.current = null
@@ -252,27 +241,31 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     }
   }
 
-  function edit(draft: string): void {
-    if (!view || !file || loading || downloadable.current !== file) return
+  function commitDraft(expected: LocalFile, draft: string): LocalFile | null {
+    if (!view || file !== expected || !sourceLive(expected)) return null
     invalidateSearchResults()
     retireHandoff()
     if (!textFits(draft) || draft.includes('\0')) {
       setState({ ...view, diff: null, status: 'draftLimit' })
-      return
+      return null
     }
-    if (markers && draft !== file.draft) {
-      // Even before React commits, a project switch must see the new unsent edit.
-      const previous = pendingEdit.current
-      pendingEdit.current = markers.hold()
-      previous?.()
-    }
+    // The synchronous hold makes this edit visible to a same-turn project switch.
+    if (draft !== expected.draft) holdDraft()
     downloadable.current = null
+    const changed = { ...expected, draft }
     setState({
       ...view,
-      files: view.files.map((f, i) => (i === view.index ? { ...f, draft } : f)),
+      files: view.files.map((f, i) => (i === view.index ? changed : f)),
       diff: null,
       status: 'idle',
     })
+    return changed
+  }
+
+  function edit(draft: string): void {
+    if (!file || !sourceLive(file)) return
+    retireReplacement()
+    commitDraft(file, draft)
   }
 
   function download(button: HTMLButtonElement): void {
@@ -295,6 +288,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   function closeFile(): void {
     if (!view || !file || loading || downloadable.current !== file) return
     invalidateSearchResults()
+    retireReplacement()
     retireHandoff()
     downloadable.current = null
     const files = view.files.filter((_, i) => i !== view.index)
@@ -334,6 +328,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
               type="file"
               multiple
               onClick={() => {
+                retireReplacement()
                 picker.current = owner
               }}
               aria-describedby={infoId}
@@ -364,6 +359,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                         view.index !== next
                       ) {
                         invalidateSearchResults()
+                        retireReplacement()
                         retireHandoff()
                         downloadable.current = null
                         setState({ ...view, index: next, diff: null, status: 'idle' })
@@ -389,14 +385,13 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                 draftRef={draftRef}
                 draftId={draftId}
                 location={location}
-                sourceLive={() =>
-                  downloadable.current === file &&
-                  !active.current &&
-                  location?.isPoppedOut() === false &&
-                  connection === session.connection.getState()
-                }
+                sourceLive={() => sourceLive(file)}
                 edit={edit}
-                selectionChanged={selectionChanged}
+                retireReplacement={disarm}
+                selectionChanged={() => {
+                  replacement.selectionChanged()
+                  selectionChanged()
+                }}
               />
             </>
           )}
@@ -427,6 +422,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                     {t('panel.localFile.download')}
                   </Button>
                   {handoffAction}
+                  {replacement.controls}
                   <Button
                     type="button"
                     size="sm"
@@ -460,6 +456,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
             </div>
           )}
           {handoffDetails}
+          {replacement.feedback}
           {view?.diff && <DraftDiff lines={view.diff} />}
         </>
       ) : (
