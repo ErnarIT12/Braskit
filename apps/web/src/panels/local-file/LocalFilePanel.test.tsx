@@ -1399,6 +1399,7 @@ test('retired indent control cannot act through a same-turn panel visibility ABA
   })
   expect(input.value).toBe('one\ntwo')
   expect(h.markers.current()).toBeNull()
+  expect(draft()).toBe(input)
   expect(stale.isConnected).toBe(false)
   fireEvent.click(stale)
   expect(input.value).toBe('one\ntwo')
