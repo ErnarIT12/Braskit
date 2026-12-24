@@ -315,3 +315,87 @@ test('deletes a session with its items and requests, and stops its process', () 
   expect(storage.list(AGENT_REQUESTS_COLLECTION).map((x) => x.id)).toEqual([uuid(31)])
   expect(run('agent.session.stop', { sessionId })).toMatchObject({ code: 'session_not_found' })
 })
+
+test('review rename uses a durable title revision, rejects ABA and emits no provider effect', () => {
+  const h = setup({ capabilities: { permissionModes: [{ id: 'read-only', risk: 'supervised' }] } })
+  expect(
+    h.run('project.inspection.complete', {
+      projectId: h.projectId,
+      status: 'ok',
+      isGitRepo: false,
+    }),
+  ).toMatchObject({ status: 'accepted' })
+  const sessionId = h.create({
+    provider: 'openai-review',
+    title: 'Original',
+    model: null,
+    effort: null,
+    permissionMode: 'read-only',
+  })
+  expect(h.session(sessionId).titleRevision).toBeUndefined()
+  const save = (expectedTitle: string | null, expectedTitleRevision: number, title: string) =>
+    h.run('agent.reviewSession.rename', {
+      projectId: h.projectId,
+      sessionId,
+      expectedTitle,
+      expectedTitleRevision,
+      title,
+    })
+  const first = save('Original', 0, 'First')
+  expect(first.status).toBe('accepted')
+  if (first.status !== 'accepted') throw Error('Rename not accepted')
+  expect(h.session(sessionId)).toMatchObject({ title: 'First', titleRevision: first.position })
+  const second = save('First', first.position, 'Original')
+  if (second.status !== 'accepted') throw Error('Rename not accepted')
+  expect(second.position).toBeGreaterThan(first.position)
+  expect(h.session(sessionId)).toMatchObject({ title: 'Original', titleRevision: second.position })
+  expect(save('Original', 0, 'Stale')).toMatchObject({ status: 'rejected', code: 'title_conflict' })
+  expect(save('Original', second.position, 'Original')).toMatchObject({
+    status: 'rejected',
+    code: 'title_unchanged',
+  })
+  expect(h.events.map((e) => e.type)).toEqual(['agent.session_renamed', 'agent.session_renamed'])
+  expect(h.effects.filter((e) => e.type.startsWith('agent.'))).toEqual([])
+  // The earlier generic rename projection also advances the title version; it remains unexposed via RPC.
+  const old = h.run('agent.session.rename', { sessionId, title: 'Legacy update' })
+  if (old.status !== 'accepted') throw Error('Rename not accepted')
+  expect(h.session(sessionId).titleRevision).toBe(old.position)
+  expect(save('Legacy update', second.position, 'Stale')).toMatchObject({ code: 'title_conflict' })
+})
+test('review rename refuses wrong project, uninspected project, provider and busy session', () => {
+  const h = setup({ capabilities: { permissionModes: [{ id: 'read-only', risk: 'supervised' }] } })
+  const sessionId = h.create({
+    provider: 'openai-review',
+    title: 'Original',
+    model: null,
+    effort: null,
+    permissionMode: 'read-only',
+  })
+  const input = {
+    projectId: h.projectId,
+    sessionId,
+    expectedTitle: 'Original',
+    expectedTitleRevision: 0,
+    title: 'Name',
+  }
+  expect(h.run('agent.reviewSession.rename', input)).toMatchObject({ code: 'project_not_found' })
+  expect(
+    h.run('project.inspection.complete', {
+      projectId: h.projectId,
+      status: 'ok',
+      isGitRepo: false,
+    }),
+  ).toMatchObject({ status: 'accepted' })
+  expect(h.run('agent.reviewSession.rename', { ...input, projectId: uuid(99) })).toMatchObject({
+    code: 'project_not_found',
+  })
+  expect(h.run('agent.reviewSession.rename', { ...input, sessionId: uuid(99) })).toMatchObject({
+    code: 'session_not_found',
+  })
+  h.force(sessionId, { status: 'running' })
+  expect(h.run('agent.reviewSession.rename', input)).toMatchObject({ code: 'session_busy' })
+  h.force(sessionId, { status: 'idle', provider: 'claude' })
+  expect(h.run('agent.reviewSession.rename', input)).toMatchObject({ code: 'session_not_found' })
+  expect(h.events.filter((row) => row.type === 'agent.session_renamed')).toEqual([])
+  expect(h.effects.filter((e) => e.type.startsWith('agent.'))).toEqual([])
+})

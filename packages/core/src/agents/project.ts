@@ -107,7 +107,7 @@ export function projectAgentEvent(row: StoredEvent, read: ReadModel): Collection
     }
     case 'agent.session_renamed': {
       const { sessionId, title } = AgentEvents[row.type].data.parse(row.data)
-      return [change(sessionId, () => ({ title }))]
+      return [change(sessionId, () => ({ title, titleRevision: row.position }))]
     }
     case 'agent.session_configured': {
       const { sessionId, requested } = AgentEvents[row.type].data.parse(row.data)
