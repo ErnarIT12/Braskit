@@ -8,6 +8,7 @@ import { DraftMarkersContext } from '../../project-switch/context.ts'
 import { createDraftMarkers } from '../../project-switch/drafts.ts'
 import { fakeProjectsSession, project as registeredProject } from '../projects/fake-session.ts'
 import { ProjectSwitcher } from '../../project-switch/ProjectSwitcher.tsx'
+import { ProjectSwitchContext } from '../../project-switch/use-project-switch.ts'
 import { stubDraftUrls } from './download-test-urls.ts'
 import { localFilePanel } from './LocalFilePanel.tsx'
 
@@ -20,11 +21,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function setup(language: 'en' | 'ru' = 'en', withSwitcher = false) {
+function setup(language: 'en' | 'ru' = 'en', withSwitcher = false, withRoute = false) {
   const markers = createDraftMarkers()
   const chosen = vi.fn()
   const fixture = fakeProjectsSession(
-    withSwitcher ? [registeredProject(alpha, 'Alpha'), registeredProject(beta, 'Beta')] : [],
+    withSwitcher || withRoute
+      ? [registeredProject(alpha, 'Alpha'), registeredProject(beta, 'Beta')]
+      : [],
   )
   const call = vi.fn(async () => ({ configured: false }))
   const session = { ...fixture.session, rpc: { call } } as unknown as ClientSession
@@ -39,28 +42,81 @@ function setup(language: 'en' | 'ru' = 'en', withSwitcher = false) {
       return () => void listeners.delete(listener)
     },
   }
+  const visibilityListeners = new Set<(visible: boolean) => void>()
+  let visible = true
+  const panelVisibility = {
+    isVisible: () => visible,
+    onChange(listener: (shown: boolean) => void) {
+      visibilityListeners.add(listener)
+      return () => void visibilityListeners.delete(listener)
+    },
+  }
+  function show(shown: boolean) {
+    visible = shown
+    for (const listener of visibilityListeners) listener(shown)
+  }
   function move(outside: boolean) {
     poppedOut = outside
     for (const listener of listeners) listener(outside)
   }
-  const project = (id: string) => (
-    <AppProviders i18n={i18n} session={session}>
-      {withSwitcher && (
-        <ProjectSwitcher client={session} value={id} markers={markers} choose={chosen} />
-      )}
-      <WorkbenchProjectContext value={id}>
-        <DraftMarkersContext value={markers}>
-          <Panel
-            params={{}}
-            panelId="local-file"
-            api={{ setTitle() {}, close() {}, updateParams() {}, windowLocation }}
-          />
-        </DraftMarkersContext>
-      </WorkbenchProjectContext>
-    </AppProviders>
-  )
+  let routeRevision = {}
+  const project = (id: string) => {
+    const revision = routeRevision
+    return (
+      <AppProviders i18n={i18n} session={session}>
+        {withSwitcher && (
+          <ProjectSwitcher client={session} value={id} markers={markers} choose={chosen} />
+        )}
+        <ProjectSwitchContext
+          value={
+            withRoute
+              ? {
+                  client: session,
+                  value: id,
+                  available: true,
+                  permitsScope: () => routeRevision === revision,
+                  cancelFrom() {},
+                  requestRow() {},
+                }
+              : null
+          }
+        >
+          <WorkbenchProjectContext value={id}>
+            <DraftMarkersContext value={markers}>
+              <Panel
+                params={{}}
+                panelId="local-file"
+                api={{
+                  setTitle() {},
+                  close() {},
+                  updateParams() {},
+                  windowLocation,
+                  panelVisibility,
+                }}
+              />
+            </DraftMarkersContext>
+          </WorkbenchProjectContext>
+        </ProjectSwitchContext>
+      </AppProviders>
+    )
+  }
   const view = render(project(alpha))
-  return { ...fixture, markers, chosen, call, project, move, listeners, windowLocation, ...view }
+  return {
+    ...fixture,
+    markers,
+    chosen,
+    call,
+    project,
+    move,
+    listeners,
+    windowLocation,
+    show,
+    ...view,
+    renewRoute() {
+      routeRevision = {}
+      view.rerender(project(alpha))
+    },
+  }
 }
 
 const choose = () => screen.getByLabelText('Choose local text files')
@@ -1021,4 +1077,226 @@ test('a dock roundtrip during ordinary draft admission cannot restore a retired 
   await user.upload(choose(), file('fresh.txt', 'fresh'))
   expect((await screen.findByTestId('local-file-name')).textContent).toBe('fresh.txt')
   expect(draft().value).toBe('fresh')
+})
+
+test('Go to position tracks real caret and selection, refuses a surrogate split, and does not edit', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  const raw = 'first\r\n😀\tlast\r\n'
+  const { create } = stubDraftUrls()
+  const blobs: Blob[] = []
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:position'
+  })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await user.upload(choose(), file('position.txt', raw))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  const status = () => screen.getByRole('status', { name: 'Draft position' })
+  expect(status().textContent).toBe('Focus the draft to see its position.')
+  act(() => {
+    input.focus()
+    input.setSelectionRange(6, 9)
+    fireEvent.select(input)
+    fireEvent(document, new Event('selectionchange'))
+  })
+  await waitFor(() =>
+    expect(status().textContent).toBe('Selection 2:1 to 2:4 (end exclusive, UTF-16)'),
+  )
+  await user.click(screen.getByRole('button', { name: 'Go to position' }))
+  const form = screen.getByRole('form', { name: 'Go to draft position' })
+  const line = screen.getByRole('textbox', { name: 'Line' }) as HTMLInputElement
+  const column = screen.getByRole('textbox', { name: 'Column (UTF-16)' }) as HTMLInputElement
+  expect(document.activeElement).toBe(line)
+  expect(line.value).toBe('2')
+  expect(column.value).toBe('1')
+  expect(status().textContent).toBe('Focus the draft to see its position.')
+  await user.clear(column)
+  await user.type(column, '2')
+  await user.click(screen.getByRole('button', { name: 'Go' }))
+  expect(screen.getByRole('alert').textContent).toBe(
+    'Choose an existing line and a valid column. Nothing changed.',
+  )
+  expect([input.selectionStart, input.selectionEnd]).toEqual([6, 9])
+  await user.clear(column)
+  await user.type(column, '3')
+  fireEvent.compositionStart(column)
+  fireEvent.submit(form)
+  expect(form.isConnected).toBe(true)
+  fireEvent.compositionEnd(column)
+  await user.keyboard('{Enter}')
+  expect(screen.queryByRole('form', { name: 'Go to draft position' })).toBeNull()
+  expect(document.activeElement).toBe(input)
+  expect([input.selectionStart, input.selectionEnd]).toEqual([8, 8])
+  await waitFor(() => expect(status().textContent).toBe('Line 2, column 3 (UTF-16)'))
+  fireEvent.keyDown(input, { code: 'KeyG', key: '\u043f', ctrlKey: true })
+  expect(screen.getByRole('form', { name: 'Go to draft position' })).toBeTruthy()
+  await user.keyboard('{Escape}')
+  expect(document.activeElement).toBe(input)
+  expect([input.selectionStart, input.selectionEnd]).toEqual([8, 8])
+  await user.click(screen.getByRole('button', { name: 'Find in draft' }))
+  expect(screen.getByRole('button', { name: 'Go to position' })).toHaveProperty('disabled', true)
+  await user.keyboard('{Escape}')
+  expect(screen.getByRole('button', { name: 'Go to position' })).toHaveProperty('disabled', false)
+  expect(input.value).toBe('first\n😀\tlast\n')
+  expect(h.markers.current()).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[0]!.text()).toBe(raw)
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test.each(['visibility', 'page', 'selection', 'edit', 'file', 'reconnect', 'dock'] as const)(
+  'a retired Go gesture cannot navigate after %s changes',
+  async (event) => {
+    const h = setup()
+    const user = userEvent.setup()
+    await user.upload(choose(), [file('one.txt', 'abc\r\ndef'), file('two.txt', 'xyz')])
+    const switcher = await screen.findByRole('combobox', { name: 'Open files' })
+    const input = draft()
+    act(() => {
+      input.focus()
+      input.setSelectionRange(0, 0)
+      fireEvent.select(input)
+    })
+    const oldOpen = screen.getByRole('button', { name: 'Go to position' })
+    await user.click(oldOpen)
+    const form = screen.getByRole('form', { name: 'Go to draft position' })
+    const line = screen.getByRole('textbox', { name: 'Line' })
+    await user.clear(line)
+    await user.type(line, '2')
+    const connection = h.connection.getState()
+    act(() => {
+      if (event === 'visibility') {
+        h.show(false)
+        h.show(true)
+      } else if (event === 'page') {
+        window.dispatchEvent(new Event('pagehide'))
+        window.dispatchEvent(new Event('pageshow'))
+      } else if (event === 'selection') {
+        input.setSelectionRange(1, 1)
+        fireEvent(document, new Event('selectionchange'))
+        input.setSelectionRange(0, 0)
+      } else if (event === 'edit') fireEvent.change(input, { target: { value: 'edited' } })
+      else if (event === 'file') fireEvent.change(switcher, { target: { value: '1' } })
+      else if (event === 'reconnect') {
+        h.connection.setState({ status: 'connecting', attempt: 1 }, true)
+        h.connection.setState(connection, true)
+      } else {
+        h.move(true)
+        h.move(false)
+      }
+      fireEvent.submit(form)
+      expect(input.selectionStart).not.toBe(4)
+    })
+    expect(form.isConnected).toBe(false)
+    fireEvent.click(oldOpen)
+    fireEvent.submit(form)
+    expect(screen.queryByRole('form', { name: 'Go to draft position' })).toBeNull()
+    if (event === 'visibility' || event === 'page' || event === 'selection') {
+      expect(draft().value).toBe('abc\ndef')
+      const fresh = screen.getByRole('button', { name: 'Go to position' })
+      expect(fresh).not.toBe(oldOpen)
+      await user.click(fresh)
+      expect(screen.getByRole('form', { name: 'Go to draft position' })).toBeTruthy()
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    }
+    expect(h.dispatch).not.toHaveBeenCalled()
+  },
+)
+
+test('a restored route requires a fresh position gesture after registration changes', async () => {
+  const h = setup('en', false, true)
+  const user = userEvent.setup()
+  await user.upload(choose(), file('route.txt', 'abc\r\ndef'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.focus()
+  input.setSelectionRange(0, 0)
+  const oldOpen = screen.getByRole('button', { name: 'Go to position' })
+  await user.click(oldOpen)
+  const form = screen.getByRole('form', { name: 'Go to draft position' })
+  const line = screen.getByRole('textbox', { name: 'Line' })
+  await user.clear(line)
+  await user.type(line, '2')
+  act(() => {
+    h.confirm({ remove: [alpha] })
+    h.confirm({ upsert: [registeredProject(alpha, 'Alpha')] })
+    h.renewRoute()
+    fireEvent.submit(form)
+  })
+  expect(input.selectionStart).toBe(0)
+  expect(form.isConnected).toBe(false)
+  fireEvent.click(oldOpen)
+  expect(screen.queryByRole('form', { name: 'Go to draft position' })).toBeNull()
+  const fresh = screen.getByRole('button', { name: 'Go to position' })
+  expect(fresh).not.toBe(oldOpen)
+  await user.click(fresh)
+  expect(screen.getByRole('form', { name: 'Go to draft position' })).toBeTruthy()
+})
+
+test('a retired position gesture cannot use a native selection method from an obsolete panel', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), file('position-scope.txt', 'abc\r\ndef'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.focus()
+  input.setSelectionRange(0, 0)
+  await user.click(screen.getByRole('button', { name: 'Go to position' }))
+  const form = screen.getByRole('form', { name: 'Go to draft position' })
+  const line = screen.getByRole('textbox', { name: 'Line' })
+  await user.clear(line)
+  await user.type(line, '2')
+  const native = input.setSelectionRange
+  const calls = vi.fn((start: number, end: number) => native.call(input, start, end))
+  let obtained = false
+  Object.defineProperty(input, 'setSelectionRange', {
+    configurable: true,
+    get() {
+      obtained = true
+      h.show(false)
+      h.show(true)
+      return calls
+    },
+  })
+  try {
+    fireEvent.submit(form)
+    expect(obtained).toBe(true)
+    expect(calls).not.toHaveBeenCalled()
+    expect(input.selectionStart).toBe(0)
+  } finally {
+    Reflect.deleteProperty(input, 'setSelectionRange')
+  }
+  expect(screen.queryByRole('form', { name: 'Go to draft position' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Go to position' }))
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(draft().value).toBe('abc\ndef')
+  expect(h.markers.current()).toBeNull()
+})
+
+test('Go does not move the caret when focus remains on another control', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), file('focus.txt', 'abc\r\ndef'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.focus()
+  input.setSelectionRange(0, 0)
+  await user.click(screen.getByRole('button', { name: 'Go to position' }))
+  const form = screen.getByRole('form', { name: 'Go to draft position' })
+  const line = screen.getByRole('textbox', { name: 'Line' })
+  await user.clear(line)
+  await user.type(line, '2')
+  const attempted = vi.spyOn(input, 'focus').mockImplementation(() => {
+    line.focus()
+  })
+  const select = vi.spyOn(input, 'setSelectionRange')
+  fireEvent.submit(form)
+  expect(attempted).toHaveBeenCalledOnce()
+  expect(select).not.toHaveBeenCalled()
+  expect(input.selectionStart).toBe(0)
+  expect(draft().value).toBe('abc\ndef')
+  expect(h.markers.current()).toBeNull()
 })

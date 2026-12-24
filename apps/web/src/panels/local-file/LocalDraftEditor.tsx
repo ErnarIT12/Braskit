@@ -1,5 +1,5 @@
 import { Button } from '@braskit/ui'
-import type { PanelWindowLocation } from '@braskit/workbench'
+import type { PanelHostApi, PanelWindowLocation } from '@braskit/workbench'
 import {
   useCallback,
   useContext,
@@ -23,6 +23,7 @@ import {
   type LiteralMatch,
 } from './find-literal.ts'
 
+import { useDraftPosition } from './use-draft-position.tsx'
 type Draft = { id: number; draft: string }
 type Chosen = { file: Draft; element: HTMLTextAreaElement; match: LiteralMatch }
 type View = {
@@ -50,6 +51,7 @@ export function LocalDraftEditor({
   draftRef,
   draftId,
   location,
+  visibility,
   sourceLive,
   edit,
   retireReplacement,
@@ -59,6 +61,7 @@ export function LocalDraftEditor({
   draftRef: RefObject<HTMLTextAreaElement | null>
   draftId: string
   location: PanelWindowLocation | undefined
+  visibility: PanelHostApi['panelVisibility']
   sourceLive(): boolean
   edit(text: string, displayed?: boolean): void
   retireReplacement(): void
@@ -77,6 +80,17 @@ export function LocalDraftEditor({
     held.current = next
     setView(next)
   }, [])
+  const position = useDraftPosition({
+    file,
+    root,
+    draftRef,
+    location,
+    visibility,
+    sourceLive,
+    findOpen: view.open,
+    retireSelection: retireReplacement,
+    selectionChanged,
+  })
   useLayoutEffect(() => {
     const clear = () => publish(resetView())
     clear()
@@ -129,6 +143,7 @@ export function LocalDraftEditor({
 
   function open(control: HTMLElement) {
     if (!live(control)) return
+    position.retire()
     retireReplacement()
     if (view.open) queryRef.current?.focus()
     else publish({ ...resetView(), open: true })
@@ -183,6 +198,7 @@ export function LocalDraftEditor({
     element.focus()
     element.setSelectionRange(match.start, match.end)
     selectionChanged()
+    position.refresh()
     const current = held.current
     if (
       !current?.open ||
@@ -232,6 +248,7 @@ export function LocalDraftEditor({
 
   function onSelect(element: HTMLTextAreaElement) {
     selectionChanged()
+    position.refresh()
     const current = held.current
     const selected = current?.chosen
     if (
@@ -257,10 +274,22 @@ export function LocalDraftEditor({
           event.preventDefault()
           event.stopPropagation()
           open(event.currentTarget)
+        } else if (
+          (event.ctrlKey || event.metaKey) &&
+          !event.altKey &&
+          !event.shiftKey &&
+          (event.code === 'KeyG' || event.key.toLowerCase() === 'g') &&
+          position.open(event.currentTarget)
+        ) {
+          event.preventDefault()
+          event.stopPropagation()
         } else if (event.key === 'Escape' && view.open) {
           event.preventDefault()
           event.stopPropagation()
           close(event.currentTarget)
+        } else if (event.key === 'Escape' && position.cancel(event.currentTarget)) {
+          event.preventDefault()
+          event.stopPropagation()
         }
       }}
     >
@@ -390,6 +419,7 @@ export function LocalDraftEditor({
           )
             return
           const text = element.value
+          position.retire()
           const current = held.current
           if (current?.chosen || current?.feedback)
             publish({ ...current, chosen: null, feedback: null })
@@ -412,6 +442,10 @@ export function LocalDraftEditor({
           )
             retireReplacement()
         }}
+        onFocus={position.refresh}
+        onBlur={position.blur}
+        onKeyUp={position.refresh}
+        onPointerUp={position.refresh}
         onSelect={(event) => onSelect(event.currentTarget)}
         rows={10}
         spellCheck={false}
@@ -420,6 +454,7 @@ export function LocalDraftEditor({
         autoCapitalize="off"
         className="min-w-0 resize-y rounded-(--bk-radius) border border-border bg-bg p-2 font-mono text-fg"
       />
+      {position.content}
     </div>
   )
 }
