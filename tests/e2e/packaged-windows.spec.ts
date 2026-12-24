@@ -444,7 +444,7 @@ test('staged Windows desktop downloads only the chosen draft without changing ei
     await draft.press('Shift+End')
     await page.keyboard.insertText('second temporary 😀')
     await exercisePackagedOpenDraftSearch(panel)
-    const edited = 'second revised 😀\nend'
+    const edited = 'second revised 😀\nend\nend'
     await panel.getByRole('button', { name: 'Find in draft' }).click()
     const search = panel.getByRole('textbox', { name: 'Find literal text' })
     await expect(search).toBeFocused()
@@ -477,7 +477,7 @@ test('staged Windows desktop downloads only the chosen draft without changing ei
     })
     await panel.getByRole('button', { name: 'Download draft copy (.txt)' }).press('Enter')
     await expect.poll(() => gate.evaluate((s) => s.result)).toBe('completed')
-    expect(await readFile(copy)).toEqual(Buffer.from('second revised 😀\r\nend', 'utf8'))
+    expect(await readFile(copy)).toEqual(Buffer.from('second revised 😀\r\nend\r\nend', 'utf8'))
     await expect(draft).toHaveValue(edited)
     await expect(comparison).toContainText('+ second revised')
     await switcher.focus()
