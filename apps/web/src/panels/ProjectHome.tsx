@@ -80,6 +80,12 @@ export function ProjectHome({
       button: t('panel.agent.open'),
     },
     {
+      id: 'runs',
+      title: t('panel.runs.title'),
+      hint: t('panel.runs.homeHint'),
+      button: t('panel.runs.open'),
+    },
+    {
       id: 'worktrees',
       title: t('panel.projectHome.worktreesTitle'),
       hint: t('panel.projectHome.worktreesHint'),
