@@ -3,6 +3,7 @@ import {
   validDraftCodingInstruction,
   validDraftCodingText,
   type DraftCodingProposal,
+  type DraftCodingStageUsage,
 } from '@braskit/contracts'
 import {
   PROPOSE_EXACT_EDIT,
@@ -13,19 +14,28 @@ import {
   parseLiteralArguments,
   readDraftCodingJson,
 } from './draft-coding-responses.ts'
+import { readDraftCodingTokenReport } from './draft-coding-token-report.ts'
 
 export type DraftCodingReadTicket = Readonly<{ kind: 'draft-coding-read-ticket' }>
+export type DraftCodingBeginResult = {
+  ticket: DraftCodingReadTicket
+  usage: DraftCodingStageUsage
+}
+export type DraftCodingProposalResult = {
+  proposal: DraftCodingProposal
+  usage: DraftCodingStageUsage
+}
 export type DraftCodingProvider = {
   readonly id: typeof DRAFT_CODING_PROVIDER_ID
   begin(input: {
     instruction: string
     approvedText: string
     signal: AbortSignal
-  }): Promise<DraftCodingReadTicket>
+  }): Promise<DraftCodingBeginResult>
   propose(input: {
     ticket: DraftCodingReadTicket
     signal: AbortSignal
-  }): Promise<DraftCodingProposal>
+  }): Promise<DraftCodingProposalResult>
   discard(ticket: DraftCodingReadTicket): void
 }
 
@@ -134,7 +144,8 @@ export function createOpenAIDraftCodingProvider(
       // readDraftCodingJson also discards a response if cancellation raced the headers.
       const value = await readDraftCodingJson(response, signal)
       signal.throwIfAborted()
-      return parseDraftCodingOutput(value, tool.name)
+      const output = parseDraftCodingOutput(value, tool.name)
+      return { output, usage: readDraftCodingTokenReport(value) }
     } catch (cause) {
       // If cleanup rejects, do not assume an unknown transport is gone. Keep
       // this instance unavailable until the trusted server is restarted.
@@ -148,7 +159,11 @@ export function createOpenAIDraftCodingProvider(
 
   const prepared = new WeakMap<
     DraftCodingReadTicket,
-    { instruction: string; approvedText: string; output: Awaited<ReturnType<typeof stage>> }
+    {
+      instruction: string
+      approvedText: string
+      output: Awaited<ReturnType<typeof stage>>['output']
+    }
   >()
 
   return {
@@ -158,12 +173,17 @@ export function createOpenAIDraftCodingProvider(
         // Bind the exact authorized literal before any request, but do not send it yet.
         if (!validDraftCodingInstruction(instruction) || !validDraftCodingText(approvedText))
           throw draftCodingFailure()
-        const output = await stage(originalInput(instruction), readTool, readOutputTokens, signal)
+        const { output, usage } = await stage(
+          originalInput(instruction),
+          readTool,
+          readOutputTokens,
+          signal,
+        )
         parseLiteralArguments(output.call.arguments, [])
         signal.throwIfAborted()
         const ticket: DraftCodingReadTicket = Object.freeze({ kind: 'draft-coding-read-ticket' })
         prepared.set(ticket, { instruction, approvedText, output })
-        return ticket
+        return { ticket, usage }
       } catch {
         throw draftCodingFailure()
       }
@@ -175,7 +195,7 @@ export function createOpenAIDraftCodingProvider(
       try {
         // The only executed read tool is a literal memory lookup. No paths, metadata,
         // filesystem, environment values or user identifiers can enter this tool result.
-        const output = await stage(
+        const { output, usage } = await stage(
           [
             ...originalInput(current.instruction),
             ...current.output.items,
@@ -205,7 +225,7 @@ export function createOpenAIDraftCodingProvider(
           throw draftCodingFailure()
         signal.throwIfAborted()
         // The tool result is the terminal local proposal, not another model request, not an edit.
-        return { oldText, newText }
+        return { proposal: { oldText, newText }, usage }
       } catch {
         throw draftCodingFailure()
       }
