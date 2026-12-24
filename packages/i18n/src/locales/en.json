@@ -697,6 +697,19 @@
       "openSettings": "Settings"
     },
     "agent": {
+      "rename": {
+        "open": "Rename session",
+        "name": "Session name",
+        "save": "Save name",
+        "cancel": "Cancel rename",
+        "hint": "Choose a nonempty name up to {{limit}} UTF-16 units with no leading or trailing spaces. Renaming only changes local session metadata; it does not send a task.",
+        "saving": "Saving session name…",
+        "saved": "Session name saved.",
+        "committed": "Name saved on the server; check the current synchronized name.",
+        "conflict": "The session name changed or the session is unavailable. Choose it again.",
+        "unavailable": "Renaming is unavailable on this server.",
+        "uncertain": "Rename not confirmed. Check the current name; no retry was sent."
+      },
       "replacement": {
         "select": "Select reply text",
         "selection": "Reply text (read-only)",
