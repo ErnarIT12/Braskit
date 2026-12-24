@@ -166,6 +166,34 @@
       "open": "Open Review {{number}} transcript: Session {{id}}",
       "openButton": "Open transcript"
     },
+    "runs": {
+      "title": "Runs",
+      "open": "Open runs",
+      "homeHint": "Inspect the actual current coding run for this project and connection.",
+      "scope": "Current project and connection only. No task content is shown.",
+      "coding": "Draft Coding (API)",
+      "statusLabel": "Draft Coding run status",
+      "stage": {
+        "begin": "Instruction request",
+        "awaiting": "Your confirmation",
+        "propose": "Proposal request"
+      },
+      "status": {
+        "scopeUnavailable": "Select a registered project in the main workbench with read and write access.",
+        "initial": "Run status has not been checked.",
+        "loading": "Checking the local server…",
+        "none": "No active run is reported for this project and connection. A local proposal may still await your decision.",
+        "unavailable": "Run status is unavailable.",
+        "expired": "Snapshot expired. Refresh to see the latest reported status.",
+        "begin": "The local server is processing the instruction request.",
+        "awaiting": "The local server is waiting for your Continue action in Local file.",
+        "propose": "The local server is processing the proposal request.",
+        "draining": "The local run has stopped; transport cleanup is still pending."
+      },
+      "refresh": "Refresh run status",
+      "snapshot": "A manual snapshot, shown for up to 10 seconds. Refresh does not contact the AI provider.",
+      "disclosure": "This is one bounded coding run, not a multi-agent task queue. It does not report API charges, cancellation upstream, or whether a draft edit was applied. Continue, apply and undo stay in Local file."
+    },
     "localFile": {
       "coding": {
         "open": "Draft Coding (API)",
