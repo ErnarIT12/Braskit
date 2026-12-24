@@ -1,8 +1,11 @@
 import { join } from 'node:path'
 
-export function packagedLayout(resources: string) {
+export function packagedLayout(resources: string, platform: NodeJS.Platform = process.platform) {
+  if (platform !== 'win32' && platform !== 'linux') {
+    throw new Error('No packaged desktop runtime is available for this platform')
+  }
   return {
-    nodePath: join(resources, 'runtime', 'node.exe'),
+    nodePath: join(resources, 'runtime', platform === 'win32' ? 'node.exe' : 'node'),
     entry: join(resources, 'server', 'main.mjs'),
     web: join(resources, 'web'),
   }

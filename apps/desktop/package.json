@@ -9,7 +9,8 @@
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
-    "stage:windows": "vite build --config server.vite.config.ts && node scripts/stage-windows.ts"
+    "stage:windows": "vite build --config server.vite.config.ts && node scripts/stage-windows.ts",
+    "stage:linux": "vite build --config server.vite.config.ts && node scripts/stage-linux.mjs"
   },
   "dependencies": {
     "@braskit/contracts": "workspace:*",
