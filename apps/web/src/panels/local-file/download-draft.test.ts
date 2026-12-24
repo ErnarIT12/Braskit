@@ -130,7 +130,7 @@ test.each(['href', 'download', 'ping', 'connected'] as const)(
       else if (kind === 'download') anchor.download = 'wrong.ts'
       else if (kind === 'ping') anchor.setAttribute('ping', 'https://example.invalid/no-request')
       else document.body.append(anchor)
-      return 123
+      return window.setTimeout(() => {}, 0)
     })
     try {
       expect(
