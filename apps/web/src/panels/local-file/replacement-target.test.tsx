@@ -405,3 +405,29 @@ test('no-op outdent preserves the exact offer and actual indent retires it', asy
   expect(h.call).toHaveBeenCalledTimes(1)
   expect(h.dispatch).not.toHaveBeenCalled()
 })
+
+test.each(['find', 'search'] as const)(
+  'open %s focuses its input after retiring an armed replacement in the parent',
+  async (mode) => {
+    const h = setup()
+    await h.open()
+    await h.arm()
+    const old = h.offer()
+    expect(old).not.toBeNull()
+    await h.user.click(
+      screen.getByRole('button', {
+        name: mode === 'find' ? 'Find in draft' : 'Search open drafts',
+      }),
+    )
+    expect(document.activeElement).toBe(
+      screen.getByRole('textbox', {
+        name: mode === 'find' ? 'Find literal text' : 'Search literal text in open drafts',
+      }),
+    )
+    expect(cancelButton()).toBeNull()
+    expect(old?.confirm()).toBe(false)
+    expect(draft().value).toBe(normalized)
+    expect(h.markers.current()).toBeNull()
+    expect(h.dispatch).not.toHaveBeenCalled()
+  },
+)
