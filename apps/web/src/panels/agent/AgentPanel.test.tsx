@@ -5,7 +5,9 @@ import {
   getReviewBatchSupport,
   listReviewBatches,
   type ReviewBatchHistory,
+  getProjectReviewTokenUsage,
   getReviewTokenUsage,
+  type ProjectReviewTokenUsage,
   startReviewBatch,
   type ReviewTokenUsage,
   type AgentItem,
@@ -101,6 +103,9 @@ function setup(
       kind: 'unavailable',
     }),
   )
+  const projectUsageCall = vi.fn(async (_params: unknown): Promise<ProjectReviewTokenUsage> => ({
+    kind: 'unavailable',
+  }))
   const startBatch = vi.fn(async (_params: unknown) => {
     throw new Error('Unexpected paired review start')
   })
@@ -115,6 +120,7 @@ function setup(
     if (definition.name === startReviewBatch.name) return startBatch(params)
     if (definition.name === listReviewBatches.name) return historyCall(params)
     if (definition.name === getReviewAvailability.name) return call(definition, params)
+    if (definition.name === getProjectReviewTokenUsage.name) return projectUsageCall(params)
     if (definition.name === getReviewTokenUsage.name) return usageCall(definition, params)
     throw new Error('Unexpected test RPC')
   }
@@ -151,6 +157,7 @@ function setup(
     startBatch,
     historyCall,
     usageCall,
+    projectUsageCall,
     dispatch,
     subscribe,
     unmount,
@@ -2325,4 +2332,190 @@ test('an older server shows honest Russian unavailable history and never dispatc
   expect(h.historyCall).toHaveBeenCalledExactlyOnceWith({ projectId: first })
   expect(h.dispatch).not.toHaveBeenCalled()
   expect(h.startBatch).not.toHaveBeenCalled()
+})
+
+const projectTokensButton = () => screen.getByRole('button', { name: 'Show recent project tokens' })
+const projectMeasurement = {
+  kind: 'reported',
+  inputTokens: 0,
+  outputTokens: 19,
+  contributingSessions: 2,
+  validForMs: 300_000,
+} as const
+const measuredText = 'Measured sessions: 2 · 0 input tokens · 19 output tokens'
+
+async function showProjectActivity(h: ReturnType<typeof setup>) {
+  await userEvent.selectOptions(selection(), first)
+  await userEvent.click(screen.getByRole('button', { name: 'Review activity' }))
+  expect(h.projectUsageCall).not.toHaveBeenCalled()
+  return projectTokensButton()
+}
+
+test('a project token request is manual, coalesces clicks, and does not start Review', async () => {
+  const h = setup()
+  const button = await showProjectActivity(h)
+  const reply = Promise.withResolvers<ProjectReviewTokenUsage>()
+  h.projectUsageCall.mockReturnValueOnce(reply.promise)
+  fireEvent.click(button)
+  fireEvent.click(button)
+  expect(h.projectUsageCall).toHaveBeenCalledExactlyOnceWith({ projectId: first })
+  await act(async () => reply.resolve(projectMeasurement))
+  expect(screen.getByText(measuredText)).toBeTruthy()
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.usageCall).not.toHaveBeenCalled()
+  expect(h.startBatch).not.toHaveBeenCalled()
+  await userEvent.selectOptions(selection(), second)
+  expect(screen.queryByText(measuredText)).toBeNull()
+  await userEvent.selectOptions(selection(), first)
+  const overview = screen.getByRole('button', { name: 'Across projects' })
+  await userEvent.click(overview)
+  expect(screen.queryByRole('button', { name: 'Show recent project tokens' })).toBeNull()
+  await userEvent.click(overview)
+  expect(projectTokensButton()).toBeTruthy()
+  expect(screen.queryByText(measuredText)).toBeNull()
+  expect(h.projectUsageCall).toHaveBeenCalledTimes(1)
+})
+
+test.each(['project', 'session', 'connection'] as const)(
+  'a %s collection or link change and rollback retires the pending project measurement',
+  async (kind) => {
+    const h = setup()
+    const button = await showProjectActivity(h)
+    const old = Promise.withResolvers<ProjectReviewTokenUsage>()
+    h.projectUsageCall.mockReturnValueOnce(old.promise)
+    fireEvent.click(button)
+    act(() => {
+      if (kind === 'connection') {
+        const original = h.connection.getState()
+        h.connection.setState({ status: 'connecting', attempt: 2 }, true)
+        h.connection.setState(original, true)
+      } else if (kind === 'session') {
+        const original = h.sessions.getState()
+        h.sessions.setState({ status: 'stale' })
+        h.sessions.setState(original, true)
+      } else {
+        const original = h.projects.getState()
+        h.projects.setState({ ids: [] })
+        h.projects.setState(original, true)
+      }
+    })
+    await act(async () => old.resolve(projectMeasurement))
+    expect(screen.queryByText(measuredText)).toBeNull()
+    expect(h.projectUsageCall).toHaveBeenCalledTimes(1)
+    h.projectUsageCall.mockResolvedValueOnce(projectMeasurement)
+    await act(async () => fireEvent.click(projectTokensButton()))
+    expect(screen.getByText(measuredText)).toBeTruthy()
+    act(() => h.sessions.setState({ seq: h.sessions.getState().seq + 1 }))
+    expect(screen.queryByText(measuredText)).toBeNull()
+    expect(h.projectUsageCall).toHaveBeenCalledTimes(2)
+  },
+)
+
+test('timed-out, unexpected, and expired project measurements never become costs or zeros', async () => {
+  const h = setup()
+  const button = await showProjectActivity(h)
+  vi.useFakeTimers()
+  try {
+    const delayed = Promise.withResolvers<ProjectReviewTokenUsage>()
+    h.projectUsageCall.mockReturnValueOnce(delayed.promise)
+    fireEvent.click(button)
+    act(() => vi.advanceTimersByTime(250))
+    await act(async () => delayed.resolve({ ...projectMeasurement, validForMs: 100 }))
+    expect(screen.getByText('No recent project measurements available.')).toBeTruthy()
+    expect(screen.queryByText(measuredText)).toBeNull()
+    h.projectUsageCall.mockResolvedValueOnce({ ...projectMeasurement, contributingSessions: 33 })
+    await act(async () => fireEvent.click(button))
+    expect(screen.getByText('No recent project measurements available.')).toBeTruthy()
+    h.projectUsageCall.mockResolvedValueOnce({ ...projectMeasurement, validForMs: 100 })
+    await act(async () => fireEvent.click(button))
+    expect(screen.getByText(measuredText)).toBeTruthy()
+    act(() => vi.advanceTimersByTime(101))
+    expect(screen.queryByText(measuredText)).toBeNull()
+    expect(screen.getByText('No recent project measurements available.')).toBeTruthy()
+    expect(h.projectUsageCall).toHaveBeenCalledTimes(3)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('only an inspected, docked project on a readable connection offers project measurements', async () => {
+  const listeners = new Set<(outside: boolean) => void>()
+  let outside = false
+  const h = setup(undefined, false, 'en', null, {
+    isPoppedOut: () => outside,
+    onChange(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+  })
+  const button = await showProjectActivity(h)
+  const reply = Promise.withResolvers<ProjectReviewTokenUsage>()
+  h.projectUsageCall.mockReturnValueOnce(reply.promise)
+  fireEvent.click(button)
+  act(() => {
+    outside = true
+    for (const notify of listeners) notify(outside)
+  })
+  expect(screen.queryByRole('button', { name: 'Show recent project tokens' })).toBeNull()
+  await act(async () => reply.resolve(projectMeasurement))
+  act(() => {
+    outside = false
+    for (const notify of listeners) notify(outside)
+  })
+  expect(projectTokensButton()).toBeTruthy()
+  expect(screen.queryByText(measuredText)).toBeNull()
+  const link = h.connection.getState()
+  if (link.status !== 'open') throw Error('Expected open test connection')
+  act(() =>
+    h.connection.setState({ ...link, session: { ...link.session, scopes: ['write'] } }, true),
+  )
+  expect(screen.queryByRole('button', { name: 'Show recent project tokens' })).toBeNull()
+  expect(h.projectUsageCall).toHaveBeenCalledTimes(1)
+})
+
+test('project round trip in one event batch cannot revive the preceding measurement', async () => {
+  const h = setup()
+  const button = await showProjectActivity(h)
+  const reply = Promise.withResolvers<ProjectReviewTokenUsage>()
+  h.projectUsageCall.mockReturnValueOnce(reply.promise)
+  fireEvent.click(button)
+  const picker = selection()
+  act(() => {
+    fireEvent.change(picker, { target: { value: second } })
+    fireEvent.change(picker, { target: { value: first } })
+  })
+  await act(async () => reply.resolve(projectMeasurement))
+  expect(screen.queryByText(measuredText)).toBeNull()
+  expect(projectTokensButton()).toBeTruthy()
+  expect(h.projectUsageCall).toHaveBeenCalledTimes(1)
+})
+
+test('a blocked overview transition leaves the current project snapshot and paired draft intact', async () => {
+  const h = setup()
+  const button = await showProjectActivity(h)
+  h.projectUsageCall.mockResolvedValueOnce(projectMeasurement)
+  await act(async () => fireEvent.click(button))
+  expect(screen.getByText(measuredText)).toBeTruthy()
+  await userEvent.click(screen.getByRole('button', { name: 'Parallel text review' }))
+  const draft = await screen.findByRole('textbox', { name: 'Review 1' })
+  const toggle = screen.getByRole('button', { name: 'Across projects' })
+  act(() => {
+    fireEvent.change(draft, { target: { value: 'Keep the paired draft' } })
+    toggle.click()
+  })
+  expect(toggle.getAttribute('aria-disabled')).toBe('true')
+  expect(toggle.getAttribute('aria-pressed')).toBe('false')
+  expect(screen.getByText(measuredText)).toBeTruthy()
+  fireEvent.click(toggle)
+  expect(screen.getByText(measuredText)).toBeTruthy()
+  expect(draft).toHaveProperty('value', 'Keep the paired draft')
+  await userEvent.clear(draft)
+  await userEvent.click(toggle)
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.queryByText(measuredText)).toBeNull()
+  expect(h.projectUsageCall).toHaveBeenCalledTimes(1)
+  expect(h.startBatch).not.toHaveBeenCalled()
+  expect(h.dispatch).not.toHaveBeenCalled()
 })

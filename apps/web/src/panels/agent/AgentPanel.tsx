@@ -54,6 +54,13 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
   } = useReviewBatchEditing()
   const [pending, setPending] = useState(false)
   const [activityExpanded, setActivityExpanded] = useState(false)
+  const [activityEpoch, setActivityEpoch] = useState(() => ({}))
+  const activeActivity = useRef(activityEpoch)
+  function retireActivity() {
+    const next = {}
+    activeActivity.current = next
+    setActivityEpoch(next)
+  }
   const [activityFilter, setActivityFilter] = useState<{
     filter: ReviewSessionFilter
     projectId: string
@@ -128,6 +135,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     busy: () => sending.current || batchHeld.current,
     focus: () => projectPicker.current?.focus(),
     choose: (target) => {
+      retireActivity()
       retire()
       setProjectId(target)
       setActivityFilter(null)
@@ -179,6 +187,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
   }
 
   function chooseSession(target: string) {
+    retireActivity()
     retire()
     // Ordinary errors are transient. An unknown send outcome must still be visible on return.
     if (failure && failure !== 'panel.agent.uncertain') recordFailure(sessionId, null)
@@ -290,6 +299,9 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
   function showActivity(events: readonly AgentItem[] | null) {
     return (
       <ReviewActivity
+        activityEpoch={activityEpoch}
+        activeActivity={activeActivity}
+        retireActivity={retireActivity}
         projectId={project ? projectId : null}
         currentProject={project ?? null}
         location={api.windowLocation}
@@ -337,6 +349,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
         }
         onFilter={(filter) => setActivityFilter({ filter, projectId, connection })}
         onToggle={() => {
+          retireActivity()
           retire()
           overview.close()
           setActivityFilter(null)
