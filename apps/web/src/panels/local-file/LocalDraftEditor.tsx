@@ -1,6 +1,5 @@
 import type { PanelHostApi, PanelWindowLocation } from '@braskit/workbench'
 import { useCallback, useMemo, useRef, useState, type RefObject } from 'react'
-import { useTranslation } from 'react-i18next'
 import { textareaDisplayValue } from '../../review-handoff/model.ts'
 import {
   findLiteralMatches,
@@ -22,6 +21,7 @@ import { LocalLiteralFindControls } from './LocalLiteralFindControls.tsx'
 import { useDraftNavigationScope } from './use-draft-navigation-scope.ts'
 import { invokePositionAction } from './draft-position-native.ts'
 import { ownsQueryFocus, useEditorCommitFocus } from './query-focus.ts'
+import { DraftWrapControl, draftWrapClass } from './DraftWrapControl.tsx'
 import { resetView, type Draft, type View, type PendingFindFocus } from './find-view.ts'
 /** Always keyed by the active local file, not by its name or text. */
 export function LocalDraftEditor({
@@ -47,11 +47,11 @@ export function LocalDraftEditor({
   retireReplacement(): void
   selectionChanged(): void
 }) {
-  const { t } = useTranslation()
   const root = useRef<HTMLDivElement>(null)
   const queryRef = useRef<HTMLInputElement>(null)
   const replacementRef = useRef<HTMLInputElement>(null)
   const [view, setView] = useState(resetView)
+  const [wrapLongLines, setWrapLongLines] = useState(true)
   const held = useRef<View | null>(view)
   const publish = useCallback((next: View) => {
     held.current = next
@@ -418,7 +418,15 @@ export function LocalDraftEditor({
         navigate={navigate}
         replace={replace}
       />
-      <label htmlFor={draftId}>{t('panel.localFile.draft')}</label>
+      <DraftWrapControl
+        key={`wrap-scope-${scope.id}`}
+        draftId={draftId}
+        wrap={wrapLongLines}
+        change={(control) => {
+          const next = control.checked
+          if (live(control)) setWrapLongLines(next)
+        }}
+      />
       <textarea
         key={file.id}
         id={draftId}
@@ -473,11 +481,12 @@ export function LocalDraftEditor({
           onSelect(event.currentTarget)
         }}
         rows={10}
+        wrap={wrapLongLines ? 'soft' : 'off'}
         spellCheck={false}
         autoComplete="off"
         autoCorrect="off"
         autoCapitalize="off"
-        className="min-w-0 resize-y rounded-(--bk-radius) border border-border bg-bg p-2 font-mono text-fg"
+        className={draftWrapClass(wrapLongLines)}
       />
       {indent.content}
       {position.content}

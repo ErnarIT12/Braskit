@@ -649,6 +649,10 @@ test('find and replace controls are localized and previous can be chosen by keyb
   const user = userEvent.setup()
   await user.upload(screen.getByLabelText(strings.choose), file('fixture', 'a a'))
   await screen.findByTestId('local-file-name')
+  expect(screen.getByRole('checkbox', { name: strings.wrapLongLines })).toHaveProperty(
+    'checked',
+    true,
+  )
   const input = screen.getByRole('textbox', { name: strings.draft }) as HTMLTextAreaElement
   input.setSelectionRange(0, 0)
   fireEvent.keyDown(input, { key: '\u0430', code: 'KeyF', ctrlKey: true })
@@ -1768,5 +1772,98 @@ test('returning to the same Find query during native selection does not re-arm t
   }
   await user.click(nextMatch())
   expect(replaceMatch().disabled).toBe(false)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('wrap changes layout of the same native draft without editing or moving its selection', async () => {
+  const h = setup(),
+    user = userEvent.setup()
+  const tail = 'x'.repeat(240) + ' 😀\rlast',
+    raw = 'first\r\n' + tail
+  const { create } = stubDraftUrls(),
+    blobs: Blob[] = []
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:fixture'
+  })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await user.upload(choose(), file('long.txt', raw))
+  await screen.findByTestId('local-file-name')
+  const input = draft(),
+    checkbox = () => screen.getByRole('checkbox', { name: 'Wrap long lines' }) as HTMLInputElement
+  expect(checkbox().checked).toBe(true)
+  expect(input.wrap).toBe('soft')
+  act(() => {
+    input.focus()
+    input.setSelectionRange(0, 5, 'backward')
+    fireEvent.select(input)
+  })
+  await user.click(checkbox())
+  expect(checkbox().checked).toBe(false)
+  expect(draft()).toBe(input)
+  expect(input.wrap).toBe('off')
+  expect(input.classList.contains('whitespace-pre')).toBe(true)
+  expect(selectedRange()).toEqual([0, 5])
+  expect(input.selectionDirection).toBe('backward')
+  expect(input.value).toBe(raw.replace(/\r\n?|\n/g, '\n'))
+  expect(h.markers.current()).toBeNull()
+  const expected = 'edited\r\n' + tail
+  fireEvent.change(input, { target: { value: expected.replace(/\r\n?|\n/g, '\n') } })
+  const dirty = h.markers.current()
+  expect(dirty).not.toBeNull()
+  expect(input.wrap).toBe('off')
+  act(() => {
+    input.focus()
+    input.setSelectionRange(0, 6, 'backward')
+    fireEvent.select(input)
+  })
+  await user.click(checkbox())
+  expect(checkbox().checked).toBe(true)
+  expect(draft()).toBe(input)
+  expect(input.wrap).toBe('soft')
+  expect(selectedRange()).toEqual([0, 6])
+  expect(input.selectionDirection).toBe('backward')
+  expect(h.markers.current()).toBe(dirty)
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[0]!.text()).toBe(expected)
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('wrap is local to one mounted editor and stale hidden-panel controls cannot set it', async () => {
+  const h = setup(),
+    user = userEvent.setup()
+  await user.upload(choose(), [file('a.txt', 'alpha'), file('b.txt', 'beta')])
+  const switcher = await screen.findByRole('combobox', { name: 'Open files' })
+  const checkbox = () =>
+    screen.getByRole('checkbox', { name: 'Wrap long lines' }) as HTMLInputElement
+  await user.click(checkbox())
+  const stale = checkbox(),
+    input = draft()
+  expect(input.wrap).toBe('off')
+  act(() => {
+    h.show(false)
+    h.show(true)
+    stale.click()
+  })
+  expect(stale.isConnected).toBe(false)
+  expect(checkbox().checked).toBe(false)
+  expect(draft()).toBe(input)
+  stale.click()
+  expect(checkbox().checked).toBe(false)
+  await user.click(checkbox())
+  expect(input.wrap).toBe('soft')
+  await user.click(checkbox())
+  const oldFile = checkbox()
+  await user.selectOptions(switcher, '1')
+  expect(draft().value).toBe('beta')
+  expect(checkbox().checked).toBe(true)
+  expect(oldFile.isConnected).toBe(false)
+  oldFile.click()
+  expect(draft().wrap).toBe('soft')
+  await user.selectOptions(switcher, '0')
+  expect(draft().value).toBe('alpha')
+  expect(checkbox().checked).toBe(true)
+  expect(h.markers.current()).toBeNull()
   expect(h.dispatch).not.toHaveBeenCalled()
 })
