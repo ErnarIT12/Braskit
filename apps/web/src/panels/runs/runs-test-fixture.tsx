@@ -1,8 +1,10 @@
 import type { ClientSession } from '@braskit/client-core'
 import {
+  getCodingProjectOverview,
   getDraftCodingStatus,
   getParallelDraftCodingStatus,
   getReviewAvailability,
+  type Project,
 } from '@braskit/contracts'
 import { createI18n } from '@braskit/i18n'
 import type { PanelVisibility, PanelWindowLocation } from '@braskit/workbench'
@@ -10,6 +12,8 @@ import { render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { expect, vi } from 'vitest'
 import { AppProviders, WorkbenchProjectContext } from '../../providers.tsx'
+import { ProjectSwitcher } from '../../project-switch/ProjectSwitcher.tsx'
+import { createDraftMarkers } from '../../project-switch/drafts.ts'
 import { createReviewHandoff, projectChoice } from '../../review-handoff/model.ts'
 import { ReviewHandoffContext } from '../../review-handoff/scope.ts'
 import { fakeProjectsSession, project } from '../projects/fake-session.ts'
@@ -24,14 +28,21 @@ export function setup(
   initial: string | null = alpha,
   withVisibility = true,
   parallelResponse: () => Promise<unknown> = async () => ({ kind: 'none' }),
+  options: {
+    overviewResponse?: (params: unknown) => Promise<unknown>
+    projects?: readonly Project[]
+    withSwitcher?: boolean
+  } = {},
 ) {
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
-  const h = fakeProjectsSession([
-    project(alpha, 'Alpha workspace'),
-    project(beta, 'Beta workspace'),
-  ])
+  const h = fakeProjectsSession(
+    options.projects ?? [project(alpha, 'Alpha workspace'), project(beta, 'Beta workspace')],
+  )
   const snapshots = vi.fn(response)
   const parallelSnapshots = vi.fn(parallelResponse)
+  const overviewSnapshots = vi.fn(
+    options.overviewResponse ?? (async (_params: unknown) => ({ rows: [] })),
+  )
   const call = vi.fn((method: { name: string }, params: unknown) => {
     if (method.name === getReviewAvailability.name) return Promise.resolve({ configured: false })
     if (method.name === getDraftCodingStatus.name) {
@@ -42,6 +53,7 @@ export function setup(
       expect(params).toEqual({ projectId: alpha })
       return parallelSnapshots()
     }
+    if (method.name === getCodingProjectOverview.name) return overviewSnapshots(params)
     throw new Error('Unexpected test RPC')
   })
   const client = { ...h.session, rpc: { call } } as unknown as ClientSession
@@ -74,24 +86,35 @@ export function setup(
     for (const listener of visibilityListeners) listener(next)
   }
   const Panel = runsPanel.component
+  const markers = createDraftMarkers()
+  const chosen = vi.fn()
   function tree(id: string | null) {
+    const content = (
+      <WorkbenchProjectContext value={id}>
+        <ReviewHandoffContext value={broker}>
+          <Panel
+            panelId="runs"
+            params={{}}
+            api={{
+              setTitle() {},
+              close() {},
+              updateParams() {},
+              windowLocation: location,
+              ...(withVisibility && { panelVisibility }),
+            }}
+          />
+        </ReviewHandoffContext>
+      </WorkbenchProjectContext>
+    )
     return (
       <AppProviders session={client} i18n={i18n}>
-        <WorkbenchProjectContext value={id}>
-          <ReviewHandoffContext value={broker}>
-            <Panel
-              panelId="runs"
-              params={{}}
-              api={{
-                setTitle() {},
-                close() {},
-                updateParams() {},
-                windowLocation: location,
-                ...(withVisibility && { panelVisibility }),
-              }}
-            />
-          </ReviewHandoffContext>
-        </WorkbenchProjectContext>
+        {options.withSwitcher ? (
+          <ProjectSwitcher client={client} value={id ?? ''} markers={markers} choose={chosen}>
+            {content}
+          </ProjectSwitcher>
+        ) : (
+          content
+        )}
       </AppProviders>
     )
   }
@@ -101,6 +124,8 @@ export function setup(
     ...view,
     snapshots,
     parallelSnapshots,
+    overviewSnapshots,
+    chosen,
     call,
     client,
     broker,
