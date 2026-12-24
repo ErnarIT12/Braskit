@@ -9,10 +9,9 @@ import {
   getDraftCodingAvailability,
   startDraftCoding,
 } from '@braskit/contracts'
-import type { ClientSession, ConnectionState } from '@braskit/client-core'
+import type { ClientSession } from '@braskit/client-core'
 import { Button } from '@braskit/ui'
-import type { PanelWindowLocation } from '@braskit/workbench'
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { HandoffTicket } from '../../review-handoff/model.ts'
 import {
@@ -22,9 +21,14 @@ import {
 import { useHandoffScope } from '../../review-handoff/scope.ts'
 import { DraftCodingProposalPreview, DraftCodingTextPreview } from './DraftCodingTextPreview.tsx'
 import { DraftCodingUsage, measuredCodingStage, probeCodingUsage } from './DraftCodingUsage.tsx'
+import {
+  nextCodingSequence,
+  writableCodingConnection as writable,
+  type CodingPanelProps,
+  type OpenCodingConnection,
+} from './draft-coding-common.ts'
 import type { PrivateReplacementTarget } from './useReplacementTarget.tsx'
 
-type OpenConnection = Extract<ConnectionState, { status: 'open' }>
 type Phase =
   | 'checking'
   | 'ready'
@@ -37,7 +41,7 @@ type Notice = 'unavailable' | 'uncertain' | 'cancelled' | 'applied'
 type Card = {
   projectId: string
   client: ClientSession
-  connection: OpenConnection
+  connection: OpenCodingConnection
   ticket: HandoffTicket
   target: PrivateReplacementTarget
   broker: ReturnType<typeof createLocalReplacementBroker>
@@ -50,16 +54,7 @@ type Card = {
   firstUsage: DraftCodingStageUsage | null
   secondUsage: DraftCodingStageUsage | null
 }
-const sequences = new WeakMap<OpenConnection, number>()
 const wrap = 'h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere'
-
-function writable(connection: ConnectionState): connection is OpenConnection {
-  return (
-    connection.status === 'open' &&
-    connection.session.scopes.includes('read') &&
-    connection.session.scopes.includes('write')
-  )
-}
 
 function release(card: Card | null) {
   if (!card) return
@@ -81,13 +76,7 @@ function release(card: Card | null) {
 }
 
 /** A private, local two-step grant. No other panel receives the run or its selected text. */
-export function useDraftCoding(props: {
-  available: boolean
-  root: RefObject<HTMLElement | null>
-  draftRef: RefObject<HTMLTextAreaElement | null>
-  location: PanelWindowLocation | undefined
-  createTarget(button: HTMLButtonElement): PrivateReplacementTarget | null
-}) {
+export function useDraftCoding(props: CodingPanelProps) {
   const { t } = useTranslation()
   const { handoff, authority, client, projectId } = useHandoffScope(props.location, props.draftRef)
   const held = useRef<Card | null>(null)
@@ -240,7 +229,7 @@ export function useDraftCoding(props: {
       !approved(item)
     )
       return
-    const sequence = (sequences.get(item.connection) ?? 0) + 1
+    const sequence = nextCodingSequence(item.connection)
     const input = DraftCodingStartInput.safeParse({
       projectId: item.projectId,
       runId: crypto.randomUUID(),
@@ -254,7 +243,6 @@ export function useDraftCoding(props: {
       stop('unavailable')
       return
     }
-    sequences.set(item.connection, sequence)
     const pending: Card = { ...item, phase: 'starting', runId: input.data.runId }
     publish(pending)
     if (!stillCurrent(pending) || !approved(pending)) {
@@ -359,6 +347,7 @@ export function useDraftCoding(props: {
 
   const labels = 'panel.localFile.coding' as const
   return {
+    active: card !== null,
     retire,
     selectionChanged() {
       const item = held.current

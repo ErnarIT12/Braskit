@@ -26,7 +26,7 @@ import { useOpenDraftSearch } from './OpenDraftSearch.tsx'
 import { displayName, type LocalFile, type State } from './local-draft-state.ts'
 import { useDraftGuard } from './useDraftGuard.ts'
 import { useReplacementTarget } from './useReplacementTarget.tsx'
-import { useDraftCoding } from './useDraftCoding.tsx'
+import { useCodingModes } from './useCodingModes.tsx'
 
 function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
@@ -86,7 +86,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     retireForward: retireHandoff,
   })
   const { disarm, retire: retireReplacement } = replacement
-  const coding = useDraftCoding({
+  const coding = useCodingModes({
     available: file !== null && !loading,
     root,
     draftRef,
