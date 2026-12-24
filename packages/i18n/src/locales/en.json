@@ -387,6 +387,7 @@
       "download": "Download draft copy (.txt)",
       "reset": "Reset draft",
       "clear": "Clear file",
+      "lineEndingsChanged": "The displayed lines are identical, but line endings differ in the draft copy. The original file was not changed.",
       "noChanges": "No line changes. The original file was not changed.",
       "dockedOnly": "Open Local file in the main workbench window.",
       "openFiles": "Open files",
@@ -438,6 +439,8 @@
         "unsupported": "Could not read the selected file as UTF‑8 text.",
         "tooLarge": "Choose a UTF‑8 text file up to 64 KiB, 20,000 characters and 400 lines.",
         "downloadFailed": "Could not start the download. Your draft is still open.",
+        "draftInvalid": "This edit contains invalid Unicode or unsupported characters. Nothing changed.",
+        "draftLineBreaks": "This edit would combine distinct line breaks. Nothing changed.",
         "draftLimit": "The draft is limited to 20,000 characters and 400 lines of text.",
         "batchLimit": "Open up to 6 files totalling 128 KiB. Close a file or choose fewer files; nothing was added."
       }
