@@ -247,6 +247,7 @@
       "title": "Runs",
       "open": "Open runs",
       "homeHint": "Inspect the actual current coding run for this project and connection.",
+      "sharedHomeHint": "Inspect coding status across registered projects. Check shown projects for a local snapshot.",
       "scope": "Current project and connection only. No task content is shown.",
       "coding": "Draft Coding (API)",
       "statusLabel": "Draft Coding run status",
