@@ -47,6 +47,7 @@ export async function exerciseLinuxWorkspaceFoundation(
       reads: 0,
       status: 0,
       overview: 0,
+      usage: 0,
       setup: 0,
       parallelSetup: 0,
       batchSetup: 0,
@@ -82,6 +83,7 @@ export async function exerciseLinuxWorkspaceFoundation(
           if (call?.type === 'call') {
             if (call.method === 'draftCoding.status') counts.status++
             else if (call.method === 'draftCoding.projectOverview') counts.overview++
+            else if (call.method === 'agent.reviewUsage.project') counts.usage++
             else if (call.method === 'draftCoding.availability') counts.setup++
             else if (call.method === 'draftCoding.parallelAvailability') counts.parallelSetup++
             else if (call.method === 'agent.reviewBatch.available') counts.batchSetup++
@@ -141,6 +143,7 @@ export async function exerciseLinuxWorkspaceFoundation(
       reads: 0,
       status: 0,
       overview: 0,
+      usage: 0,
       setup: 0,
       parallelSetup: 0,
       batchSetup: 0,
@@ -158,6 +161,7 @@ export async function exerciseLinuxWorkspaceFoundation(
       reads: 1,
       status: 0,
       overview: 0,
+      usage: 0,
       setup: 0,
       parallelSetup: 0,
       batchSetup: 0,
@@ -235,12 +239,28 @@ export async function exerciseLinuxWorkspaceFoundation(
     await expect(settings.getByRole('status', { name: 'Parallel text Review' })).toHaveText(
       'Parallel Review support is unavailable or uncertain.',
     )
+    const usage = settings.getByRole('region', { name: 'Usage & app limits' })
+    await expect(usage.getByText('100,000 UTF-16 units', { exact: true })).toBeVisible()
+    await expect(usage.getByText('8,000 UTF-16 units', { exact: true })).toBeVisible()
+    await usage.getByRole('button', { name: 'Open Review chat', exact: true }).click()
+    const review = page.getByTestId('panel-agent')
+    await expect(review).toBeVisible()
+    const activity = review.getByRole('button', { name: 'Review activity', exact: true })
+    if ((await activity.getAttribute('aria-expanded')) !== 'true') await activity.click()
+    const measured = review.getByRole('button', { name: 'Show recent project tokens', exact: true })
+    await expect(measured).toBeVisible()
+    expect((await observed()).usage).toBe(0)
+    await measured.click()
+    await expect(
+      review.getByText('No recent project measurements available.', { exact: true }),
+    ).toBeVisible()
     expect(await observed()).toEqual({
       a: 0,
       b: 1,
       reads: 1,
       status: 1,
       overview: 0,
+      usage: 1,
       setup: 1,
       parallelSetup: 1,
       batchSetup: 1,
