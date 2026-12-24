@@ -71,3 +71,23 @@ test('parallel coding requires a second explicit opt-in and remains separate fro
     }),
   ).not.toHaveProperty('BRASKIT_DRAFT_CODING_PARALLEL_ENABLE')
 })
+
+test('cross-project pairs require all three explicit flags and forward only the canonical flag', () => {
+  const keys = [
+    'BRASKIT_DRAFT_CODING_ENABLE',
+    'BRASKIT_DRAFT_CODING_PARALLEL_ENABLE',
+    'BRASKIT_DRAFT_CODING_CROSS_PROJECT_ENABLE',
+  ]
+  for (let mask = 0; mask < 8; mask++) {
+    const env = Object.fromEntries(keys.map((key, i) => [key, mask & (1 << i) ? '1' : '0']))
+    const result = packagedServerEnv({
+      ...env,
+      braskit_draft_coding_cross_project_enable: '1',
+      OPENAI_API_KEY: 'ambient',
+    })
+    if (mask === 7) expect(result).toHaveProperty(keys[2]!, '1')
+    else expect(result).not.toHaveProperty(keys[2]!)
+    expect(result).not.toHaveProperty('braskit_draft_coding_cross_project_enable')
+    expect(result).not.toHaveProperty('OPENAI_API_KEY')
+  }
+})
