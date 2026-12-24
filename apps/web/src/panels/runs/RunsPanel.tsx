@@ -1,4 +1,8 @@
-import { getDraftCodingStatus, projectsTopic, type DraftCodingStatus } from '@braskit/contracts'
+import {
+  getDraftCodingStatus,
+  getParallelDraftCodingStatus,
+  projectsTopic,
+} from '@braskit/contracts'
 import { Button } from '@braskit/ui'
 import { definePanel, type PanelHostApi } from '@braskit/workbench'
 import { ActivityIcon } from 'lucide-react'
@@ -10,16 +14,15 @@ import { registration } from '../../project-switch/authority.ts'
 import { useConnection } from '../../providers.tsx'
 import type { HandoffTicket } from '../../review-handoff/model.ts'
 import { useHandoffScope } from '../../review-handoff/scope.ts'
+import { RunsModePicker, RunsStatusView, type RunMode, type RunsView } from './RunsStatusView.tsx'
 
 const SNAPSHOT_MS = 10_000
 const FOLLOW_MS = 120_000
 const POLL_MS = 1_000
 const MAX_READS = 120
-const stages = ['begin', 'awaiting', 'propose'] as const
-type View = { kind: 'loading' | 'expired' | 'followStopped' | 'followExpired' } | DraftCodingStatus
 type Clock = { wall: number; mono: number }
-type Follow = Clock & { ticket: HandoffTicket; reads: number }
-type Request = Clock & { ticket: HandoffTicket; follow: Follow | null }
+type Follow = Clock & { ticket: HandoffTicket; mode: RunMode; reads: number }
+type Request = Clock & { ticket: HandoffTicket; mode: RunMode; follow: Follow | null }
 type Timer = ReturnType<typeof setTimeout>
 
 function visible(root: HTMLElement): boolean {
@@ -101,6 +104,9 @@ function Runs({ api }: { api: PanelHostApi }) {
   const root = useRef<HTMLElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const followButton = useRef<HTMLButtonElement>(null)
+  const modePicker = useRef<HTMLSelectElement>(null)
+  const [mode, setMode] = useState<RunMode>('single')
+  const liveMode = useRef<RunMode>('single')
   const { handoff, authority, client, projectId } = useHandoffScope(api.windowLocation, root)
   const connection = useConnection()
   const rows = useStore(client.collection(projectsTopic))
@@ -110,7 +116,7 @@ function Runs({ api }: { api: PanelHostApi }) {
   const held = useRef<Request | null>(null)
   const following = useRef<Follow | null>(null)
   const timers = useRef<Partial<Record<'read' | 'snapshot' | 'poll' | 'follow', Timer>>>({})
-  const [view, setView] = useState<View | null>(null)
+  const [view, setView] = useState<RunsView | null>(null)
   const [follow, setFollow] = useState<Follow | null>(null)
   const [generation, setGeneration] = useState(0)
   const liveGeneration = useRef(generation)
@@ -139,7 +145,7 @@ function Runs({ api }: { api: PanelHostApi }) {
     timers.current = {}
   }, [])
   const reset = useCallback(
-    (next: View | null) => {
+    (next: RunsView | null) => {
       retire()
       rotateGesture()
       setFollow(null)
@@ -195,9 +201,21 @@ function Runs({ api }: { api: PanelHostApi }) {
     )
   }
 
+  function modePermits(expected: RunMode) {
+    const picker = modePicker.current
+    return (
+      liveMode.current === expected &&
+      picker?.value === expected &&
+      picker.isConnected &&
+      picker.ownerDocument === window.document &&
+      root.current?.contains(picker) === true
+    )
+  }
+
   function current(request: Request) {
     return (
       active.current === request &&
+      modePermits(request.mode) &&
       following.current === request.follow &&
       scopePermits(request.ticket, request.follow !== null)
     )
@@ -209,6 +227,10 @@ function Runs({ api }: { api: PanelHostApi }) {
 
   function nextPoll(grant: Follow, snapshot: Request) {
     if (following.current !== grant || held.current !== snapshot) return
+    if (!modePermits(grant.mode)) {
+      clear()
+      return
+    }
     if (grant.reads >= MAX_READS || remaining(grant, FOLLOW_MS) <= 0) {
       expireFollow(grant)
       return
@@ -216,17 +238,23 @@ function Runs({ api }: { api: PanelHostApi }) {
     timers.current.poll = setTimeout(() => {
       if (following.current !== grant || held.current !== snapshot) return
       delete timers.current.poll
+      if (!modePermits(grant.mode)) {
+        clear()
+        return
+      }
       if (remaining(grant, FOLLOW_MS) <= 0) expireFollow(grant)
       else if (remaining(snapshot) <= 0) reset({ kind: 'expired' })
       else if (!scopePermits(grant.ticket, true)) {
         if (following.current === grant) clear()
-      } else void read(grant.ticket, grant)
+      } else void read(grant.ticket, grant, grant.mode)
     }, POLL_MS)
   }
 
-  async function read(ticket: HandoffTicket, grant: Follow | null) {
+  async function read(ticket: HandoffTicket, grant: Follow | null, requestedMode: RunMode) {
     if (
       !projectId ||
+      !modePermits(requestedMode) ||
+      (grant !== null && grant.mode !== requestedMode) ||
       gate.busy() ||
       active.current ||
       following.current !== grant ||
@@ -239,7 +267,7 @@ function Runs({ api }: { api: PanelHostApi }) {
       expireFollow(grant)
       return
     }
-    const request: Request = { ...now(), ticket, follow: grant }
+    const request: Request = { ...now(), ticket, mode: requestedMode, follow: grant }
     active.current = request
     if (!held.current) setView({ kind: 'loading' })
     if (grant) grant.reads++
@@ -275,7 +303,10 @@ function Runs({ api }: { api: PanelHostApi }) {
         },
         Math.min(budget, freshness),
       )
-      const value = await client.rpc.call(getDraftCodingStatus, { projectId })
+      const value =
+        request.mode === 'single'
+          ? await client.rpc.call(getDraftCodingStatus, { projectId })
+          : await client.rpc.call(getParallelDraftCodingStatus, { projectId })
       if (!current(request)) {
         if (active.current === request) clear()
         return
@@ -289,7 +320,10 @@ function Runs({ api }: { api: PanelHostApi }) {
         reset({ kind: 'expired' })
         return
       }
-      const parsed = getDraftCodingStatus.result.safeParse(value)
+      const parsed =
+        request.mode === 'single'
+          ? getDraftCodingStatus.result.safeParse(value)
+          : getParallelDraftCodingStatus.result.safeParse(value)
       if (!parsed.success || parsed.data.kind === 'unavailable') {
         reset({ kind: 'unavailable' })
         return
@@ -322,6 +356,7 @@ function Runs({ api }: { api: PanelHostApi }) {
   ) {
     if (
       !ready ||
+      !modePermits(mode) ||
       generation !== liveGeneration.current ||
       gesture !== liveGesture.current ||
       gate.busy() ||
@@ -341,24 +376,25 @@ function Runs({ api }: { api: PanelHostApi }) {
     const ticket = capture(source, button.current, false)
     if (!ticket) return
     reset(null)
-    void read(ticket, null)
+    void read(ticket, null, mode)
   }
 
   function startFollow(source: HTMLButtonElement) {
     const ticket = capture(source, followButton.current, true)
     if (!ticket) return
     reset(null)
-    const grant: Follow = { ...now(), ticket, reads: 0 }
+    const grant: Follow = { ...now(), ticket, mode, reads: 0 }
     following.current = grant
     setFollow(grant)
     timers.current.follow = setTimeout(() => expireFollow(grant), FOLLOW_MS)
-    void read(ticket, grant)
+    void read(ticket, grant, mode)
   }
 
   function stopFollow(source: HTMLButtonElement) {
     if (
       follow &&
       following.current === follow &&
+      modePermits(follow.mode) &&
       generation === liveGeneration.current &&
       gesture === liveGesture.current &&
       source === followButton.current &&
@@ -369,23 +405,31 @@ function Runs({ api }: { api: PanelHostApi }) {
   }
 
   const checked = held.current
-  const displayed = !ready
-    ? null
-    : follow && remaining(follow, FOLLOW_MS) <= 0
-      ? ({ kind: 'followExpired' } as const)
-      : checked && remaining(checked) <= 0
-        ? ({ kind: 'expired' } as const)
-        : view
-  const phase = displayed?.kind === 'active' ? displayed.phase : null
-  const status = !ready
-    ? 'scopeUnavailable'
-    : displayed?.kind === 'active'
-      ? displayed.phase
-      : (displayed?.kind ?? 'initial')
-  const statusText =
-    status === 'followStopped' || status === 'followExpired'
-      ? t(`panel.runs.${status}`)
-      : t(`panel.runs.status.${status}`)
+  const displayed =
+    !ready || mode !== liveMode.current || (checked !== null && checked.mode !== mode)
+      ? null
+      : follow && remaining(follow, FOLLOW_MS) <= 0
+        ? ({ kind: 'followExpired' } as const)
+        : checked && remaining(checked) <= 0
+          ? ({ kind: 'expired' } as const)
+          : view
+  function changeMode(source: HTMLSelectElement) {
+    if (
+      source !== modePicker.current ||
+      !visible(source) ||
+      !root.current?.contains(source) ||
+      generation !== liveGeneration.current ||
+      mode !== liveMode.current
+    )
+      return
+    const next = source.value
+    if ((next !== 'single' && next !== 'parallel') || next === liveMode.current) return
+    // Retire continuously, even before React commits this selection. The physical
+    // gate is still held by any unresolved old-mode read until its promise settles.
+    liveMode.current = next
+    clear()
+    setMode(next)
+  }
   return (
     <section
       ref={root}
@@ -403,28 +447,12 @@ function Runs({ api }: { api: PanelHostApi }) {
         <p className="text-sm text-muted">{t('panel.runs.scope')}</p>
       </header>
       <div className="grid min-w-0 gap-3 rounded-(--bk-radius) border border-border bg-surface p-3">
+        <RunsModePicker mode={mode} picker={modePicker} changeMode={changeMode} />
         <h3 className="flex items-center gap-2 font-semibold">
           <ActivityIcon aria-hidden="true" className="size-4 shrink-0 text-accent" />
-          {t('panel.runs.coding')}
+          {t(mode === 'single' ? 'panel.runs.coding' : 'panel.runs.parallel.title')}
         </h3>
-        <ol className="grid min-w-0 gap-2 border-l border-border pl-3">
-          {stages.map((stage) => (
-            <li
-              key={stage}
-              aria-current={phase === stage ? 'step' : undefined}
-              className={
-                phase === stage
-                  ? 'font-semibold text-accent wrap-anywhere'
-                  : 'text-sm text-muted wrap-anywhere'
-              }
-            >
-              {t(`panel.runs.stage.${stage}`)}
-            </li>
-          ))}
-        </ol>
-        <p role="status" aria-label={t('panel.runs.statusLabel')} className="text-sm wrap-anywhere">
-          {statusText}
-        </p>
+        <RunsStatusView mode={mode} ready={ready} displayed={displayed} />
         <Button
           key={generation}
           ref={button}
@@ -454,7 +482,9 @@ function Runs({ api }: { api: PanelHostApi }) {
         <p className="text-xs text-muted">{t('panel.runs.followDisclosure')}</p>
         <p className="text-xs text-muted">{t('panel.runs.snapshot')}</p>
       </div>
-      <p className="text-sm text-muted">{t('panel.runs.disclosure')}</p>
+      <p className="text-sm text-muted">
+        {t(mode === 'single' ? 'panel.runs.disclosure' : 'panel.runs.parallel.disclosure')}
+      </p>
     </section>
   )
 }
