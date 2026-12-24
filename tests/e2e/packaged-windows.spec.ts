@@ -80,14 +80,14 @@ test('staged Windows desktop opens a Git project and the Agent panel with its bu
     await agent.getByRole('textbox').fill('Review this sample.')
     await expect(agent.getByRole('button', { name: 'Send task', exact: true })).toBeDisabled()
     await expect(agent.getByRole('status')).toContainText('Not configured on this server')
-
-    // These destinations remain usable without returning to Welcome.
     await tools.getByRole('button', { name: 'Settings' }).focus()
     await page.keyboard.press('Enter')
     const settings = page.getByTestId('panel-settings')
     await expect(settings.getByRole('heading', { name: 'Appearance' })).toBeVisible()
     const connections = settings.getByRole('region', { name: 'Connections' })
-    await expect(connections.getByRole('status')).toHaveText('Not configured on this server')
+    await expect(connections.getByRole('status', { name: 'OpenAI Review' })).toHaveText(
+      'Not configured on this server',
+    )
     await settings.getByRole('radio', { name: 'Compact' }).check()
     await expect(settings.getByRole('radio', { name: 'Compact' })).toBeChecked()
     const reviewState = page

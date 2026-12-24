@@ -145,7 +145,9 @@ test('an inspected Git project can open the agent task composer', async () => {
     const connections = page.getByTestId('panel-settings').getByRole('region', {
       name: text('panel.settings.connections.title'),
     })
-    await expect(connections.getByRole('status')).toHaveText(unconfigured)
+    await expect(
+      connections.getByRole('status', { name: text('panel.agent.provider') }),
+    ).toHaveText(unconfigured)
     expect(run.errors).toEqual([])
   } finally {
     await run.dispose()

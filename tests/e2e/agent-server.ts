@@ -11,7 +11,15 @@ export async function launchAgentFixture(home: string, mode: 'single' | 'paralle
   const marks: Array<{ call: number; pending: number }> = []
   const child = fork(entry, mode === 'parallel' ? [home, mode] : [home], {
     execArgv: [],
-    env: { ...process.env, NODE_ENV: 'test', BRASKIT_REVIEW_API_KEY: '', BRASKIT_REVIEW_MODEL: '' },
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      BRASKIT_REVIEW_API_KEY: '',
+      BRASKIT_REVIEW_MODEL: '',
+      BRASKIT_DRAFT_CODING_ENABLE: '',
+      BRASKIT_DRAFT_CODING_API_KEY: '',
+      BRASKIT_DRAFT_CODING_MODEL: '',
+    },
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
   })
   child.on('message', (message: unknown) => {
@@ -121,6 +129,7 @@ async function routeFixture(
   page: Page,
   packagedSocket: string,
   endpoint: { url: string; token: string },
+  duplicateReviewBatch = true,
 ) {
   const state = {
     originalCalls: 0,
@@ -130,6 +139,10 @@ async function routeFixture(
     welcomes: 0,
     historyReads: 0,
     projectUsageReads: 0,
+    codingAvailability: 0,
+    codingStarts: 0,
+    codingAdvances: 0,
+    codingCancels: 0,
   }
   const duplicateId = 1_000_000_000
   await page.routeWebSocket(packagedSocket, (renderer) => {
@@ -183,9 +196,14 @@ async function routeFixture(
       if (data.type === 'call' && data.method === 'agent.reviewBatch.list') state.historyReads++
       if (data.type === 'call' && data.method === 'agent.reviewUsage.project')
         state.projectUsageReads++
+      if (data.type === 'call' && data.method === 'draftCoding.availability')
+        state.codingAvailability++
+      if (data.type === 'call' && data.method === 'draftCoding.start') state.codingStarts++
+      if (data.type === 'call' && data.method === 'draftCoding.advance') state.codingAdvances++
+      if (data.type === 'call' && data.method === 'draftCoding.cancel') state.codingCancels++
       if (data.type === 'call' && data.method === 'agent.reviewBatch.start') {
         state.originalCalls++
-        if (state.originalCalls === 1 && typeof data.id === 'number') {
+        if (duplicateReviewBatch && state.originalCalls === 1 && typeof data.id === 'number') {
           original = data.id
           // Same exact committed ID under a different test RPC envelope.
           forward(JSON.stringify({ ...data, id: duplicateId }))
@@ -222,4 +240,66 @@ async function routeFixture(
     })
   })
   return state
+}
+
+/** Source-only synthetic provider running the actual fixed-endpoint adapter and RPC lifecycle. */
+export async function launchDraftCodingFixture(home: string) {
+  const entry = fileURLToPath(
+    new URL('../../apps/server/src/test-draft-coding-server.ts', import.meta.url),
+  )
+  const marks: { call: number; stage: string }[] = []
+  const child = fork(entry, [home], {
+    execArgv: [],
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) => !/^(braskit_|openai_|node_options)/i.test(key),
+        ),
+      ),
+      NODE_ENV: 'test',
+    },
+    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+  })
+  child.on('message', (message: unknown) => {
+    const data = record(message)
+    if (
+      data?.kind === 'coding-request' &&
+      typeof data.call === 'number' &&
+      typeof data.stage === 'string'
+    )
+      marks.push({ call: data.call, stage: data.stage })
+  })
+  const exited = once(child, 'close')
+  let endpoint: ReturnType<typeof readFixtureEndpoint>
+  try {
+    const ready = await Promise.race([
+      once(child, 'message', { signal: AbortSignal.timeout(12_000) }).then(
+        (args) => args[0] as unknown,
+      ),
+      exited.then(() => null),
+    ])
+    endpoint = readFixtureEndpoint(ready)
+  } catch (error) {
+    child.kill()
+    await exited
+    throw error
+  }
+  return {
+    get observedCalls() {
+      return [...marks]
+    },
+    route(page: Page, packagedSocket: string) {
+      return routeFixture(page, exactLoopbackSocket(packagedSocket), endpoint, false)
+    },
+    async close() {
+      if (child.connected) child.send('shutdown')
+      const deadline = setTimeout(() => child.kill(), 5_000)
+      try {
+        const [code] = await exited
+        if (code !== 0) throw Error('Draft Coding fixture failed to stop cleanly')
+      } finally {
+        clearTimeout(deadline)
+      }
+    },
+  }
 }
