@@ -2,6 +2,7 @@ import {
   advanceDraftCoding,
   cancelDraftCoding,
   getDraftCodingAvailability,
+  getDraftCodingStatus,
   startDraftCoding,
   type RpcServerMessage,
   type Scope,
@@ -26,6 +27,9 @@ const input = {
 function setup() {
   const runs = {
     configured: vi.fn(() => true),
+    status: vi.fn((_projectId: string, _owner: RpcConnectionLifetime) => ({
+      kind: 'none' as const,
+    })),
     start: vi.fn(async (_input: DraftCodingStartInput, _owner: RpcConnectionLifetime) => ({
       kind: 'read_requested' as const,
       runId,
@@ -92,6 +96,7 @@ test('availability is read-scoped; every mutation requires both read and write s
         : { ok: false, error: { code: 'forbidden' } },
     )
     for (const [method, params] of [
+      [getDraftCodingStatus.name, { projectId }],
       [startDraftCoding.name, input],
       [advanceDraftCoding.name, { runId }],
       [cancelDraftCoding.name, { runId }],
@@ -103,6 +108,7 @@ test('availability is read-scoped; every mutation requires both read and write s
     }
     link.close()
   }
+  expect(h.runs.status).not.toHaveBeenCalled()
   expect(h.runs.start).not.toHaveBeenCalled()
   expect(h.runs.advance).not.toHaveBeenCalled()
   expect(h.runs.cancel).not.toHaveBeenCalled()
@@ -125,6 +131,11 @@ test('invalid shapes never reach coding handlers; valid calls share only their e
       error: { code: 'bad_request' },
     })
   }
+  expect(await first.call(getDraftCodingStatus.name, { projectId, runId })).toMatchObject({
+    ok: false,
+    error: { code: 'bad_request' },
+  })
+  expect(h.runs.status).not.toHaveBeenCalled()
   expect(await first.call(advanceDraftCoding.name, { runId, unexpected: true })).toMatchObject({
     ok: false,
     error: { code: 'bad_request' },
@@ -148,10 +159,22 @@ test('invalid shapes never reach coding handlers; valid calls share only their e
     ok: true,
     value: { cancelled: true },
   })
+  expect(await first.call(getDraftCodingStatus.name, { projectId })).toMatchObject({
+    ok: true,
+    value: { kind: 'none' },
+  })
+  expect(await second.call(getDraftCodingStatus.name, { projectId })).toMatchObject({
+    ok: true,
+    value: { kind: 'none' },
+  })
   const firstOwner = h.runs.start.mock.calls[0]?.[1]
   const secondOwner = h.runs.cancel.mock.calls[0]?.[1]
   expect(firstOwner).toBe(h.runs.advance.mock.calls[0]?.[1])
   expect(firstOwner).not.toBe(secondOwner)
+  expect(h.runs.status.mock.calls).toEqual([
+    [projectId, firstOwner],
+    [projectId, secondOwner],
+  ])
   expect(h.logger.error).not.toHaveBeenCalled()
   first.close()
   second.close()
