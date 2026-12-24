@@ -98,6 +98,7 @@ test('executes exactly two real adapter stages with no first-request fragment, e
   })
   assert.ok(provider)
   assert.equal(provider.id, 'openai-draft-coding')
+  assert.equal(provider.transportAvailable?.(), true)
   assert.equal(bodies.length, 0)
   const { ticket, usage } = await provider.begin(begin())
   assert.deepEqual(usage, reportedRead)
@@ -262,7 +263,9 @@ test('an aborted ignored fetch and late body cleanup keep transport leased until
     transportSignal = options?.signal
     return deferred.promise
   })!
+  assert.equal(provider.transportAvailable?.(), true)
   const result = provider.begin({ ...begin(), signal: abort.signal })
+  assert.equal(provider.transportAvailable?.(), false)
   const rejection = assert.rejects(result, failure).then(() => {
     settled = true
   })
@@ -283,11 +286,13 @@ test('an aborted ignored fetch and late body cleanup keep transport leased until
     ),
   )
   await cleaning.promise
+  assert.equal(provider.transportAvailable?.(), false)
   await assert.rejects(provider.begin(begin()), failure)
   assert.equal(calls, 1)
   assert.equal(settled, false)
   cleanup.resolve()
   await rejection
+  assert.equal(provider.transportAvailable?.(), true)
   assert.equal(settled, true)
   const { ticket } = await provider.begin(begin())
   assert.equal(calls, 2)
@@ -329,11 +334,13 @@ test('response body abort waits for cleanup and only then allows a fresh transpo
   await arrived.promise
   controller.abort()
   await cleaning.promise
+  assert.equal(provider.transportAvailable?.(), false)
   assert.equal(settled, false)
   await assert.rejects(provider.begin(begin()), failure)
   assert.equal(calls, 1)
   cleanup.resolve()
   await rejected
+  assert.equal(provider.transportAvailable?.(), true)
   const { ticket } = await provider.begin(begin())
   assert.equal(calls, 2)
   provider.discard(ticket)
@@ -352,8 +359,11 @@ test('cleanup rejection retires the adapter, and transport errors never leak or 
       { headers: { 'Content-Type': 'text/html' } },
     )
   })!
+  assert.equal(provider.transportAvailable?.(), true)
   await assert.rejects(provider.begin(begin()), failure)
+  assert.equal(provider.transportAvailable?.(), false)
   await assert.rejects(provider.begin(begin()), failure)
+  assert.equal(provider.transportAvailable?.(), false)
   assert.equal(calls, 1)
 
   const bad = createOpenAIDraftCodingProvider(env, async () => {
@@ -432,4 +442,37 @@ test('a reported zero is distinct from unavailable, and breakdown counts are not
     outputTokens: 20,
   })
   assert.equal(calls, 2)
+})
+
+test('distinct adapter instances have genuinely independent transport leases and read tickets', async () => {
+  const firstGate = Promise.withResolvers<Response>()
+  const secondGate = Promise.withResolvers<Response>()
+  const calls = [0, 0]
+  const a = createOpenAIDraftCodingProvider(env, async () => {
+    calls[0]!++
+    return firstGate.promise
+  })!
+  const b = createOpenAIDraftCodingProvider(env, async () => {
+    calls[1]!++
+    return secondGate.promise
+  })!
+  assert.notEqual(a, b)
+  const one = a.begin(begin())
+  const two = b.begin(begin())
+  assert.deepEqual(calls, [1, 1])
+  assert.equal(a.transportAvailable?.(), false)
+  assert.equal(b.transportAvailable?.(), false)
+  firstGate.resolve(read())
+  const first = await one
+  assert.equal(a.transportAvailable?.(), true)
+  assert.equal(b.transportAvailable?.(), false)
+  secondGate.resolve(read())
+  const second = await two
+  assert.notEqual(first.ticket, second.ticket)
+  assert.equal(b.transportAvailable?.(), true)
+  await assert.rejects(a.propose({ ticket: second.ticket, signal }), failure)
+  await assert.rejects(b.propose({ ticket: first.ticket, signal }), failure)
+  assert.deepEqual(calls, [1, 1])
+  a.discard(first.ticket)
+  b.discard(second.ticket)
 })

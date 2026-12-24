@@ -37,6 +37,9 @@ type History = { sequence: number; ids: Set<string> }
 // Keep only observation scope while an aborted raw operation drains; never its text,
 // ticket or run identifier. Revoking status visibility must not release the busy lease.
 type Busy = { owner: Owner; projectId: string; visible: boolean }
+// The synchronous admission is itself an exact, revocable grant. Keep the slot
+// reserved even once revoked until its host callbacks have unwound.
+type Admission = { owner: Owner; projectId: string; runId: string; revoked: boolean }
 
 function measured(value: { usage: unknown }): DraftCodingStageUsage {
   try {
@@ -66,18 +69,53 @@ export function createDraftCodingRuns({
   clock,
   timers,
   isCommitted,
+  allowStart,
 }: {
   provider: DraftCodingProvider | undefined
   storage: Pick<ReadModel, 'get'>
   clock: Clock
   timers: Timers
   isCommitted(): boolean
+  allowStart?: () => boolean
 }) {
   const history = new WeakMap<Owner, History>()
   let active: Run | null = null
   let busy: Busy | null = null
+  let admitting: Admission | null = null
   let closed = false
   let lastClock = -Infinity
+
+  function occupied(): boolean {
+    return admitting !== null || active !== null || busy !== null
+  }
+
+  // This is the internal probe for a reservation already held by this start.
+  function canAdmitTransport(): boolean {
+    try {
+      if (closed || provider?.id !== DRAFT_CODING_PROVIDER_ID || active || busy) return false
+      // Older trusted solo adapter fixtures need not implement this optional probe.
+      // A parallel coordinator additionally requires an explicit positive probe on
+      // both distinct providers. Never consider a poisoned transport available.
+      const probe = provider.transportAvailable
+      if (probe !== undefined && (typeof probe !== 'function' || probe.call(provider) !== true))
+        return false
+      return !closed && active === null && busy === null
+    } catch {
+      return false
+    }
+  }
+
+  function canAdmit(): boolean {
+    return !admitting && canAdmitTransport() && !admitting
+  }
+
+  function admitted(): boolean {
+    try {
+      return (allowStart === undefined || allowStart() === true) && canAdmitTransport()
+    } catch {
+      return false
+    }
+  }
 
   function discard(ticket: DraftCodingReadTicket | null) {
     if (!ticket) return
@@ -182,7 +220,6 @@ export function createDraftCodingRuns({
   }
 
   function consume(owner: Owner, input: DraftCodingStartInput) {
-    if (!owner.isOpen()) throw refused()
     let record = history.get(owner)
     if (!record) {
       record = { sequence: 0, ids: new Set() }
@@ -232,25 +269,66 @@ export function createDraftCodingRuns({
     }
   }
 
-  async function start(input: DraftCodingStartInput, owner: Owner) {
+  function admissionCurrent(reservation: Admission): boolean {
+    return (
+      admitting === reservation &&
+      !reservation.revoked &&
+      !closed &&
+      active === null &&
+      busy === null
+    )
+  }
+
+  function admit(input: DraftCodingStartInput, owner: Owner) {
     consume(owner, input)
-    if (!provider || provider.id !== DRAFT_CODING_PROVIDER_ID || closed || active || busy)
-      throw refused()
-    if (!registered(input.projectId)) throw refused()
-    const run: Run = {
+    if (admitting) throw refused()
+    // Reserve the exact scope before any host guard, transport or storage probe.
+    // Reentrant cancellation or registration mutation must revoke this admission,
+    // not just an already materialized run.
+    const reservation: Admission = {
       owner,
       projectId: input.projectId,
       runId: input.runId,
-      approvedText: input.approvedText,
-      reportUsage: input.reportUsage === true,
-      phase: 'begin',
-      abort: new AbortController(),
-      ticket: null,
-      deadline: 0,
-      timer: null,
-      offClose: null,
+      revoked: false,
     }
-    active = run
+    admitting = reservation
+    try {
+      if (!owner.isOpen() || !admissionCurrent(reservation)) throw refused()
+      if (!provider || !admitted() || !admissionCurrent(reservation)) throw refused()
+      if (!registered(reservation.projectId) || !admissionCurrent(reservation) || !owner.isOpen())
+        throw refused()
+      if (
+        !admissionCurrent(reservation) ||
+        !canAdmitTransport() ||
+        !owner.isOpen() ||
+        !admissionCurrent(reservation)
+      )
+        throw refused()
+      const run: Run = {
+        owner,
+        projectId: reservation.projectId,
+        runId: reservation.runId,
+        approvedText: input.approvedText,
+        reportUsage: input.reportUsage === true,
+        phase: 'begin',
+        abort: new AbortController(),
+        ticket: null,
+        deadline: 0,
+        timer: null,
+        offClose: null,
+      }
+      if (!admissionCurrent(reservation)) throw refused()
+      active = run
+      return { run, adapter: provider }
+    } finally {
+      // Keep even a revoked reservation occupied until unwound, and never clear
+      // another admission from an async provider continuation.
+      if (admitting === reservation) admitting = null
+    }
+  }
+
+  async function start(input: DraftCodingStartInput, owner: Owner) {
+    const { run, adapter } = admit(input, owner)
     try {
       arm(run, 'begin', DRAFT_CODING_STAGE_MS)
       run.offClose = owner.onClose(() => retire(run))
@@ -259,7 +337,7 @@ export function createDraftCodingRuns({
         run,
         'begin',
         () =>
-          provider.begin({
+          adapter.begin({
             instruction: input.instruction,
             approvedText: input.approvedText,
             signal: run.abort.signal,
@@ -372,10 +450,24 @@ export function createDraftCodingRuns({
 
   return {
     configured: () => !closed && provider?.id === DRAFT_CODING_PROVIDER_ID,
+    occupied,
+    canAdmit,
     status,
     start,
     advance,
     cancel(runId: string, owner: Owner) {
+      const reservation = admitting
+      if (reservation?.owner === owner && reservation.runId === runId) {
+        if (
+          reservation.revoked ||
+          !owner.isOpen() ||
+          admitting !== reservation ||
+          reservation.revoked
+        )
+          return { cancelled: false }
+        reservation.revoked = true
+        return { cancelled: true }
+      }
       const run = active
       if (!run || run.owner !== owner || run.runId !== runId || !owner.isOpen())
         return { cancelled: false }
@@ -389,6 +481,8 @@ export function createDraftCodingRuns({
             op.collection === PROJECTS_COLLECTION &&
             (op.op === 'remove' ? op.id : op.entity.id) === projectId,
         )
+      const reservation = admitting
+      if (reservation && changed(reservation.projectId)) reservation.revoked = true
       // Even if the run was already cancelled, a changed/replaced registration
       // can never regain the status of its old draining operation.
       const operation = busy
@@ -398,6 +492,7 @@ export function createDraftCodingRuns({
     },
     close() {
       closed = true
+      if (admitting) admitting.revoked = true
       if (active) retire(active)
     },
   }

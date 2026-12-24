@@ -61,7 +61,7 @@ export function deferred<T>() {
   })
   return { promise, resolve, reject }
 }
-export function fixture(provider?: DraftCodingProvider | null) {
+export function fixture(provider?: DraftCodingProvider | null, allowStart?: () => boolean) {
   let now = 100
   let committed = true
   const rows = new Map<string, Project>(
@@ -104,6 +104,7 @@ export function fixture(provider?: DraftCodingProvider | null) {
     clock: { now: () => now },
     timers,
     isCommitted: () => committed,
+    ...(allowStart ? { allowStart } : {}),
   })
   const link = owner()
   return {
