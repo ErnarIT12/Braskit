@@ -79,3 +79,67 @@ test('a failed click cancels the timer and releases only once even if the callba
   vi.runAllTimers()
   expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:braskit-test')
 })
+
+test('explicit named copy preserves exact bytes and requests only the accepted literal filename', async () => {
+  vi.useFakeTimers()
+  const { create, revoke } = stubDraftUrls()
+  create.mockReturnValue('blob:named-fixture')
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const approval = { permits: () => true, current: () => true }
+  expect(requestDraftDownload('a\r\n\u6e90\rnext', 'example.copy.ts', approval)).toBe(true)
+  const anchor = click.mock.contexts[0] as HTMLAnchorElement
+  expect(anchor.download).toBe('example.copy.ts')
+  expect(anchor.getAttribute('href')).toBe('blob:named-fixture')
+  const blob = create.mock.calls[0]?.[0] as Blob
+  vi.runAllTimers()
+  vi.useRealTimers()
+  expect(await blob.text()).toBe('a\r\n\u6e90\rnext')
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:named-fixture')
+})
+test('invalid or lost named approval allocates no download, and URL callback retirement revokes once', () => {
+  const { create, revoke } = stubDraftUrls()
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const live = { permits: () => true, current: () => true }
+  expect(requestDraftDownload('text', '../bad.ts', live)).toBe(false)
+  expect(requestDraftDownload('body', 'valid.ts')).toBe(false)
+  expect(
+    requestDraftDownload('text', 'valid.ts', { permits: () => false, current: () => false }),
+  ).toBe(false)
+  expect(create).not.toHaveBeenCalled()
+  let allowed = true
+  create.mockImplementation(() => {
+    allowed = false
+    return 'blob:retired-named'
+  })
+  expect(
+    requestDraftDownload('text', 'valid.ts', { permits: () => allowed, current: () => allowed }),
+  ).toBe(false)
+  expect(click).not.toHaveBeenCalled()
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:retired-named')
+})
+test.each(['href', 'download', 'ping', 'connected'] as const)(
+  'named copy refuses a final anchor %s mutation after timer allocation',
+  (kind) => {
+    const { create, revoke } = stubDraftUrls()
+    create.mockReturnValue('blob:named-fixture')
+    const anchor = document.createElement('a')
+    vi.spyOn(document, 'createElement').mockReturnValueOnce(anchor)
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    vi.spyOn(window, 'setTimeout').mockImplementationOnce(() => {
+      if (kind === 'href') anchor.href = 'https://example.invalid/not-a-blob'
+      else if (kind === 'download') anchor.download = 'wrong.ts'
+      else if (kind === 'ping') anchor.setAttribute('ping', 'https://example.invalid/no-request')
+      else document.body.append(anchor)
+      return 123
+    })
+    try {
+      expect(
+        requestDraftDownload('text', 'valid.ts', { permits: () => true, current: () => true }),
+      ).toBe(false)
+      expect(click).not.toHaveBeenCalled()
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:named-fixture')
+    } finally {
+      anchor.remove()
+    }
+  },
+)

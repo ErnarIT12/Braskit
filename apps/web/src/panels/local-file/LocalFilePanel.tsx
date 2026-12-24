@@ -8,7 +8,8 @@ import {
   diffReview as diffText,
   reviewComparisonFits as textFits,
 } from '../agent/compare-review.ts'
-import { requestDraftDownload } from './download-draft.ts'
+import { useNamedDraftCopy } from './useNamedDraftCopy.tsx'
+import { reportFixedDraftDownload } from './download-draft.ts'
 import type { LocalFileBatch } from './read-text.ts'
 import {
   beginLocalFileImport,
@@ -148,6 +149,17 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     visibility: api.panelVisibility,
     retireSource,
   })
+  const copy = useNamedDraftCopy({
+    owner,
+    file: loading ? null : file,
+    files: view?.files,
+    root,
+    location,
+    visibility: api.panelVisibility,
+    exact: exactDraft,
+    sourceLive,
+    reportFixed: (ok) => setState((current) => reportFixedDraftDownload(current, owner, file, ok)),
+  })
   const { release: releasePendingEdit, hold: holdDraft } = useDraftGuard(state, view?.files)
   const cancel = useCallback(() => {
     const read = active.current
@@ -194,6 +206,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const clearCatalog = catalog.clear
   const clear = useCallback(() => {
     newDraft.retire()
+    copy.retire()
     downloadable.current = null
     picker.current = null
     clearCatalog()
@@ -214,6 +227,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     retireHandoff,
     releasePendingEdit,
     newDraft.retire,
+    copy.retire,
   ])
   useLayoutEffect(() => {
     clear()
@@ -323,21 +337,6 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     if (sourceLive(file) && permit() && exactDraft(file))
       setState({ ...view, diff: null, status: result.kind })
     return null
-  }
-  function download(button: HTMLButtonElement): void {
-    if (
-      !view ||
-      !file ||
-      !exactDraft(file) ||
-      !button.isConnected ||
-      button.ownerDocument.defaultView !== window ||
-      !location ||
-      location.isPoppedOut() ||
-      connection !== session.connection.getState()
-    )
-      return
-    if (!requestDraftDownload(file.draft)) setState({ ...view, status: 'downloadFailed' })
-    else if (view.status === 'downloadFailed') setState({ ...view, status: 'idle' })
   }
   function closeFile(): void {
     if (!view || !file || !exactDraft(file)) return
@@ -463,7 +462,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                 if (!file || !exactDraft(file)) return
                 setState({ ...view, diff: diffText(file.original, file.draft), status: 'idle' })
               }}
-              download={download}
+              download={copy.fixed}
               reset={() => file && edit(file.original)}
               closeFile={closeFile}
               clear={() => {
@@ -472,6 +471,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
               }}
             />
           )}
+          {copy.content}
           {handoffDetails}
           {replacement.feedback}
           {coding.content}
