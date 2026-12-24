@@ -71,3 +71,23 @@ export const cancelDraftCoding = defineMethod({
   params: DraftCodingRunRef,
   result: z.strictObject({ cancelled: z.boolean() }),
 })
+
+// A current, owner-scoped snapshot only. No receipt, history, content or billing data.
+export const DraftCodingStatus = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('none') }),
+  z.strictObject({ kind: z.literal('unavailable') }),
+  z.strictObject({
+    kind: z.literal('active'),
+    phase: z.enum(['begin', 'awaiting', 'propose']),
+  }),
+  z.strictObject({ kind: z.literal('draining') }),
+])
+export type DraftCodingStatus = z.infer<typeof DraftCodingStatus>
+
+export const getDraftCodingStatus = defineMethod({
+  name: 'draftCoding.status',
+  scope: 'read',
+  replay: false,
+  params: z.strictObject({ projectId: ProjectId }),
+  result: DraftCodingStatus,
+})
