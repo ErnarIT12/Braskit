@@ -1,5 +1,6 @@
 import {
   getDraftCodingAvailability,
+  getParallelDraftCodingAvailability,
   getReviewAvailability,
   PROTOCOL_VERSION,
 } from '@braskit/contracts'
@@ -13,7 +14,10 @@ import { AppProviders } from './providers.tsx'
 import { Connections } from './panels/settings/Connections.tsx'
 import { StatusBar } from './StatusBar.tsx'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 const OPEN: ConnectionState = {
   status: 'open',
@@ -142,9 +146,13 @@ test('Draft Coding setup has a separate named status and manual configuration ch
       : Promise.resolve({ configured: false }),
   )
   const session = { connection, rpc: { call } } as unknown as ClientSession
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
   render(
     <AppProviders session={session} i18n={createI18n('en')}>
-      <Connections location={{ isPoppedOut: () => false, onChange: () => () => {} }} />
+      <Connections
+        location={{ isPoppedOut: () => false, onChange: () => () => {} }}
+        visibility={{ isVisible: () => true, onChange: () => () => {} }}
+      />
     </AppProviders>,
   )
   const review = screen.getByRole('status', { name: 'OpenAI Review' })
@@ -153,9 +161,10 @@ test('Draft Coding setup has a separate named status and manual configuration ch
   expect(review.textContent).toBe('Not configured on this server')
   expect(coding.textContent).toBe('Configuration not checked')
   expect(call).toHaveBeenCalledExactlyOnceWith(getReviewAvailability, {})
-  await userEvent.click(screen.getByRole('button', { name: 'Check Draft Coding setup' }))
-  expect(call).toHaveBeenLastCalledWith(getDraftCodingAvailability, {})
-  expect(call).toHaveBeenCalledTimes(2)
+  await userEvent.click(screen.getByRole('button', { name: 'Check AI modes' }))
+  expect(call).toHaveBeenNthCalledWith(2, getDraftCodingAvailability, {})
+  expect(call).toHaveBeenNthCalledWith(3, getParallelDraftCodingAvailability, {})
+  expect(call).toHaveBeenCalledTimes(3)
   expect(coding.textContent).toBe('Checking server configuration…')
   act(() =>
     connection.setState(
@@ -165,5 +174,5 @@ test('Draft Coding setup has a separate named status and manual configuration ch
   )
   await act(async () => pending.resolve({ configured: true }))
   expect(coding.textContent).toBe('Configuration status unavailable')
-  expect(call).toHaveBeenCalledTimes(2)
+  expect(call).toHaveBeenCalledTimes(3)
 })
