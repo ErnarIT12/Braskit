@@ -244,6 +244,7 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
         projectName: alpha,
         sessionId: successfulSessionId,
         answer,
+        renameCalls: () => relay.reviewRenames,
         noNewSends() {
           expect(relay.agentSendCalls).toBe(baselineSendCalls)
           expect(relay.originalCalls).toBe(1)

@@ -62,8 +62,9 @@ export async function exercisePackagedReplyReplacement(options: {
   sessionId: string
   answer: string
   noNewSends(): void
+  renameCalls(): number
 }) {
-  const { app, page, folder, projectName, sessionId, answer, noNewSends } = options
+  const { app, page, folder, projectName, sessionId, answer, noNewSends, renameCalls } = options
   const old = '<old>'
   const next = 'Deterministic reply'
   const original = old + '\r\nuntouched 😀\r\nlast line'
@@ -101,6 +102,33 @@ export async function exercisePackagedReplyReplacement(options: {
   await agent.getByRole('combobox', { name: 'Session', exact: true }).selectOption(sessionId)
   await expect(agent.getByRole('log').getByText(answer, { exact: true })).toBeVisible()
   await expect(agent.getByRole('button', { name: 'Select reply text', exact: true })).toBeVisible()
+  const sessionPicker = agent.getByRole('combobox', { name: 'Session', exact: true })
+  const oldLabel = await sessionPicker.locator('option:checked').textContent()
+  const draftTask = agent.getByRole('textbox', { name: 'Paste text and describe what to review' })
+  await draftTask.fill('Unsent rename draft')
+  const beforeRename = renameCalls()
+  await agent.getByRole('button', { name: 'Rename session', exact: true }).click()
+  await agent
+    .getByRole('textbox', { name: 'Session name', exact: true })
+    .fill('Named completed synthetic review')
+  await agent.getByRole('button', { name: 'Cancel rename', exact: true }).click()
+  await expect(sessionPicker.locator('option:checked')).toHaveText(oldLabel ?? '')
+  await expect(draftTask).toHaveValue('Unsent rename draft')
+  expect(renameCalls()).toBe(beforeRename)
+  await agent.getByRole('button', { name: 'Rename session', exact: true }).click()
+  await agent
+    .getByRole('textbox', { name: 'Session name', exact: true })
+    .fill('Named completed synthetic review')
+  await agent.getByRole('button', { name: 'Save name', exact: true }).click()
+  await expect(sessionPicker.locator('option:checked')).toHaveText(
+    'Named completed synthetic review',
+  )
+  await expect(sessionPicker).toHaveValue(sessionId)
+  await expect(agent.getByRole('log').getByText(answer, { exact: true })).toBeVisible()
+  await expect(draftTask).toHaveValue('Unsent rename draft')
+  expect(renameCalls()).toBe(beforeRename + 1)
+  noNewSends()
+  await draftTask.fill('')
   await serverGroup
     .locator('.dv-tab')
     .filter({ hasText: /^Server$/ })
