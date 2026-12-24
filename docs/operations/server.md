@@ -123,6 +123,29 @@ OpenAI API limits and billing. A timeout or local cancellation may not prevent A
 The in-process test suite injects a deterministic provider to exercise sessions and
 transcripts without launching a local CLI or using an account.
 
+### Optional Draft Coding
+
+Draft Coding is off by default and separate from text Review. To opt in, set
+`BRASKIT_DRAFT_CODING_ENABLE=1`, `BRASKIT_DRAFT_CODING_API_KEY` (a dedicated OpenAI API key),
+and `BRASKIT_DRAFT_CODING_MODEL` (a model ID supporting the Responses API function tools)
+in the server environment before launch. The packaged desktop passes those dedicated
+variables only when explicitly enabled. Keep the key out of the repository, command
+arguments and logs. Settings → Connections reports configuration only, not account
+access or model compatibility.
+
+The user explicitly approves an instruction and one local draft selection. The first HTTPS
+request sends the instruction and asks for one restricted function call. A separate Continue
+action sends that exact selection with the original instruction and bounded provider continuation
+context in the second request and asks for one literal edit
+proposal. No project path, filesystem, shell, web, MCP or arbitrary tool access is
+provided. No automatic application or retry follows. Runs are connection-bound,
+ephemeral, and limited to one active run per server. Each network stage expires locally
+after 24 seconds; confirmation expires after 60 seconds. The requests use output caps of
+1,024 and 4,096 tokens and disable response storage for later retrieval. These are not
+spending caps or zero-retention guarantees. Local cancellation may not prevent charges.
+API billing is separate from ChatGPT; no subscription or quota is connected. The test
+fixture uses synthetic responses rather than a live paid request.
+
 ## Staged worktree review
 
 The desktop can attach an existing linked worktree to a previously registered main Git checkout.
