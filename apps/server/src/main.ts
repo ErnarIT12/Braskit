@@ -36,9 +36,16 @@ async function main(): Promise<void> {
   try {
     const agentProvider = createOpenAIReviewProvider(process.env)
     const draftCodingProvider = createOpenAIDraftCodingProvider(process.env)
+    const parallelA =
+      draftCodingProvider && process.env.BRASKIT_DRAFT_CODING_PARALLEL_ENABLE === '1'
+        ? createOpenAIDraftCodingProvider(process.env)
+        : undefined
+    const parallelB = parallelA ? createOpenAIDraftCodingProvider(process.env) : undefined
     server = await startServer({
       ...(agentProvider && { agentProvider }),
       ...(draftCodingProvider && { draftCodingProvider }),
+      ...(parallelA &&
+        parallelB && { parallelDraftCodingProviders: [parallelA, parallelB] as const }),
       host: options.host,
       port: options.port,
       home,

@@ -41,6 +41,8 @@ import type { AgentProvider } from './agents/provider.ts'
 import type { DraftCodingProvider } from './agents/draft-coding-provider.ts'
 import { createDraftCodingRuns } from './agents/draft-coding-runs.ts'
 import { draftCodingMethods } from './agents/draft-coding-rpc.ts'
+import { createParallelDraftCodingRuns } from './agents/parallel-draft-coding-runs.ts'
+import { parallelDraftCodingMethods } from './agents/parallel-draft-coding-rpc.ts'
 import { createAgentPreviews } from './agents/preview.ts'
 import { createReviewUsage } from './agents/review-usage.ts'
 import {
@@ -99,6 +101,7 @@ function toConnection(socket: WebSocket): RpcConnection {
 export type StartServerOptions = {
   agentProvider?: AgentProvider
   draftCodingProvider?: DraftCodingProvider
+  parallelDraftCodingProviders?: readonly [DraftCodingProvider, DraftCodingProvider]
   allowedOrigins?: string[]
   home: string
   token?: string
@@ -170,12 +173,30 @@ async function serve(
     timers: systemTimers,
     isCommitted: () => !state.db.isTransaction,
   })
+  let parallelRuns: ReturnType<typeof createParallelDraftCodingRuns> | undefined
   const codingRuns = createDraftCodingRuns({
     provider: options.draftCodingProvider,
+    allowStart: () => !parallelRuns?.occupied(),
     storage,
     clock,
     timers: systemTimers,
     isCommitted: () => !state.db.isTransaction,
+  })
+  const configuredPair = options.parallelDraftCodingProviders
+  parallelRuns = createParallelDraftCodingRuns({
+    providers:
+      configuredPair &&
+      options.draftCodingProvider !== configuredPair[0] &&
+      options.draftCodingProvider !== configuredPair[1]
+        ? configuredPair
+        : undefined,
+    storage,
+    clock,
+    timers: systemTimers,
+    isCommitted: () => !state.db.isTransaction,
+    soloOccupied: () =>
+      codingRuns.occupied() || (codingRuns.configured() && !codingRuns.canAdmit()),
+    newId: randomUUID,
   })
   const worker = createEffectWorker({
     core,
@@ -200,6 +221,7 @@ async function serve(
       ...projectMethods(core),
       ...agentMethods(core, storage, options.agentProvider),
       ...draftCodingMethods(codingRuns),
+      ...parallelDraftCodingMethods(parallelRuns),
       ...reviewBatchMethods(core, storage, options.agentProvider),
       reviewBatchHistoryMethod(state.db, storage),
       reviewUsageMethod(reviewUsage),
@@ -221,6 +243,7 @@ async function serve(
   // Isolated listeners: a client that cannot be served must not keep the queue
   // from seeing the new work.
   const stopCodingRuns = core.onCommit(codingRuns.committed)
+  const stopParallelRuns = core.onCommit(parallelRuns.committed)
   core.onCommit(({ position, ops }) => rpc.publish({ position, ops }))
   core.onCommit(({ ops }) => previews.committed(ops))
   const stopReviewUsage = core.onCommit(reviewUsage.committed)
@@ -270,7 +293,9 @@ async function serve(
 
   async function shutdown() {
     codingRuns.close()
+    parallelRuns?.close()
     stopCodingRuns()
+    stopParallelRuns()
     reviewUsage.close()
     stopReviewUsage()
     // Every step runs, and the first failure is the one reported.
