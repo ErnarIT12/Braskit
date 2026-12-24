@@ -148,6 +148,7 @@ async function routeFixture(
     codingCancels: 0,
     parallelStarts: 0,
     parallelStatusReads: 0,
+    codingOverviewReads: 0,
     parallelAdvances: 0,
     parallelCancels: 0,
   }
@@ -213,6 +214,8 @@ async function routeFixture(
       if (data.type === 'call' && data.method === 'draftCoding.cancel') state.codingCancels++
       if (data.type === 'call' && data.method === 'draftCoding.parallelStatus')
         state.parallelStatusReads++
+      if (data.type === 'call' && data.method === 'draftCoding.projectOverview')
+        state.codingOverviewReads++
       if (data.type === 'call' && data.method === 'draftCoding.parallelStart')
         state.parallelStarts++
       if (data.type === 'call' && data.method === 'draftCoding.parallelAdvance')

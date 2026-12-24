@@ -28,11 +28,13 @@ export function registerPackagedParallelCodingSmoke(launch: Launch) {
     const normalized = (value: string) => value.replace(/\r\n/g, '\n')
     const folder = join(fresh, 'Synthetic parallel project')
     const source = join(folder, 'source.txt')
+    const other = join(fresh, 'Synthetic other project')
     const copies = [join(fresh, 'proposal-copy.txt'), join(fresh, 'undo-copy.txt')]
     let app: ElectronApplication | undefined
     let fixture: Awaited<ReturnType<typeof launchParallelCodingFixture>> | undefined
     try {
       await mkdir(folder)
+      await mkdir(other)
       await writeFile(source, raw)
       fixture = await launchParallelCodingFixture(join(fresh, 'source-fixture'))
       app = await launch(staged, fresh, join(fresh, 'packaged-home'), join(fresh, 'profile'))
@@ -56,6 +58,13 @@ export function registerPackagedParallelCodingSmoke(launch: Launch) {
       await projects.getByRole('button', { name: 'Add project…' }).first().click()
       await expect(
         projects.getByTestId('project-row').filter({ hasText: 'Synthetic parallel project' }),
+      ).toHaveAttribute('data-inspection', 'ok')
+      await app.evaluate(({ dialog }, selected) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] })
+      }, other)
+      await projects.getByRole('button', { name: 'Add project…' }).first().click()
+      await expect(
+        projects.getByTestId('project-row').filter({ hasText: 'Synthetic other project' }),
       ).toHaveAttribute('data-inspection', 'ok')
       const picker = page.getByRole('combobox', { name: 'Workbench project' })
       await picker.selectOption({ label: 'Synthetic parallel project' })
@@ -169,6 +178,29 @@ export function registerPackagedParallelCodingSmoke(launch: Launch) {
       await refresh.click()
       await expect(runA).toHaveText('Instruction request')
       await expect(runB).toHaveText('Instruction request')
+      await runs
+        .getByRole('combobox', { name: 'Run view' })
+        .selectOption({ label: 'Across projects' })
+      expect(relay.codingOverviewReads).toBe(0)
+      const overview = runs.getByRole('region', { name: 'Across-project coding status' })
+      const shown = overview.getByRole('list', { name: 'Shown registered projects' })
+      const activeRow = shown
+        .getByRole('listitem')
+        .filter({ hasText: 'Synthetic parallel project' })
+      const otherRow = shown.getByRole('listitem').filter({ hasText: 'Synthetic other project' })
+      await expect(activeRow).toContainText('Not checked')
+      await expect(otherRow).toContainText('Not checked')
+      await overview.getByRole('button', { name: 'Check shown projects' }).click()
+      await expect(
+        activeRow.getByText('Worker A: Instruction request', { exact: true }),
+      ).toBeVisible()
+      await expect(
+        activeRow.getByText('Worker B: Instruction request', { exact: true }),
+      ).toBeVisible()
+      await expect(otherRow).toContainText('No own pair reported')
+      expect(relay.codingOverviewReads).toBe(1)
+      expect(calls()).toEqual(['a:read', 'b:read'])
+      await runs.getByRole('combobox', { name: 'Run view' }).selectOption({ label: 'Parallel' })
       await expect(draft).toHaveValue(normalized(raw))
       fixture.release('b', 'read')
       fixture.release('a', 'read')
@@ -226,6 +258,7 @@ export function registerPackagedParallelCodingSmoke(launch: Launch) {
       await refresh.click()
       await expect(pairStatus).toContainText('No active pair is reported')
       expect(relay.parallelStatusReads).toBe(5)
+      expect(relay.codingOverviewReads).toBe(1)
       await expect(draft).toHaveValue(normalized(raw))
       expect(await gate.evaluate((s) => s.count)).toBe(0)
       await chooseB.click()
