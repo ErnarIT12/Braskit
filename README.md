@@ -32,7 +32,7 @@ pnpm dev
 
 On Windows x64, follow the [staging guide](docs/operations/windows-stage.md) to build and run the unpacked desktop app. The GitHub panel is only available in the packaged desktop app, not in `pnpm dev` or the web client.
 
-CI smoke-tests the staged Windows x64 app and the Linux worktree preview. It does not verify a native macOS build, a signed installer, or a public release.
+CI smoke-tests the staged Windows x64 app and the built, nonpackaged Linux app under Xvfb (worktree review, workspace switching, selected local files, and local run/configuration checks). The Linux test is not a packaged sandbox validation. These checks do not verify a native Linux package, a macOS build, a signed installer, or a public release.
 
 No API key is needed to use the workbench. To enable Review, set `BRASKIT_REVIEW_API_KEY` and `BRASKIT_REVIEW_MODEL` in the server's environment before launch, then check **Settings → Connections**. OpenAI API billing is separate from a ChatGPT subscription. See [provider setup and data handling](docs/operations/server.md#optional-openai-review).
 
