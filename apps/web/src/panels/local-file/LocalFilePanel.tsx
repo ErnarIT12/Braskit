@@ -23,7 +23,7 @@ import { useSelectedFileCatalog } from './useSelectedFileCatalog.tsx'
 import { draftOpenBudget } from './selected-file-catalog.ts'
 import { useReviewHandoffPreview } from '../../review-handoff/preview.tsx'
 import { LocalDraftEditor } from './LocalDraftEditor.tsx'
-import { LocalFileActions } from './LocalFileActions.tsx'
+import { LocalFileActions, OpenFileSelector } from './LocalFileActions.tsx'
 import { DraftDiff } from './DraftDiff.tsx'
 import { mergeDisplayedEdit } from './displayed-edit.ts'
 import { useOpenDraftSearch } from './OpenDraftSearch.tsx'
@@ -44,6 +44,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const active = useRef<LocalFileBatch | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const draftRef = useRef<HTMLTextAreaElement>(null)
+  const afterIndentCommit = useRef<(() => void) | null>(null)
   const focusAfterClose = useRef<number | null>(null)
   const nextFileId = useRef(0)
   const downloadable = useRef<LocalFile | null>(null)
@@ -215,6 +216,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   useLayoutEffect(() => {
     downloadable.current = loading ? null : file
     selectSearchHit()
+    afterIndentCommit.current?.()
     return () => {
       downloadable.current = null
     }
@@ -278,16 +280,21 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
       },
     })
   }
-  function commitDraft(expected: LocalFile, draft: string): LocalFile | null {
-    if (!view || file !== expected || !sourceLive(expected)) return null
+  function commitDraft(
+    expected: LocalFile,
+    draft: string,
+    permit: () => boolean = () => true,
+  ): LocalFile | null {
+    if (!view || file !== expected || !sourceLive(expected) || !permit()) return null
     invalidateSearchResults()
     retireHandoff()
-    if (!sourceLive(expected)) return null
+    if (!sourceLive(expected) || !permit()) return null
     if (!textFits(draft) || draft.includes('\0')) {
       setState({ ...view, diff: null, status: 'draftLimit' })
       return null
     }
     // The synchronous hold makes this edit visible to a same-turn project switch.
+    if (!permit() || !exactDraft(expected)) return null
     if (draft !== expected.draft) holdDraft()
     if (!exactDraft(expected)) {
       releasePendingEdit()
@@ -303,20 +310,24 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     })
     return changed
   }
-  function edit(text: string, displayed = false): void {
-    if (!view || !file || !sourceLive(file)) return
+  function edit(
+    text: string,
+    displayed = false,
+    permit: () => boolean = () => true,
+  ): LocalFile | null {
+    if (!view || !file || !sourceLive(file) || !permit()) return null
     retireCoding()
     retireReplacement()
-    if (!sourceLive(file)) return
+    if (!sourceLive(file) || !permit()) return null
     const result = displayed
       ? mergeDisplayedEdit(file.original, file.draft, text)
       : { kind: 'ready' as const, draft: text }
-    if (result.kind === 'ready') commitDraft(file, result.draft)
-    else {
-      invalidateSearchResults()
-      retireHandoff()
-      if (sourceLive(file)) setState({ ...view, diff: null, status: result.kind })
-    }
+    if (result.kind === 'ready') return commitDraft(file, result.draft, permit)
+    invalidateSearchResults()
+    retireHandoff()
+    if (sourceLive(file) && permit() && exactDraft(file))
+      setState({ ...view, diff: null, status: result.kind })
+    return null
   }
   function download(button: HTMLButtonElement): void {
     if (
@@ -400,36 +411,21 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
           {file && !loading && (
             <>
               {view && view.files.length > 1 && (
-                <div className="grid min-w-0 gap-1">
-                  <label htmlFor={switchId}>{t('panel.localFile.openFiles')}</label>
-                  <select
-                    id={switchId}
-                    value={file.id}
-                    className="max-w-full rounded-(--bk-radius) border border-border bg-bg p-1 text-fg"
-                    onChange={(event) => {
-                      const next = event.currentTarget.selectedIndex
-                      if (
-                        downloadable.current === file &&
-                        view.files[next] &&
-                        view.index !== next
-                      ) {
-                        invalidateSearchResults()
-                        retireCoding()
-                        retireReplacement()
-                        retireHandoff()
-                        downloadable.current = null
-                        setState({ ...view, index: next, diff: null, status: 'idle' })
-                      }
-                    }}
-                  >
-                    {view.files.map((f, i) => (
-                      <option key={f.id} value={f.id} dir="auto">
-                        {i + 1}. {f.name}
-                        {f.draft !== f.original ? ' · ' + t('panel.localFile.modified') : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <OpenFileSelector
+                  id={switchId}
+                  files={view.files}
+                  file={file}
+                  choose={(next) => {
+                    if (downloadable.current === file && view.files[next] && view.index !== next) {
+                      invalidateSearchResults()
+                      retireCoding()
+                      retireReplacement()
+                      retireHandoff()
+                      downloadable.current = null
+                      setState({ ...view, index: next, diff: null, status: 'idle' })
+                    }
+                  }}
+                />
               )}
               {search}
               <p data-testid="local-file-name" dir="auto">
@@ -439,6 +435,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                 key={file.id}
                 file={file}
                 draftRef={draftRef}
+                afterIndentCommit={afterIndentCommit}
                 draftId={draftId}
                 location={location}
                 visibility={api.panelVisibility}

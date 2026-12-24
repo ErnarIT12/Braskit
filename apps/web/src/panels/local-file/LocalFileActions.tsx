@@ -51,3 +51,35 @@ export function LocalFileActions(props: {
     </div>
   )
 }
+
+export function OpenFileSelector({
+  id,
+  files,
+  file,
+  choose,
+}: {
+  id: string
+  files: readonly LocalFile[]
+  file: LocalFile
+  choose(index: number): void
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="grid min-w-0 gap-1">
+      <label htmlFor={id}>{t('panel.localFile.openFiles')}</label>
+      <select
+        id={id}
+        value={file.id}
+        className="max-w-full rounded-(--bk-radius) border border-border bg-bg p-1 text-fg"
+        onChange={(event) => choose(event.currentTarget.selectedIndex)}
+      >
+        {files.map((f, i) => (
+          <option key={f.id} value={f.id} dir="auto">
+            {i + 1}. {f.name}
+            {f.draft !== f.original ? ' · ' + t('panel.localFile.modified') : ''}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}
