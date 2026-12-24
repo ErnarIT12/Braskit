@@ -70,6 +70,8 @@ export const AgentSession = z.object({
   id: AgentSessionId,
   projectId: ProjectId,
   title: title.nullable(),
+  // Monotonic durable rename event position; absent means the legacy initial title.
+  titleRevision: z.int().positive().optional(),
   // The start of the first message, shown while there is no title.
   preview: z.string().max(120).nullable(),
   provider: ProviderId,
@@ -433,5 +435,7 @@ export const AgentRejection = z.enum([
   'turn_not_retryable',
   'mode_unsupported',
   'queue_not_paused',
+  'title_conflict',
+  'title_unchanged',
 ])
 export type AgentRejection = z.infer<typeof AgentRejection>
