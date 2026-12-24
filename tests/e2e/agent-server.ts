@@ -140,6 +140,7 @@ async function routeFixture(
     historyReads: 0,
     projectUsageReads: 0,
     codingAvailability: 0,
+    codingUsageSupport: 0,
     codingStatusReads: 0,
     codingStarts: 0,
     codingAdvances: 0,
@@ -199,6 +200,8 @@ async function routeFixture(
         state.projectUsageReads++
       if (data.type === 'call' && data.method === 'draftCoding.availability')
         state.codingAvailability++
+      if (data.type === 'call' && data.method === 'draftCoding.usageSupport')
+        state.codingUsageSupport++
       if (data.type === 'call' && data.method === 'draftCoding.status') state.codingStatusReads++
       if (data.type === 'call' && data.method === 'draftCoding.start') state.codingStarts++
       if (data.type === 'call' && data.method === 'draftCoding.advance') state.codingAdvances++

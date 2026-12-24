@@ -139,6 +139,8 @@ export function registerPackagedDraftCodingSmoke(launch: Launch) {
         const card = local.getByRole('region', { name: 'Draft Coding (API)', exact: true })
         const run = card.getByRole('button', { name: 'Run task', exact: true })
         await expect(run).toBeVisible()
+        const usage = card.getByRole('region', { name: 'Measured API tokens' })
+        await expect(usage).toHaveCount(0)
         await expect(
           card.getByRole('region', { name: 'Exact approved draft selection', exact: true }),
         ).toHaveText('<old>')
@@ -170,6 +172,15 @@ export function registerPackagedDraftCodingSmoke(launch: Launch) {
         await run.click()
         const advance = card.getByRole('button', { name: 'Continue to proposal', exact: true })
         await expect(advance).toBeVisible()
+        await expect(
+          usage.getByRole('row', { name: /Instruction request/ }).getByRole('cell'),
+        ).toHaveText(['11', '2'])
+        await expect(
+          usage.getByRole('row', { name: /Proposal request/ }).getByRole('cell'),
+        ).toHaveText(['Not completed yet', 'Not completed yet'])
+        await expect(
+          usage.getByRole('row', { name: /Both requests/ }).getByRole('cell'),
+        ).toHaveText(['Unavailable', 'Unavailable'])
         await expect.poll(() => fixture!.observedCalls).toEqual([{ call: 1, stage: 'read' }])
         expect(relay.codingStarts).toBe(1)
         expect(relay.codingAdvances).toBe(0)
@@ -198,6 +209,12 @@ export function registerPackagedDraftCodingSmoke(launch: Launch) {
             exact: true,
           })
           await expect(apply).toBeVisible()
+          await expect(
+            usage.getByRole('row', { name: /Proposal request/ }).getByRole('cell'),
+          ).toHaveText(['19', '4'])
+          await expect(
+            usage.getByRole('row', { name: /Both requests/ }).getByRole('cell'),
+          ).toHaveText(['30', '6'])
           const old = card.getByRole('region', { name: 'Selected draft text', exact: true })
           const proposal = card.getByRole('region', {
             name: 'Proposed replacement text',
@@ -267,6 +284,8 @@ export function registerPackagedDraftCodingSmoke(launch: Launch) {
               ]
             : [{ call: 1, stage: 'read' }],
         )
+        await expect(usage).toHaveCount(0)
+        expect(relay.codingUsageSupport).toBe(1)
         expect(relay.codingAvailability).toBe(1)
         expect(relay.codingStarts).toBe(1)
         expect(relay.originalCalls).toBe(0)
