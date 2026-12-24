@@ -190,6 +190,43 @@
       "openButton": "Open transcript"
     },
     "runs": {
+      "sharedPairs": {
+        "title": "Paired proposals across projects",
+        "disclosure": "Choose up to two registered projects. The local server temporarily holds exactly the text and two instructions you enter, not project files. Start can send both instructions to OpenAI; each Continue sends the text with that worker’s instruction and continuation context. Up to eight separately billable API requests for two pairs. Do not include secrets. Closing, hiding or leaving this view, a registration change, or reconnecting clears its contents and requests cancellation where possible. It cannot stop a request already sent or guarantee a refund.",
+        "capacity": "Cross-project configuration",
+        "view": {
+          "closed": "Not checked. Opening checks local server configuration only.",
+          "checking": "Checking configuration…",
+          "unavailable": "The cross-project configuration could not be verified or is unavailable. No provider was contacted.",
+          "one": "Only one pair is configured. Use Local file for a single pair.",
+          "open": "Two project pairs are configured. This is not a count of free slots."
+        },
+        "open": "Check and open pair composer",
+        "close": "Close and discard all pairs",
+        "project": "Registered project",
+        "placeholder": "Choose a registered project",
+        "add": "Prepare project pair",
+        "empty": "No inspected project is available.",
+        "row": "Pair {{number}}: {{name}}",
+        "text": "Literal text for both workers",
+        "worker": "Worker {{name}}",
+        "task": "Instruction for {{name}}",
+        "consent": "I approve sending the displayed instruction for worker {{name}} now and the displayed literal text only if I choose Continue.",
+        "start": "Start both workers",
+        "continue": "Continue worker {{name}}",
+        "stop": "Stop worker {{name}}",
+        "discard": "Discard this pair",
+        "changed": "Could not prepare a current request. Nothing was sent.",
+        "phase": {
+          "starting": "Instruction request in progress.",
+          "awaiting": "The worker requested the text. Continue to send this exact literal.",
+          "advancing": "Proposal request in progress.",
+          "proposal": "Read-only proposal received. No file was changed.",
+          "unavailable": "The worker returned no usable result.",
+          "uncertain": "The request was not confirmed. No retry was sent.",
+          "stopped": "Stopped locally. An in-flight request may still finish."
+        }
+      },
       "modeLabel": "Run view",
       "mode": {
         "single": "Single",
@@ -199,7 +236,7 @@
       "overview": {
         "title": "Across-project coding status",
         "scope": "Registered projects shown on this page. Current connection only.",
-        "disclosure": "Check coding runs owned by this local connection, not a global agent inventory. Review sessions are separate in Review Activity. No reported run does not mean the server is idle or that charges are absent. A local proposal may still await your decision. No task contents or provider requests.",
+        "disclosure": "Check coding runs owned by this local connection, not a global agent inventory. Review sessions are separate in Review Activity. No reported run does not mean the server is idle or that charges are absent. A local proposal may still await your decision. This snapshot contains no task content and does not contact a provider.",
         "statusLabel": "Across-project coding status",
         "status": {
           "scopeUnavailable": "A visible main-workbench connection with read and write access is required.",
@@ -242,7 +279,7 @@
           "proposal_ready": "Proposal returned by the local server",
           "cancelled": "Stopped locally"
         },
-        "disclosure": "Actual reported worker stages, not applied changes, a global agent inventory or account costs. Continue, Cancel, Choose and Apply stay in Local file."
+        "disclosure": "Actual reported worker stages, not applied changes, a global agent inventory or account costs. Continue or stop in the composer that started the pair. Only a Local file pair can apply a proposed edit."
       },
       "title": "Runs",
       "open": "Open runs",
