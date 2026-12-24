@@ -104,14 +104,16 @@ test('workbench tools reach real panel types without relying on the Welcome tab'
   expect(document.activeElement).toBe(projects)
   await user.keyboard('{Enter}')
   await user.click(nav.getByRole('button', { name: 'Review chat' }))
+  await user.click(nav.getByRole('button', { name: 'Runs' }))
   await user.click(nav.getByRole('button', { name: 'Worktrees' }))
   await user.click(nav.getByRole('button', { name: 'Local file' }))
   await user.click(nav.getByRole('button', { name: 'Sketch board' }))
   await user.click(nav.getByRole('button', { name: 'Settings' }))
-  expect(nav.getAllByRole('button')).toHaveLength(6)
+  expect(nav.getAllByRole('button')).toHaveLength(7)
   expect(shown.openPanel.mock.calls).toEqual([
     ['projects'],
     ['agent'],
+    ['runs'],
     ['worktrees'],
     ['local-file'],
     ['sketch'],
@@ -126,6 +128,7 @@ test('workbench tools have Russian names without fallback to English', async () 
   expect(nav.getAllByRole('button').map((button) => button.textContent)).toEqual([
     panel.projects.title,
     shell.navigation.review,
+    panel.runs.title,
     panel.worktrees.title,
     panel.localFile.title,
     panel.sketch.title,
