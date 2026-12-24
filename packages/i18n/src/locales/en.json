@@ -860,6 +860,22 @@
         }
       },
       "title": "Settings",
+      "usageLimits": {
+        "title": "Usage & app limits",
+        "introduction": "These are this client's input limits, measured in UTF-16 units. They are not tokens, model context limits or account allowances.",
+        "reviewText": "Review message",
+        "batchText": "Each parallel Review prompt",
+        "codingInstruction": "Draft Coding instruction",
+        "codingSelection": "Draft Coding selected text",
+        "units": "{{count}} UTF-16 units",
+        "measured": "Measured usage",
+        "reviewHint": "Review Activity can show the latest measured successful Review per session for the selected project. Measurements are retained for up to {{minutes}} minutes across at most {{sessions}} sessions. Open Review chat, expand Review activity, then choose Show recent project tokens. No token measurement is requested automatically.",
+        "codingHint": "Actual coding input and output tokens are shown in each current Local file proposal card when reported. Opening the editor does not start a task.",
+        "accountHint": "API spending and remaining quota are unknown. No ChatGPT subscription is connected.",
+        "openChat": "Open Review chat",
+        "openLocal": "Open local file",
+        "needsProject": "Select an inspected project in the visible main workbench to open its measured usage tools."
+      },
       "connections": {
         "title": "Connections",
         "description": "Configuration only. This does not verify API access, subscriptions, or billing.",
