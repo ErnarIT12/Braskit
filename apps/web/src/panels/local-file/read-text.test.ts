@@ -60,6 +60,48 @@ test('cancel aborts an active picker read and discards its captured late callbac
   expect(await task.result).toEqual({ kind: 'cancelled' })
 })
 
+test('a File.slice callback that revokes permission cannot start a physical byte read', async () => {
+  const selected = file('revoked.txt', 'private')
+  const original = selected.slice.bind(selected)
+  let live = true
+  const slice = vi.spyOn(selected, 'slice').mockImplementation((...args) => {
+    live = false
+    return original(...args)
+  })
+  const fixture = {
+    onload: null,
+    onerror: null,
+    onabort: null,
+    readAsArrayBuffer: vi.fn(),
+  }
+  const task = readLocalText(
+    selected,
+    () => fixture as unknown as FileReader,
+    () => live,
+  )
+  expect(await task.result).toEqual({ kind: 'cancelled' })
+  expect(slice).toHaveBeenCalledTimes(1)
+  expect(fixture.readAsArrayBuffer).not.toHaveBeenCalled()
+  expect(fixture.onload).toBeNull()
+})
+
+test('batch revocation after reader construction prevents subsequent selected file reads', async () => {
+  let live = true
+  const gate = Promise.withResolvers<{ kind: 'ready'; text: string }>()
+  const cancel = vi.fn()
+  const read = vi.fn(() => ({ result: gate.promise, cancel }))
+  const batch = readLocalBatch(
+    [file('one', 'a'), file('two', 'b')],
+    { count: 0, bytes: 0 },
+    read,
+    () => live,
+  )
+  live = false
+  gate.resolve({ kind: 'ready', text: 'late private bytes' })
+  expect(await batch.result).toEqual({ kind: 'cancelled' })
+  expect(read).toHaveBeenCalledTimes(1)
+})
+
 test('batch preflight bounds count before enumerating and bytes before creating any reader', async () => {
   const read = vi.fn(readLocalText)
   const empty = { count: 0, bytes: 0 }

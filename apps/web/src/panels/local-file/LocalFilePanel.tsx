@@ -1,4 +1,3 @@
-import { Button } from '@braskit/ui'
 import { definePanel, type PanelHostApi } from '@braskit/workbench'
 import { FileTextIcon } from 'lucide-react'
 import {
@@ -18,12 +17,16 @@ import {
   reviewComparisonFits as textFits,
 } from '../agent/compare-review.ts'
 import { requestDraftDownload } from './download-draft.ts'
-import { readLocalBatch, type LocalFileBatch } from './read-text.ts'
+import type { LocalFileBatch } from './read-text.ts'
+import { beginLocalFileImport } from './local-file-import.ts'
+import { useSelectedFileCatalog } from './useSelectedFileCatalog.tsx'
+import { draftOpenBudget } from './selected-file-catalog.ts'
 import { useReviewHandoffPreview } from '../../review-handoff/preview.tsx'
 import { LocalDraftEditor } from './LocalDraftEditor.tsx'
+import { LocalFileActions } from './LocalFileActions.tsx'
 import { DraftDiff } from './DraftDiff.tsx'
 import { useOpenDraftSearch } from './OpenDraftSearch.tsx'
-import { displayName, type LocalFile, type State } from './local-draft-state.ts'
+import type { LocalFile, State } from './local-draft-state.ts'
 import { useDraftGuard } from './useDraftGuard.ts'
 import { useReplacementTarget } from './useReplacementTarget.tsx'
 import { useCodingModes } from './useCodingModes.tsx'
@@ -124,13 +127,52 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     },
   })
   const { release: releasePendingEdit, hold: holdDraft } = useDraftGuard(state, view?.files)
-
   const cancel = useCallback(() => {
     const read = active.current
     active.current = null
     read?.cancel()
   }, [])
+  const finishCatalogPicker = useCallback((token: object) => {
+    if (picker.current !== token) return false
+    picker.current = null
+    return true
+  }, [])
+  function canUseCatalog() {
+    return (
+      !loading &&
+      !active.current &&
+      !picker.current &&
+      (file ? downloadable.current === file : downloadable.current === null) &&
+      location?.isPoppedOut() === false &&
+      connection === session.connection.getState()
+    )
+  }
+  function beginCatalogPicker() {
+    if (!canUseCatalog()) return null
+    retireCoding()
+    retireReplacement()
+    retireHandoff()
+    if (!canUseCatalog()) return null
+    const token = {}
+    picker.current = token
+    return token
+  }
+  const catalog = useSelectedFileCatalog({
+    owner,
+    draftRevision: view,
+    root,
+    location,
+    visibility: api.panelVisibility,
+    blocked: loading,
+    budget: draftOpenBudget(view?.files),
+    canUse: canUseCatalog,
+    beginPicker: beginCatalogPicker,
+    finishPicker: finishCatalogPicker,
+    open: openCatalogFile,
+  })
+  const clearCatalog = catalog.clear
   const clear = useCallback(() => {
+    clearCatalog()
     clearSearch()
     retireCoding()
     retireReplacement()
@@ -141,16 +183,22 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     cancel()
     releasePendingEdit()
     setState(null)
-  }, [cancel, clearSearch, retireCoding, retireReplacement, retireHandoff, releasePendingEdit])
+  }, [
+    cancel,
+    clearCatalog,
+    clearSearch,
+    retireCoding,
+    retireReplacement,
+    retireHandoff,
+    releasePendingEdit,
+  ])
 
   useLayoutEffect(() => {
     clear()
     return cancel
   }, [owner, clear, cancel])
-
   // A reconnect and restoration can occur before React commits a different connection.
   useLayoutEffect(() => session.connection.subscribe(clear), [session, clear])
-
   useLayoutEffect(() => {
     if (!location) return
     const update = (outside: boolean) => {
@@ -167,7 +215,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     const input = inputRef.current
     if (!input) return
     const resetPicker = () => {
-      picker.current = null
+      if (picker.current === owner) picker.current = null
     }
     input.addEventListener('cancel', resetPicker)
     return () => input.removeEventListener('cancel', resetPicker)
@@ -188,73 +236,58 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     if (target !== null && target === fileId) draftRef.current?.focus()
   }, [fileId, owner])
 
-  async function choose(event: ChangeEvent<HTMLInputElement>): Promise<void> {
-    const input = event.currentTarget
-    const chosen = input.files
-    const requested = picker.current
-    picker.current = null
-    if (
-      !chosen?.length ||
-      requested !== owner ||
-      (file !== null && !loading && downloadable.current !== file) ||
-      input !== inputRef.current ||
-      !location ||
-      location.isPoppedOut() ||
-      input.ownerDocument.defaultView !== window ||
-      connection !== session.connection.getState()
-    ) {
-      input.value = ''
-      return
-    }
+  function prepareRead(guard: () => boolean) {
     invalidateSearchResults()
     retireCoding()
     retireReplacement()
     retireHandoff()
+    if (!guard()) return false
     cancel()
     downloadable.current = null
-    const files = view?.files ?? []
-    const index = view?.index ?? 0
-    const read = readLocalBatch(chosen, {
-      count: files.length,
-      bytes: files.reduce((n, f) => n + f.size, 0),
+    return true
+  }
+  function openCatalogFile(selected: File, permits: () => boolean) {
+    if (!canUseCatalog() || !permits()) return null
+    return beginLocalFileImport({
+      chosen: [selected],
+      owner,
+      previous: view,
+      active,
+      nextFileId,
+      setState,
+      permits,
+      prepare: () => prepareRead(() => canUseCatalog() && permits()),
     })
-    input.value = ''
-    active.current = read
-    setState({ owner, files, index, diff: null, status: 'loading' })
-    const result = await read.result
-    if (active.current !== read) return
-    active.current = null
-    if (
-      location.isPoppedOut() ||
-      input !== inputRef.current ||
-      input.ownerDocument.defaultView !== window ||
-      connection !== session.connection.getState()
-    )
+  }
+  function choose(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget
+    const chosen = input.files
+    const requested = picker.current
+    if (requested === owner) picker.current = null
+    const permits = () =>
+      input === inputRef.current &&
+      input.ownerDocument.defaultView === window &&
+      location?.isPoppedOut() === false &&
+      connection === session.connection.getState()
+    const draftLive = () =>
+      (file === null || loading || downloadable.current === file) && picker.current === null
+    if (!chosen?.length || requested !== owner || !permits() || !draftLive()) {
+      input.value = ''
       return
-    if (result.kind === 'ready') {
-      const added = result.files.map(({ name, size, text }) => ({
-        id: nextFileId.current++,
-        name: displayName(name),
-        size,
-        original: text,
-        draft: text,
-      }))
-      setState({
-        owner,
-        files: [...files, ...added],
-        index: files.length,
-        diff: null,
-        status: 'idle',
-      })
-    } else {
-      setState({
-        owner,
-        files,
-        index,
-        diff: null,
-        status: result.kind === 'cancelled' ? 'idle' : result.kind,
-      })
     }
+    beginLocalFileImport({
+      chosen,
+      owner,
+      previous: view,
+      active,
+      nextFileId,
+      setState,
+      permits,
+      prepare: () => prepareRead(() => permits() && draftLive()),
+      resetInput: () => {
+        input.value = ''
+      },
+    })
   }
 
   function commitDraft(expected: LocalFile, draft: string): LocalFile | null {
@@ -345,16 +378,21 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
               id={inputId}
               type="file"
               multiple
-              onClick={() => {
+              onClick={(event) => {
+                if (picker.current && picker.current !== owner) {
+                  event.preventDefault()
+                  return
+                }
                 retireCoding()
                 retireReplacement()
                 picker.current = owner
               }}
               aria-describedby={infoId}
               className="min-w-0 max-w-full"
-              onChange={(event) => void choose(event)}
+              onChange={choose}
             />
           </div>
+          {catalog.content}
           {loading && <p role="status">{t('panel.localFile.loading')}</p>}
           {view && view.status !== 'idle' && view.status !== 'loading' && (
             <p role="alert" className="text-error">
@@ -417,65 +455,29 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
             </>
           )}
           {view && (
-            <div className="flex flex-wrap gap-2">
-              {file && !loading && (
+            <LocalFileActions
+              view={view}
+              file={file}
+              loading={loading}
+              extras={
                 <>
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => {
-                      if (downloadable.current !== file) return
-                      setState({
-                        ...view,
-                        diff: diffText(file.original, file.draft),
-                        status: 'idle',
-                      })
-                    }}
-                  >
-                    {t('panel.localFile.compare')}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={(event) => download(event.currentTarget)}
-                  >
-                    {t('panel.localFile.download')}
-                  </Button>
                   {handoffAction}
                   {replacement.controls}
                   {coding.controls}
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => edit(file.original)}
-                  >
-                    {t('panel.localFile.reset')}
-                  </Button>
-                  {view.files.length > 1 && (
-                    <Button type="button" size="sm" variant="secondary" onClick={closeFile}>
-                      {t('panel.localFile.closeActive')}
-                    </Button>
-                  )}
                 </>
-              )}
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  clear()
-                  inputRef.current?.focus()
-                }}
-              >
-                {t(
-                  view.files.length > 1 || loading
-                    ? 'panel.localFile.clearAll'
-                    : 'panel.localFile.clear',
-                )}
-              </Button>
-            </div>
+              }
+              compare={() => {
+                if (!file || downloadable.current !== file) return
+                setState({ ...view, diff: diffText(file.original, file.draft), status: 'idle' })
+              }}
+              download={download}
+              reset={() => file && edit(file.original)}
+              closeFile={closeFile}
+              clear={() => {
+                clear()
+                inputRef.current?.focus()
+              }}
+            />
           )}
           {handoffDetails}
           {replacement.feedback}
