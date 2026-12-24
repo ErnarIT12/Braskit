@@ -101,3 +101,20 @@ export const getParallelDraftCodingStatus = defineMethod({
   params: z.strictObject({ projectId: ProjectId }),
   result: ParallelDraftCodingStatus,
 })
+
+export const MAX_PARALLEL_DRAFT_CODING_GROUPS = 2
+export const ParallelDraftCodingProjectCapacity = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('unavailable') }),
+  z.strictObject({
+    kind: z.literal('configured'),
+    maxGroups: z.union([z.literal(1), z.literal(2)]),
+  }),
+])
+export type ParallelDraftCodingProjectCapacity = z.infer<typeof ParallelDraftCodingProjectCapacity>
+export const getParallelDraftCodingProjectCapacity = defineMethod({
+  name: 'draftCoding.parallelProjectCapacity',
+  scope: 'read',
+  replay: false,
+  params: z.strictObject({}),
+  result: ParallelDraftCodingProjectCapacity,
+})
