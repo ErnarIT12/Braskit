@@ -1464,7 +1464,11 @@ test('Find cannot invoke a native range method after its query is retired by the
   await user.upload(choose(), file('find-native.txt', 'foo other'))
   await screen.findByTestId('local-file-name')
   const input = draft()
-  input.setSelectionRange(0, 0)
+  act(() => {
+    input.focus()
+    input.setSelectionRange(0, 0)
+  })
+  const rangeDescriptor = Object.getOwnPropertyDescriptor(input, 'setSelectionRange')
   await openFind('foo', 'bar')
   const native = input.setSelectionRange
   const calls = vi.fn((start: number, end: number) => native.call(input, start, end))
@@ -1483,7 +1487,8 @@ test('Find cannot invoke a native range method after its query is retired by the
     expect(calls).not.toHaveBeenCalled()
     expect(selectedRange()).toEqual([0, 0])
   } finally {
-    Reflect.deleteProperty(input, 'setSelectionRange')
+    if (rangeDescriptor) Object.defineProperty(input, 'setSelectionRange', rangeDescriptor)
+    else Reflect.deleteProperty(input, 'setSelectionRange')
   }
   expect(search().value).toBe('other')
   await user.click(nextMatch())
@@ -1532,7 +1537,11 @@ test('an open draft hit cannot invoke a stale native range method after query ch
   await user.upload(choose(), file('same.txt', 'alpha foo'))
   await screen.findByTestId('local-file-name')
   const input = draft()
-  input.setSelectionRange(0, 0)
+  act(() => {
+    input.focus()
+    input.setSelectionRange(0, 0)
+  })
+  const rangeDescriptor = Object.getOwnPropertyDescriptor(input, 'setSelectionRange')
   await searchDrafts('foo')
   const native = input.setSelectionRange
   const calls = vi.fn((start: number, end: number) => native.call(input, start, end))
@@ -1551,7 +1560,8 @@ test('an open draft hit cannot invoke a stale native range method after query ch
     expect(calls).not.toHaveBeenCalled()
     expect(selectedRange()).toEqual([0, 0])
   } finally {
-    Reflect.deleteProperty(input, 'setSelectionRange')
+    if (rangeDescriptor) Object.defineProperty(input, 'setSelectionRange', rangeDescriptor)
+    else Reflect.deleteProperty(input, 'setSelectionRange')
   }
   await user.click(openSearchHit(1, 1, 1))
   expect(selectedRange()).toEqual([0, 5])
@@ -1568,7 +1578,11 @@ test.each([false, true])(
     await user.upload(choose(), file('same.txt', 'alpha foo'))
     await screen.findByTestId('local-file-name')
     const input = draft()
-    input.setSelectionRange(0, 0)
+    act(() => {
+      input.focus()
+      input.setSelectionRange(0, 0)
+    })
+    const rangeDescriptor = Object.getOwnPropertyDescriptor(input, 'setSelectionRange')
     await openFind('foo', 'bar')
     const stale = nextMatch(),
       call = vi.fn(input.setSelectionRange.bind(input))
@@ -1588,7 +1602,8 @@ test.each([false, true])(
       expect(call).not.toHaveBeenCalled()
       expect(selectedRange()).toEqual([0, 0])
     } finally {
-      Reflect.deleteProperty(input, 'setSelectionRange')
+      if (rangeDescriptor) Object.defineProperty(input, 'setSelectionRange', rangeDescriptor)
+      else Reflect.deleteProperty(input, 'setSelectionRange')
     }
     expect(stale.isConnected).toBe(false)
     if (!restore) act(() => h.show(true))
@@ -1646,7 +1661,11 @@ test('open draft range accessor cannot use a hidden and restored panel', async (
   await user.upload(choose(), file('same.txt', 'alpha foo'))
   await screen.findByTestId('local-file-name')
   const input = draft()
-  input.setSelectionRange(0, 0)
+  act(() => {
+    input.focus()
+    input.setSelectionRange(0, 0)
+  })
+  const rangeDescriptor = Object.getOwnPropertyDescriptor(input, 'setSelectionRange')
   await searchDrafts('foo')
   const stale = openSearchHit(1, 1, 7)
   const call = vi.fn(input.setSelectionRange.bind(input))
@@ -1666,7 +1685,8 @@ test('open draft range accessor cannot use a hidden and restored panel', async (
     expect(call).not.toHaveBeenCalled()
     expect(selectedRange()).toEqual([0, 0])
   } finally {
-    Reflect.deleteProperty(input, 'setSelectionRange')
+    if (rangeDescriptor) Object.defineProperty(input, 'setSelectionRange', rangeDescriptor)
+    else Reflect.deleteProperty(input, 'setSelectionRange')
   }
   expect(stale.isConnected).toBe(false)
   await searchDrafts('alpha')
