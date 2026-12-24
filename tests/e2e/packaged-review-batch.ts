@@ -165,7 +165,39 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
       await expect(transcript.getByText(answer, { exact: true })).toHaveCount(0)
       await expect(transcript.getByRole('alert')).toContainText('Turn failed')
 
+      // This is the packaged renderer reading real retained measurements from the
+      // source-only fixture server, not an intercepted or manufactured RPC result.
+      const activity = agent.getByRole('region', { name: 'Review activity', exact: true })
+      const showProjectTokens = activity.getByRole('button', {
+        name: 'Show recent project tokens',
+        exact: true,
+      })
+      const alphaTokens = activity.getByText(
+        'Measured sessions: 1 · 3 input tokens · 4 output tokens',
+        {
+          exact: true,
+        },
+      )
+      const noMeasurements = activity.getByText('No recent project measurements available.', {
+        exact: true,
+      })
+      await expect(showProjectTokens).toBeVisible()
+      await expect(alphaTokens).toHaveCount(0)
+      await expect(noMeasurements).toHaveCount(0)
+      expect(relay.projectUsageReads).toBe(0)
+      await showProjectTokens.click()
+      await expect(alphaTokens).toBeVisible()
+      expect(relay.projectUsageReads).toBe(1)
+
       await pick(beta)
+      await expect(showProjectTokens).toBeVisible()
+      await expect(alphaTokens).toHaveCount(0)
+      await expect(noMeasurements).toHaveCount(0)
+      expect(relay.projectUsageReads).toBe(1)
+      await showProjectTokens.click()
+      await expect(noMeasurements).toBeVisible()
+      await expect(alphaTokens).toHaveCount(0)
+      expect(relay.projectUsageReads).toBe(2)
       await expect(history.getByText('Completed', { exact: true })).toHaveCount(0)
       expect(relay.historyReads).toBe(1)
       await expect(history).toHaveCount(1)
@@ -187,6 +219,10 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
       await expect(transcript).toHaveCount(0)
       await expect(history.getByRole('button', { name: 'Load recent pairs' })).toBeVisible()
       expect(relay.historyReads).toBe(2)
+      await expect(showProjectTokens).toBeVisible()
+      await expect(alphaTokens).toHaveCount(0)
+      await expect(noMeasurements).toHaveCount(0)
+      expect(relay.projectUsageReads).toBe(2)
       expect(relay.originalCalls).toBe(1)
       expect(fixture.observedCalls).toHaveLength(2)
       await pick(beta)
@@ -212,6 +248,10 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
       expect(relay.originalCalls).toBe(1)
       expect(relay.historyReads).toBe(2)
       expect(fixture.observedCalls).toHaveLength(2)
+      await expect(
+        popout.getByRole('button', { name: 'Show recent project tokens', exact: true }),
+      ).toHaveCount(0)
+      expect(relay.projectUsageReads).toBe(2)
     } finally {
       try {
         await app?.close()
