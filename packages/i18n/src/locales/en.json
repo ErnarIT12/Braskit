@@ -171,6 +171,17 @@
       "modified": "edited",
       "closeActive": "Close current file",
       "clearAll": "Clear all files",
+      "search": {
+        "open": "Search open drafts",
+        "group": "Open draft search",
+        "query": "Search literal text in open drafts",
+        "hint": "Search only open local drafts, case-sensitive. Select a result to jump; nothing is replaced or sent.",
+        "noMatches": "No matches in the open drafts.",
+        "count": "Matches: {{count}}",
+        "more": "Showing the first {{count}} matches. More matches exist.",
+        "position": "Line {{line}}, column {{column}}",
+        "close": "Close draft search"
+      },
       "find": {
         "open": "Find in draft",
         "group": "Find and replace in this draft",
