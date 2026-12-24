@@ -87,6 +87,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   })
   const {
     clear: clearSearch,
+    invalidateResults: invalidateSearchResults,
     afterCommit: selectSearchHit,
     content: search,
   } = useOpenDraftSearch({
@@ -202,6 +203,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
       input.value = ''
       return
     }
+    invalidateSearchResults()
     retireHandoff()
     cancel()
     downloadable.current = null
@@ -252,6 +254,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
 
   function edit(draft: string): void {
     if (!view || !file || loading || downloadable.current !== file) return
+    invalidateSearchResults()
     retireHandoff()
     if (!textFits(draft) || draft.includes('\0')) {
       setState({ ...view, diff: null, status: 'draftLimit' })
@@ -291,6 +294,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
 
   function closeFile(): void {
     if (!view || !file || loading || downloadable.current !== file) return
+    invalidateSearchResults()
     retireHandoff()
     downloadable.current = null
     const files = view.files.filter((_, i) => i !== view.index)
@@ -359,6 +363,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                         view.files[next] &&
                         view.index !== next
                       ) {
+                        invalidateSearchResults()
                         retireHandoff()
                         downloadable.current = null
                         setState({ ...view, index: next, diff: null, status: 'idle' })
