@@ -9,7 +9,7 @@ import {
 } from '@braskit/contracts'
 import { Badge } from '@braskit/ui'
 import { definePanel, type PanelHostApi } from '@braskit/workbench'
-import { TerminalIcon } from 'lucide-react'
+import { MessageSquareIcon } from 'lucide-react'
 import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
@@ -357,7 +357,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
   return (
     <div ref={panelRoot} className="flex h-full min-h-0 flex-col text-sm" data-testid="panel-agent">
       <header className="flex flex-wrap items-center gap-2 border-b border-border p-3">
-        <TerminalIcon className="size-4 text-accent" aria-hidden="true" />
+        <MessageSquareIcon className="size-4 text-accent" aria-hidden="true" />
         <span className="font-mono font-medium">{t('panel.agent.provider')}</span>
         <select
           aria-label={t('panel.agent.project')}
@@ -494,7 +494,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
 export const agentPanel = definePanel({
   type: 'agent',
   title: (t) => t('panel.agent.title'),
-  icon: TerminalIcon,
+  icon: MessageSquareIcon,
   component: AgentPanel,
   params: z.object({}),
 })
