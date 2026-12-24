@@ -10,6 +10,7 @@ import {
   advanceParallelDraftCoding,
   cancelParallelDraftCoding,
   getParallelDraftCodingAvailability,
+  getCodingProjectOverview,
   getParallelDraftCodingStatus,
   projectsTopic,
   startDraftCoding,
@@ -172,6 +173,44 @@ test(
       expect(await client.call(getParallelDraftCodingStatus, { projectId: other })).toEqual({
         kind: 'none',
       })
+      const missing = randomUUID()
+      expect(
+        await client.call(getCodingProjectOverview, { projectIds: [other, projectId, missing] }),
+      ).toEqual({
+        rows: [
+          {
+            projectId: other,
+            kind: 'reported',
+            single: { kind: 'none' },
+            parallel: { kind: 'none' },
+          },
+          {
+            projectId,
+            kind: 'reported',
+            single: { kind: 'none' },
+            parallel: { kind: 'active', workers: ['begin', 'begin'] },
+          },
+          { projectId: missing, kind: 'unavailable' },
+        ],
+      })
+      expect(
+        await foreign.call(getCodingProjectOverview, { projectIds: [projectId, other] }),
+      ).toEqual({
+        rows: [
+          { projectId, kind: 'reported', single: { kind: 'none' }, parallel: { kind: 'none' } },
+          {
+            projectId: other,
+            kind: 'reported',
+            single: { kind: 'none' },
+            parallel: { kind: 'none' },
+          },
+        ],
+      })
+      expect(a.begin).toHaveBeenCalledOnce()
+      expect(b.begin).toHaveBeenCalledOnce()
+      expect(solo.begin).not.toHaveBeenCalled()
+      expect(a.propose).not.toHaveBeenCalled()
+      expect(b.propose).not.toHaveBeenCalled()
       expect(await foreign.call(cancelParallelDraftCoding, { groupId, slot: 'all' })).toEqual({
         cancelled: false,
       })
