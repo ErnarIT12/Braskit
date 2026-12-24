@@ -85,7 +85,18 @@
           "sampleSize": "{{width}} × {{height}} units at ({{x}}, {{y}}) in the {{sourceWidth}} × {{sourceHeight}} sample.",
           "loading": "Preparing the selected region…",
           "busy": "Another image is being decoded. Go back and try again.",
-          "invalid": "Could not preview this region. Go back to adjust the selection or choose another PNG."
+          "invalid": "Could not preview this region. Go back to adjust the selection or choose another PNG.",
+          "copy": {
+            "disclosure": "Only the shown {{width}} × {{height}} pixel preview is copied (at most 640 pixels per side). Larger selections are downsampled; there is no separate full-resolution export. Original metadata and drawing marks are not included. Pixels can still reveal private information. Prepare locally, then decide whether to download; nothing is sent to an agent.",
+            "prepare": "Prepare PNG copy",
+            "download": "Download preview PNG",
+            "preparing": "Preparing a local PNG copy…",
+            "ready": "PNG copy ready ({{width}} × {{height}} pixels).",
+            "invalid": "Could not prepare the PNG copy. Try again or go back to selection.",
+            "busy": "Another preview PNG is being prepared. Try again.",
+            "downloadFailed": "Could not start the download. Prepare the copy again if needed.",
+            "requested": "Download requested. Check your save dialog or downloads."
+          }
         },
         "open": "Select a sample area",
         "back": "Back to drawing",
@@ -94,7 +105,7 @@
         "title": "Sample area preview",
         "mock": "Sample screen",
         "help": "Click two opposite corners. In the preview, use arrows to move the cursor, Enter to set each corner, and Esc to cancel.",
-        "localOnly": "The built-in sample and any PNG you choose stay in this preview. Nothing is captured, saved, or sent.",
+        "localOnly": "The built-in sample and any PNG you choose stay in this preview. A selected PNG preview can be downloaded only after a separate explicit action. Nothing is captured or sent.",
         "first": "First corner set. Choose the second corner.",
         "tiny": "That area is too small. Choose corners farther apart.",
         "selected": "Selected area: {{width}} × {{height}} preview units.",
