@@ -191,7 +191,12 @@
         "draining": "The local run has stopped; transport cleanup is still pending."
       },
       "refresh": "Refresh run status",
-      "snapshot": "A manual snapshot, shown for up to 10 seconds. Refresh does not contact the AI provider.",
+      "follow": "Follow run",
+      "stopFollowing": "Stop following",
+      "followDisclosure": "Follow reads status from the local server about once a second for up to two minutes. Stopping does not stop coding.",
+      "followStopped": "Following stopped. Refresh for a new snapshot.",
+      "followExpired": "Follow limit reached. Refresh for a new snapshot.",
+      "snapshot": "Each snapshot is shown for up to 10 seconds. Status checks do not contact the AI provider.",
       "disclosure": "This is one bounded coding run, not a multi-agent task queue. It does not report API charges, cancellation upstream, or whether a draft edit was applied. Continue, apply and undo stay in Local file."
     },
     "localFile": {
