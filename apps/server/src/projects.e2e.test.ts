@@ -16,6 +16,9 @@ import {
   removeProject,
   retryAgentTurn,
   renameProject,
+  renameReviewSession,
+  renameAgentSession,
+  type AgentSession,
   type AgentItem,
   type CollectionDelta,
   type Project,
@@ -500,4 +503,71 @@ test('retries one current failed tool-free review, preserves the original, and b
     { kind: 'assistant_text', turnId: attempt.turnId, text: 'Repeated review' },
     { kind: 'turn_end', turnId: attempt.turnId, outcome: 'success' },
   ])
+})
+
+test('renames an existing Review session across restart without contacting its provider or exposing generic rename', async () => {
+  const run = vi.fn<AgentProvider['run']>(async () => {
+    throw Error('Unexpected provider call')
+  })
+  const { client, projectId } = await agentProject({ id: 'openai-review', run })
+  const { sessionId } = await client.call(
+    createAgentSession,
+    command({ projectId, provider: 'openai-review', title: 'Original' }),
+  )
+  const request = {
+    projectId,
+    sessionId,
+    expectedTitle: 'Original',
+    expectedTitleRevision: 0,
+    title: 'Named Review',
+  }
+  const first = await client.call(renameReviewSession, request)
+  expect(first).toMatchObject({
+    projectId,
+    sessionId,
+    title: 'Named Review',
+    position: expect.any(Number),
+  })
+  await expect(client.call(renameReviewSession, request)).rejects.toMatchObject(
+    rejected('title_conflict'),
+  )
+  await expect(
+    client.call(renameAgentSession, command({ sessionId, title: 'Bypass' })),
+  ).rejects.toMatchObject({ code: 'unknown_method' })
+  const historyBefore = await client.call(listAgentHistory, {
+    sessionId,
+    beforeSeq: 200,
+    limit: 200,
+  })
+  expect(historyBefore.items).toEqual([])
+  expect(run).not.toHaveBeenCalled()
+  await restart()
+  const { client: after } = await connect()
+  const snapshot = Promise.withResolvers<readonly AgentSession[]>()
+  const off = after.subscribe(
+    agentSessionsTopic,
+    {},
+    { snapshot: (value) => snapshot.resolve(value.items), delta: () => {} },
+  )
+  try {
+    const rows = await snapshot.promise
+    expect(rows.find((row) => row.id === sessionId)).toMatchObject({
+      title: 'Named Review',
+      titleRevision: first.position,
+    })
+    const next = await after.call(renameReviewSession, {
+      projectId,
+      sessionId,
+      expectedTitle: 'Named Review',
+      expectedTitleRevision: first.position,
+      title: 'After restart',
+    })
+    expect(next.position).toBeGreaterThan(first.position)
+    expect(
+      (await after.call(listAgentHistory, { sessionId, beforeSeq: 200, limit: 200 })).items,
+    ).toEqual([])
+    expect(run).not.toHaveBeenCalled()
+  } finally {
+    off()
+  }
 })
