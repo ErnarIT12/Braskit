@@ -25,7 +25,10 @@ export async function exerciseLinuxWorkspaceFoundation(
   ).toBe(true)
   const names = ['catalog-linux-a.txt', 'catalog-linux-b.txt'] as const
   const paths = [join(root, names[0]), join(root, names[1])] as const
-  const contents = ['<linux-secret-a>\nA only', '<linux-secret-b>\r\nB only 😀'] as const
+  const contents = [
+    '<linux-secret-a>\nA only',
+    '<linux-secret-b>\r\nB only 😀 ' + 'x'.repeat(2000),
+  ] as const
   await Promise.all([writeFile(paths[0], contents[0]), writeFile(paths[1], contents[1])])
 
   // Count only native File operations and method names on the already-connected fixture's
@@ -156,6 +159,23 @@ export async function exerciseLinuxWorkspaceFoundation(
       batchSetup: 0,
       forbidden: 0,
     })
+
+    const wrap = local.getByRole('checkbox', { name: 'Wrap long lines', exact: true })
+    const horizontal = () =>
+      draft.evaluate((node) => {
+        const el = node as unknown as { scrollWidth: number; clientWidth: number }
+        return el.scrollWidth > el.clientWidth + 1
+      })
+    await expect(wrap).toBeChecked()
+    await expect(draft).toHaveAttribute('wrap', 'soft')
+    await expect.poll(horizontal).toBe(false)
+    await wrap.uncheck()
+    await expect(draft).toHaveAttribute('wrap', 'off')
+    await expect.poll(horizontal).toBe(true)
+    await expect(draft).toHaveValue(contents[1].replace(/\r\n/g, '\n'))
+    await wrap.check()
+    await expect(draft).toHaveAttribute('wrap', 'soft')
+    await expect.poll(horizontal).toBe(false)
 
     await draft.fill('edited only in this local draft')
     await expect(draft).toHaveValue('edited only in this local draft')
