@@ -1,10 +1,20 @@
 import { useTranslation } from 'react-i18next'
 import type { ReviewDiffLine } from '../agent/compare-review.ts'
 
-export function DraftDiff({ lines }: { lines: readonly ReviewDiffLine[] }) {
+export function DraftDiff({
+  lines,
+  rawChanged,
+}: {
+  lines: readonly ReviewDiffLine[]
+  rawChanged: boolean
+}) {
   const { t } = useTranslation()
   if (lines.every((line) => line.kind === 'same')) {
-    return <p role="status">{t('panel.localFile.noChanges')}</p>
+    return (
+      <p role="status">
+        {t(rawChanged ? 'panel.localFile.lineEndingsChanged' : 'panel.localFile.noChanges')}
+      </p>
+    )
   }
   return (
     <pre

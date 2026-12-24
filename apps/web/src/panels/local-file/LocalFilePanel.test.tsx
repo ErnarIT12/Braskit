@@ -60,7 +60,7 @@ function setup(language: 'en' | 'ru' = 'en', withSwitcher = false) {
     </AppProviders>
   )
   const view = render(project(alpha))
-  return { ...fixture, markers, chosen, call, project, move, listeners, ...view }
+  return { ...fixture, markers, chosen, call, project, move, listeners, windowLocation, ...view }
 }
 
 const choose = () => screen.getByLabelText('Choose local text files')
@@ -897,3 +897,128 @@ test.each(['project', 'reconnect', 'dock'] as const)(
     expect(h.dispatch).not.toHaveBeenCalled()
   },
 )
+
+test('ordinary typing and new lines preserve the original uniform CRLF in downloaded text', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  const original = 'one\r\n😀 b\r\nlast'
+  const source = file('ordinary.txt', original)
+  const blobs: Blob[] = []
+  const { create } = stubDraftUrls()
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:ordinary'
+  })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await user.upload(choose(), source)
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.focus()
+  input.setSelectionRange(7, 8)
+  await user.keyboard('B')
+  expect(input.value).toBe('one\n😀 B\nlast')
+  input.setSelectionRange(input.value.length, input.value.length)
+  await user.keyboard('{Enter}more')
+  expect(input.value).toBe('one\n😀 B\nlast\nmore')
+  expect(h.markers.current()).not.toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Compare draft' }))
+  expect(screen.getByTestId('local-file-diff').textContent).toContain('+ 😀 B')
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[0]!.text()).toBe('one\r\n😀 B\r\nlast\r\nmore')
+  expect(await source.text()).toBe(original)
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('ordinary mixed-ending edits can change only line endings and comparison reports it truthfully', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  const original = 'A\r\nB\rC'
+  const source = file('mixed.txt', original)
+  const blobs: Blob[] = []
+  const { create } = stubDraftUrls()
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:mixed'
+  })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await user.upload(choose(), source)
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.focus()
+  input.setSelectionRange(1, 2)
+  await user.keyboard('{Backspace}')
+  expect(input.value).toBe('AB\nC')
+  input.setSelectionRange(1, 1)
+  await user.keyboard('{Enter}')
+  expect(input.value).toBe('A\nB\nC')
+  expect(h.markers.current()).not.toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Compare draft' }))
+  expect(
+    screen.getByText(
+      'The displayed lines are identical, but line endings differ in the draft copy. The original file was not changed.',
+    ),
+  ).toBeTruthy()
+  expect(screen.queryByText('No line changes. The original file was not changed.')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[0]!.text()).toBe('A\nB\rC')
+  expect(await source.text()).toBe(original)
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('ordinary deletion refuses a bare-CR/LF fusion without altering the raw draft', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  const original = 'A\rX\nB'
+  const source = file('fusion.txt', original)
+  const blobs: Blob[] = []
+  const { create } = stubDraftUrls()
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:fusion'
+  })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await user.upload(choose(), source)
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.focus()
+  input.setSelectionRange(2, 3)
+  await user.keyboard('{Backspace}')
+  expect(screen.getByRole('alert').textContent).toBe(
+    'This edit would combine distinct line breaks. Nothing changed.',
+  )
+  expect(input.value).toBe('A\nX\nB')
+  expect(h.markers.current()).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[0]!.text()).toBe(original)
+  expect(await source.text()).toBe(original)
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('a dock roundtrip during ordinary draft admission cannot restore a retired file', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), file('retired.txt', 'a\r\nb'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  const original = h.windowLocation.isPoppedOut
+  let checks = 0
+  const spy = vi.spyOn(h.windowLocation, 'isPoppedOut').mockImplementation(() => {
+    if (++checks === 4) {
+      h.move(true)
+      h.move(false)
+    }
+    return original()
+  })
+  fireEvent.change(input, { target: { value: 'a\nB' } })
+  expect(checks).toBeGreaterThanOrEqual(4)
+  spy.mockRestore()
+  expect(screen.queryByTestId('local-file-name')).toBeNull()
+  expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  expect(h.markers.current()).toBeNull()
+  await user.upload(choose(), file('fresh.txt', 'fresh'))
+  expect((await screen.findByTestId('local-file-name')).textContent).toBe('fresh.txt')
+  expect(draft().value).toBe('fresh')
+})
