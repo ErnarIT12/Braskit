@@ -43,6 +43,12 @@ To apply a proposed local replacement, keep **Local file** and **Review chat** v
 
 This is a list of files you picked, not a project directory. Braskit does not autosave or write edits back to the selected files. Closing the Local file panel, switching workbenches, reconnecting, or moving it into a separate window clears its drafts. Text already copied into Review follows the ordinary Review draft lifetime and project-switch protection.
 
+## Propose a coding edit
+
+In a registered project, open **Local file** in the main window and select a nonempty range of up to 2,000 UTF-16 units in an explicitly chosen draft. Choose **Draft Coding (API)**. The separate provider must be [configured on the server](../operations/server.md#optional-draft-coding). Enter an instruction (up to 1,000 UTF-16 units), check the exact selected text and approve both potential API requests. Only **Run task** sends the instruction. After the provider requests the approved range, **Continue to proposal** sends that range along with the original instruction and bounded provider continuation context. No other file contents or path are added. Both requests may be billed separately; do not include secrets.
+
+Check the literal proposed replacement before applying it to the in-memory draft. You can cancel without applying, or undo the explicit edit while the exact updated draft is still current. A stale selection, file, connection, project or panel location retires the run. No automatic retry, arbitrary tool execution, shell commands, source-file write, or background agent is involved. Download the draft as a separate copy if you want to keep it.
+
 ## Draw or mark a sample area
 
 Open **Sketch board** and choose **Freehand**, **Rectangle** or **Arrow**. Drag on the board with the pointer, or use arrow keys and Enter to start and finish a mark. Esc cancels an unfinished mark. Drawing tools do not annotate the PNG or sample selection preview. Strokes and undo history are kept in memory until the app closes.
