@@ -7,6 +7,7 @@ import type { WebContents } from 'electron'
 import { launchAgentFixture } from './agent-server.ts'
 import { exercisePackagedGitHub } from './packaged-github.ts'
 import { exercisePackagedOpenDraftSearch } from './packaged-open-draft-search.ts'
+import { exercisePackagedNewTextDraft } from './packaged-new-text-draft.ts'
 import { expectProjectHome, expectSharedHome } from './packaged-project-home.ts'
 import { registerPackagedReviewHandoffSmoke } from './packaged-review-handoff.ts'
 import { registerPackagedReviewBatchSmoke } from './packaged-review-batch.ts'
@@ -245,7 +246,6 @@ test('staged Windows desktop retains separate project workbenches without leakin
   const beta = 'Beta layout'
   const draft = 'Unsent Alpha-only draft'
   let app: Awaited<ReturnType<typeof _electron.launch>> | undefined
-
   async function open() {
     const desktop = await launchPackaged(staged!, fresh, home, profile)
     app = desktop
@@ -260,7 +260,6 @@ test('staged Windows desktop retains separate project workbenches without leakin
     const expectSharedWelcome = () => expectSharedHome(welcome)
     return { desktop, page, picker, welcome, agent, tab, expectHome, expectSharedWelcome }
   }
-
   try {
     const { desktop, page, picker, welcome, agent, tab, expectHome, expectSharedWelcome } =
       await open()
@@ -346,6 +345,7 @@ test('staged Windows desktop retains separate project workbenches without leakin
     await welcome.getByRole('button', { name: 'Open agent', exact: true }).click()
     await expect(tab('Agent')).toHaveCount(1)
     await expect(agent.getByRole('textbox')).toHaveValue('')
+    await exercisePackagedNewTextDraft(page, join(fresh, alpha))
     await desktop.close()
     app = undefined
 
