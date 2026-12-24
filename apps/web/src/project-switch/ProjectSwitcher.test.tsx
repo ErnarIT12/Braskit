@@ -1,12 +1,13 @@
 import { createI18n, resources } from '@braskit/i18n'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
-import { useState } from 'react'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, test, vi } from 'vitest'
 import { fakeProjectsSession, project } from '../panels/projects/fake-session.ts'
 import { createDraftMarkers } from './drafts.ts'
 import { ProjectSwitcher } from './ProjectSwitcher.tsx'
+import { ProjectSwitchContext } from './use-project-switch.ts'
 import type { PanelWindowLocation } from '@braskit/workbench'
 import { AppProviders } from '../providers.tsx'
 import { projectsPanel } from '../panels/projects/index.ts'
@@ -320,3 +321,153 @@ test.each(['target removal', 'source removal', 'disconnect'] as const)(
     release()
   },
 )
+
+const c = project('00000000-0000-4000-8000-000000000003', 'Gamma')
+function reentrySetup() {
+  const model = fakeProjectsSession([a, b, c]),
+    markers = createDraftMarkers(),
+    chosen = vi.fn()
+  let next: (() => void) | null = null,
+    gammaRequest: (() => void) | null = null
+  const reentered = vi.fn()
+  const betaLocation: PanelWindowLocation = {
+    isPoppedOut() {
+      const callback = next
+      next = null
+      if (callback) {
+        reentered()
+        callback()
+      }
+      return false
+    },
+    onChange: () => () => {},
+  }
+  const gammaProbe = vi.fn(() => false)
+  const gammaLocation: PanelWindowLocation = { isPoppedOut: gammaProbe, onChange: () => () => {} }
+  function Rows() {
+    const route = useContext(ProjectSwitchContext),
+      gamma = useRef<HTMLButtonElement>(null)
+    useLayoutEffect(() => {
+      const source = gamma.current
+      gammaRequest =
+        route && source ? () => route.requestRow(c, source, gammaLocation, () => true) : null
+      return () => {
+        gammaRequest = null
+      }
+    }, [route])
+    return (
+      <>
+        <button
+          type="button"
+          onClick={(e) => route?.requestRow(b, e.currentTarget, betaLocation, () => true)}
+        >
+          Choose Beta fixture
+        </button>
+        <button
+          type="button"
+          ref={gamma}
+          onClick={(e) => route?.requestRow(c, e.currentTarget, gammaLocation, () => true)}
+        >
+          Choose Gamma fixture
+        </button>
+      </>
+    )
+  }
+  function Harness() {
+    const [value, setValue] = useState(a.id)
+    return (
+      <ProjectSwitcher
+        client={model.session}
+        value={value}
+        markers={markers}
+        choose={(id) => {
+          chosen(id)
+          setValue(id)
+        }}
+      >
+        <Rows />
+      </ProjectSwitcher>
+    )
+  }
+  render(
+    <I18nextProvider i18n={createI18n('en')}>
+      <Harness />
+    </I18nextProvider>,
+  )
+  return {
+    ...model,
+    markers,
+    chosen,
+    reentered,
+    gammaProbe,
+    user: userEvent.setup(),
+    captureGamma() {
+      const captured = gammaRequest
+      if (!captured) throw Error('Missing real route')
+      return captured
+    },
+    arm(callback: () => void) {
+      next = callback
+    },
+  }
+}
+test('a row request holds the shared transition before a nested legitimate row host getter', async () => {
+  const h = reentrySetup(),
+    release = h.markers.hold()
+  try {
+    h.arm(h.captureGamma())
+    await h.user.click(screen.getByRole('button', { name: 'Choose Beta fixture' }))
+    expect(h.reentered).toHaveBeenCalledOnce()
+    expect(h.gammaProbe).not.toHaveBeenCalled()
+    expect(screen.getByRole('alertdialog').textContent).toContain('Beta')
+    expect(screen.getAllByRole('alertdialog')).toHaveLength(1)
+    expect(h.chosen).not.toHaveBeenCalled()
+    await h.user.click(screen.getByRole('button', { name: 'Stay here' }))
+    await h.user.click(screen.getByRole('button', { name: 'Choose Gamma fixture' }))
+    expect(h.gammaProbe).toHaveBeenCalled()
+    expect(screen.getByRole('alertdialog').textContent).toContain('Gamma')
+    await h.user.click(screen.getByRole('button', { name: 'Discard and switch' }))
+    expect(h.chosen).toHaveBeenCalledExactlyOnceWith(c.id)
+    expect(h.dispatch).not.toHaveBeenCalled()
+  } finally {
+    release()
+  }
+})
+test('discard confirmation cannot start another legitimate row request from an origin getter after consuming its modal', async () => {
+  const h = reentrySetup(),
+    release = h.markers.hold(),
+    gamma = h.captureGamma()
+  try {
+    await h.user.click(screen.getByRole('button', { name: 'Choose Beta fixture' }))
+    expect(screen.getByRole('alertdialog').textContent).toContain('Beta')
+    h.arm(gamma)
+    await h.user.click(screen.getByRole('button', { name: 'Discard and switch' }))
+    expect(h.reentered).toHaveBeenCalledOnce()
+    expect(h.gammaProbe).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(h.chosen).toHaveBeenCalledExactlyOnceWith(b.id)
+    expect(h.dispatch).not.toHaveBeenCalled()
+  } finally {
+    release()
+  }
+})
+test('a throwing row host getter retires the attempt and permits a fresh gesture', async () => {
+  const h = reentrySetup(),
+    release = h.markers.hold()
+  try {
+    h.arm(() => {
+      throw Error('fixture')
+    })
+    await h.user.click(screen.getByRole('button', { name: 'Choose Beta fixture' }))
+    expect(h.reentered).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(h.chosen).not.toHaveBeenCalled()
+    await h.user.click(screen.getByRole('button', { name: 'Choose Gamma fixture' }))
+    expect(screen.getByRole('alertdialog').textContent).toContain('Gamma')
+    await h.user.click(screen.getByRole('button', { name: 'Discard and switch' }))
+    expect(h.chosen).toHaveBeenCalledExactlyOnceWith(c.id)
+    expect(h.dispatch).not.toHaveBeenCalled()
+  } finally {
+    release()
+  }
+})
