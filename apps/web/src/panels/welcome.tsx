@@ -2,6 +2,7 @@ import { BraskitMark, Button, Kbd } from '@braskit/ui'
 import { definePanel, formatChord, type PanelHostApi } from '@braskit/workbench'
 import { useWorkbench } from '@braskit/workbench/react'
 import {
+  ActivityIcon,
   FolderPlusIcon,
   GitBranchIcon,
   HouseIcon,
@@ -34,7 +35,7 @@ function Welcome({ api }: { api: PanelHostApi }) {
 function SharedWelcome() {
   const { t } = useTranslation()
   const connection = useConnection()
-  const { api, commands, keybindings, platform } = useWorkbench()
+  const { api, commands, keybindings, platform, navigationReady } = useWorkbench()
   return (
     <div
       className="flex h-full flex-col gap-(--bk-space-5) overflow-auto p-(--bk-space-5)"
@@ -88,6 +89,17 @@ function SharedWelcome() {
         <Button variant="secondary" onClick={() => api.openPanel('agent')}>
           <MessageSquareIcon aria-hidden="true" />
           {t('panel.agent.open')}
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={!navigationReady}
+          title={t('panel.runs.sharedHomeHint')}
+          onClick={() => {
+            if (navigationReady) api.openPanel('runs')
+          }}
+        >
+          <ActivityIcon aria-hidden="true" />
+          {t('panel.runs.open')}
         </Button>
         <Button variant="secondary" onClick={() => api.openPanel('sketch')}>
           <PencilIcon aria-hidden="true" />

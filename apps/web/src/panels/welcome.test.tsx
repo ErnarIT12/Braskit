@@ -29,11 +29,12 @@ afterEach(() => {
   addRequests.setState({ pending: false })
 })
 
-function setup(overrides: KeybindingOverride[] = [], state?: ConnectionState) {
+function setup(overrides: KeybindingOverride[] = [], state?: ConnectionState, ready = true) {
   const openPalette = vi.fn()
   const openPanel = vi.fn()
   workbench.current = {
     api: { openPalette, openPanel },
+    navigationReady: ready,
     platform: 'windows',
     commands: builtinCommands,
     keybindings: resolveKeybindings(builtinKeybindings, overrides, 'windows'),
@@ -325,4 +326,27 @@ test('Project Home labels are translated to Russian', async () => {
   expect(home.getByRole('heading', { name: projectHome.editTitle })).toBeTruthy()
   expect(home.getByRole('button', { name: projectHome.openConnections })).toBeTruthy()
   await home.findByText(projectHome.configured)
+})
+
+test('Shared Home opens the existing Runs panel only when workbench navigation is ready', async () => {
+  const h = setup()
+  await userEvent.click(screen.getByRole('button', { name: 'Open runs' }))
+  expect(h.openPanel).toHaveBeenCalledExactlyOnceWith('runs')
+})
+test('Shared Home cannot open Runs before navigation is ready', async () => {
+  const h = setup([], undefined, false)
+  const launch = screen.getByRole('button', { name: 'Open runs' })
+  expect(launch).toHaveProperty('disabled', true)
+  await userEvent.click(launch)
+  expect(h.openPanel).not.toHaveBeenCalled()
+})
+test('Shared Home Runs action is localized and does not fetch status', async () => {
+  const h = scopedSetup({ language: 'ru' })
+  await waitFor(() => expect(h.call).toHaveBeenCalledTimes(1))
+  h.select(null)
+  await userEvent.click(
+    screen.getByRole('button', { name: resources.ru.translation.panel.runs.open }),
+  )
+  expect(h.openPanel).toHaveBeenCalledExactlyOnceWith('runs')
+  expect(h.call).toHaveBeenCalledTimes(1)
 })
