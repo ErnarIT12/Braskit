@@ -756,6 +756,18 @@
       "removeHint": "The project is only removed from Braskit. The folder stays on disk."
     },
     "settings": {
+      "modeCapabilities": {
+        "title": "AI modes and limits",
+        "hint": "Check the local server's coding configuration and parallel Review support. The existing OpenAI Review configuration above follows the current connection. These are snapshots, not provider authentication, a guarantee of starting a run, or an account limit check. No provider requests are made.",
+        "check": "Check AI modes",
+        "parallelCoding": "Compare two coding proposals (API)",
+        "parallelReview": "Parallel text Review",
+        "project": "Project: {{name}}",
+        "needsProject": "Select an inspected project with read and write access to check parallel Review.",
+        "batchConfigured": "Support reported for this project; starting a run is not verified.",
+        "batchUnavailable": "Parallel Review support is unavailable or uncertain.",
+        "usage": "When reported, measured Review tokens appear in Review Activity and measured coding tokens in the task result. These are not account spending, remaining quotas or ChatGPT subscription limits."
+      },
       "draftCoding": {
         "title": "Draft Coding (API)",
         "description": "Separate, explicitly enabled server configuration. Uses the API and may be billed separately. No ChatGPT plan is connected, and remaining quota or spending is unknown. The check does not contact a provider. Start a task only from an explicitly selected local draft.",
