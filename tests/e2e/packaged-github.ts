@@ -85,12 +85,80 @@ export async function exercisePackagedGitHub(app: ElectronApplication, page: Pag
   await expect(shortlist.getByText('fixture-org/example#2')).toBeVisible()
   await expect(shortlist.getByText('2 / 10 selected')).toBeVisible()
   expect(await probeGitHub()).toEqual({ prompts: 2, gets: 4 })
+  const boardView = shortlist.getByRole('button', { name: 'Planning board', exact: true })
+  const listView = shortlist.getByRole('button', { name: 'List view', exact: true })
+  const board = shortlist.getByRole('region', { name: 'Local planning board', exact: true })
+  const todo = board.getByRole('region', { name: 'To do', exact: true })
+  const doing = board.getByRole('region', { name: 'In progress', exact: true })
+  const done = board.getByRole('region', { name: 'Done', exact: true })
+  const heading = shortlist.getByRole('heading', { name: 'Shortlist', exact: true })
+  const boardHeading = board.getByRole('heading', { name: 'Local planning board', exact: true })
+  const issueStage = (lane: Locator) =>
+    lane.getByRole('combobox', {
+      name: 'Local stage for Issue fixture-org/example#1',
+      exact: true,
+    })
+  const pullStage = (lane: Locator) =>
+    lane.getByRole('combobox', {
+      name: 'Local stage for Pull request fixture-org/example#2',
+      exact: true,
+    })
+  await boardView.press('Enter')
+  await expect(boardView).toHaveAttribute('aria-pressed', 'true')
+  await expect(board).toBeVisible()
+  await expect(issueStage(todo)).toHaveValue('todo')
+  await expect(pullStage(todo)).toHaveValue('todo')
+  await expect(doing.getByText('fixture-org/example#1', { exact: true })).toHaveCount(0)
+  await expect(done.getByText('fixture-org/example#2', { exact: true })).toHaveCount(0)
+  await issueStage(todo).selectOption('doing')
+  await expect(issueStage(doing)).toHaveValue('doing')
+  await expect(doing.getByText('fixture-org/example#1', { exact: true })).toBeVisible()
+  await expect(todo.getByText('fixture-org/example#1', { exact: true })).toHaveCount(0)
+  await expect(boardHeading).toBeFocused()
+  await pullStage(todo).selectOption('done')
+  await expect(pullStage(done)).toHaveValue('done')
+  await expect(done.getByText('fixture-org/example#2', { exact: true })).toBeVisible()
+  await expect(todo.getByText('fixture-org/example#2', { exact: true })).toHaveCount(0)
+  await expect(boardHeading).toBeFocused()
+  await expect(doing.getByText('Issue · State when added: Open', { exact: true })).toBeVisible()
+  await expect(
+    done.getByText('Pull request · State when added: Open', { exact: true }),
+  ).toBeVisible()
+  await expect(shortlist.getByText('2 / 10 selected')).toBeVisible()
+  expect(await probeGitHub()).toEqual({ prompts: 2, gets: 4 })
+  await listView.click()
+  await expect(listView).toHaveAttribute('aria-pressed', 'true')
+  await expect(board).toHaveCount(0)
+  await expect(shortlist.getByText('fixture-org/example#1', { exact: true })).toBeVisible()
+  await expect(shortlist.getByText('fixture-org/example#2', { exact: true })).toBeVisible()
+  await expect(shortlist.getByText('Issue · State when added: Open', { exact: true })).toBeVisible()
+  await expect(
+    shortlist.getByText('Pull request · State when added: Open', { exact: true }),
+  ).toBeVisible()
+  await boardView.click()
+  await expect(issueStage(doing)).toHaveValue('doing')
+  await expect(pullStage(done)).toHaveValue('done')
+  expect(await probeGitHub()).toEqual({ prompts: 2, gets: 4 })
   // Packaged Windows is still not an approved Git executable/ACL boundary.
   await tools.getByRole('button', { name: 'Worktrees' }).click()
   await expect(page.getByTestId('worktree-unavailable')).toBeVisible()
   await tools.getByRole('button', { name: 'GitHub', exact: true }).click()
   await expect(shortlist.getByText('fixture-org/example#1')).toBeVisible()
   await expect(shortlist.getByText('fixture-org/example#2')).toBeVisible()
+  await expect(issueStage(doing)).toHaveValue('doing')
+  await expect(pullStage(done)).toHaveValue('done')
+  await listView.click()
+  await shortlist
+    .getByRole('button', {
+      name: 'Remove Issue fixture-org/example#1 from shortlist',
+      exact: true,
+    })
+    .press('Enter')
+  await expect(heading).toBeFocused()
+  await expect(shortlist.getByText('fixture-org/example#1', { exact: true })).toHaveCount(0)
+  await expect(shortlist.getByText('fixture-org/example#2', { exact: true })).toBeVisible()
+  await expect(shortlist.getByText('1 / 10 selected')).toBeVisible()
+  expect(await probeGitHub()).toEqual({ prompts: 2, gets: 4 })
   await shortlist.getByRole('button', { name: 'Clear shortlist' }).click()
   await expect(shortlist.getByText('0 / 10 selected')).toBeVisible()
   expect(await probeGitHub()).toEqual({ prompts: 2, gets: 4 })
