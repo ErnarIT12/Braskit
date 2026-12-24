@@ -1,11 +1,11 @@
 import type {
   GitHubBridge,
+  GitHubItem,
   GitHubFilter,
   GitHubList,
   GitHubPage,
   GitHubReadResult,
 } from '@braskit/contracts'
-import { Button } from '@braskit/ui'
 import { definePanel, type PanelHostApi, type PanelWindowLocation } from '@braskit/workbench'
 import { GitPullRequestIcon } from 'lucide-react'
 import {
@@ -23,13 +23,12 @@ import { z } from 'zod'
 import { ProjectSwitchContext } from '../../project-switch/use-project-switch.ts'
 import { useBridge, useConnection, useSession, useWorkbenchProject } from '../../providers.tsx'
 import { Shortlist } from './GitHubShortlist.tsx'
-import {
-  createGitHubShortlist,
-  isShortlisted,
-  SHORTLIST_LIMIT,
-  type Query,
-  type View,
-} from './shortlist.ts'
+import { createGitHubShortlist, type Query, type View } from './shortlist.ts'
+import { useGitHubChecks } from './use-github-checks.ts'
+import { GitHubResultRows } from './GitHubResultRows.tsx'
+import { GitHubChecksView } from './GitHubChecksView.tsx'
+import { GitHubQueryForm } from './GitHubQueryForm.tsx'
+import { GitHubPageNavigation, GitHubPageStatus } from './GitHubPageFeedback.tsx'
 type Attempt = { owner: object; requestId: string }
 function GitHubPanel({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
@@ -102,6 +101,11 @@ function GitHubBrowser(props: {
   const [list, setList] = useState<GitHubList>('issues')
   const [filter, setFilter] = useState<GitHubFilter>('open')
   const [view, setView] = useState<View | null>(null)
+  const pageRef = useRef<View | null>(null),
+    resultsRef = useRef<HTMLUListElement | null>(null)
+  const checks = useGitHubChecks(bridge, scope)
+  const retireChecks = checks.retire
+  const windowActive = useRef(true)
   // Old event handlers can run while React is batching a new query or dock/connection change.
   // Each invalidation synchronously retires their authority, even if other state stays the same.
   const leaseGeneration = useRef(0)
@@ -123,10 +127,26 @@ function GitHubBrowser(props: {
   const repositoryInput = useRef<HTMLInputElement>(null)
   const current = view?.owner === scope ? view : null
   const loading = current !== null && current.result === null
+  const retirePage = useCallback(
+    (cancel: boolean) => {
+      retireChecks(true)
+      const old = pageRef.current
+      pageRef.current = null
+      if (
+        cancel &&
+        old?.pageRequestId &&
+        old.result?.kind === 'ready' &&
+        old.result.items.some((item) => item.checksAvailable)
+      )
+        void bridge.cancel(old.pageRequestId).catch(() => {})
+    },
+    [bridge, retireChecks],
+  )
   const forget = useCallback(
     (clearPermission = false) => {
       if (!shortlist.isActive()) return
       renewLease()
+      retirePage(!clearPermission)
       const attempt = active.current
       active.current = null
       shortlist.invalidate(clearPermission)
@@ -138,7 +158,7 @@ function GitHubBrowser(props: {
       }
       setView(null)
     },
-    [bridge, shortlist, renewLease],
+    [bridge, shortlist, renewLease, retirePage],
   )
   useLayoutEffect(() => {
     shortlist.activate()
@@ -146,6 +166,7 @@ function GitHubBrowser(props: {
     setView(null)
     return () => {
       liveLease.current = null
+      pageRef.current = null
       shortlist.deactivate()
       if (active.current?.owner === scope) active.current = null
       if (approvalRequested.current) {
@@ -175,26 +196,44 @@ function GitHubBrowser(props: {
     const update = (visible: boolean) => {
       if (!live) return
       renewLease()
+      retireChecks()
       setPanelVisible(visible)
     }
     const pageUpdate = (event: Event) => {
       if (!live) return
       renewLease()
+      retireChecks()
       setPageVisible(event.type !== 'pagehide' && document.visibilityState === 'visible')
+    }
+    const blur = () => {
+      if (!live) return
+      windowActive.current = false
+      renewLease()
+      retireChecks()
+    }
+    const focus = () => {
+      if (!live) return
+      windowActive.current = true
+      renewLease()
+      retireChecks()
     }
     const dispose = props.visibility?.onChange(update)
     setPanelVisible(props.visibility?.isVisible() === true)
     document.addEventListener('visibilitychange', pageUpdate)
     window.addEventListener('pagehide', pageUpdate)
     window.addEventListener('pageshow', pageUpdate)
+    window.addEventListener('blur', blur)
+    window.addEventListener('focus', focus)
     return () => {
       live = false
       dispose?.()
       document.removeEventListener('visibilitychange', pageUpdate)
       window.removeEventListener('pagehide', pageUpdate)
       window.removeEventListener('pageshow', pageUpdate)
+      window.removeEventListener('blur', blur)
+      window.removeEventListener('focus', focus)
     }
-  }, [props.visibility, renewLease])
+  }, [props.visibility, renewLease, retireChecks])
   function isLiveRender() {
     const live = () => liveLease.current === lease && lease.owner === scope && shortlist.isActive()
     return live() && isCurrent() && live()
@@ -237,7 +276,7 @@ function GitHubBrowser(props: {
   }
 
   async function load(page: GitHubPage) {
-    if (!browser.current || active.current || !isLiveRender()) return
+    if (!browser.current || active.current || checks.busyNow() || !isLiveRender()) return
     const owner = browser.current
     const name = repository.trim()
     if (!name) return
@@ -261,6 +300,7 @@ function GitHubBrowser(props: {
     const requestId = crypto.randomUUID()
     const attempt = { owner: scope, requestId }
     renewLease()
+    retirePage(true)
     if (!shortlist.begin(attempt, query)) return
     active.current = attempt
     approvalRequested.current = true
@@ -271,9 +311,12 @@ function GitHubBrowser(props: {
         forget(true)
         setView({ owner: scope, query, result: { kind: 'needsMain' } })
       } else {
-        const next = { owner: scope, query, result }
+        const next = { owner: scope, query, result, pageRequestId: attempt.requestId }
         renewLease()
-        if (shortlist.complete(attempt, next)) setView(next)
+        if (shortlist.complete(attempt, next)) {
+          pageRef.current = next
+          setView(next)
+        }
       }
     }
     try {
@@ -288,6 +331,58 @@ function GitHubBrowser(props: {
     }
   }
 
+  function checkHead(page: View, item: GitHubItem, source: HTMLButtonElement) {
+    const listRoot = resultsRef.current,
+      row = source.closest('[data-pr-number]')
+    const exact = () =>
+      listRoot !== null &&
+      row !== null &&
+      resultsRef.current === listRoot &&
+      pageRef.current === page &&
+      page.owner === scope &&
+      page.result?.kind === 'ready' &&
+      page.result.items.includes(item) &&
+      page.query.list === 'pulls' &&
+      item.state === 'open' &&
+      item.checksAvailable === true &&
+      typeof page.pageRequestId === 'string' &&
+      liveLease.current === lease &&
+      lease.owner === scope &&
+      shortlist.isActive() &&
+      listRoot.isConnected &&
+      source.isConnected &&
+      !source.closest('[hidden]') &&
+      source.ownerDocument === window.document &&
+      listRoot.ownerDocument === window.document &&
+      listRoot.contains(row) &&
+      row.contains(source) &&
+      source.closest('[data-pr-number]') === row &&
+      row.getAttribute('data-pr-number') === String(item.number) &&
+      !active.current
+    const permitted = () => {
+      try {
+        return (
+          exact() &&
+          windowActive.current &&
+          panelVisible &&
+          pageVisible &&
+          document.visibilityState === 'visible' &&
+          props.visibility?.isVisible() === true &&
+          location.isPoppedOut() === false &&
+          isCurrent() &&
+          props.permitsPlanning() &&
+          exact()
+        )
+      } catch {
+        return false
+      }
+    }
+    void checks.start(page, item, source, permitted, () => {
+      if (pageRef.current !== page) return
+      forget(true)
+      setView({ owner: scope, query: page.query, result: { kind: 'notPublic' } })
+    })
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (canEditQuery(event.currentTarget)) void load(current?.query.page ?? 1)
@@ -295,168 +390,73 @@ function GitHubBrowser(props: {
 
   const result = current?.result
   const page = current?.query.page ?? 1
-  const previous = page === 3 ? 2 : page === 2 ? 1 : null
-  const next = page === 1 ? 2 : page === 2 ? 3 : null
-  const canNext = result?.kind === 'ready' && result.hasNext && next !== null
+  const canNext = result?.kind === 'ready' && result.hasNext && page < 3
 
   if (poppedOut) return <p role="status">{t('panel.github.error.needsMain')}</p>
 
   return (
     <div className="space-y-3">
       <p className="text-muted">{t('panel.github.hint')}</p>
-      <form ref={browser} onSubmit={submit} className="space-y-2">
-        <label className="grid gap-1">
-          <span>{t('panel.github.repository')}</span>
-          <input
-            ref={repositoryInput}
-            className="w-full min-w-0 rounded-(--bk-radius) border border-border bg-surface p-2"
-            type="text"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            maxLength={140}
-            placeholder="owner/repo"
-            value={repository}
-            onChange={(event) => {
-              if (!canEditQuery(event.currentTarget)) return
-              const value = event.currentTarget.value
-              forget(true)
-              setRepository(value)
-            }}
-          />
-        </label>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="grid min-w-0 gap-1">
-            <span>{t('panel.github.list')}</span>
-            <select
-              className="w-full rounded-(--bk-radius) border border-border bg-surface p-1"
-              value={list}
-              onChange={(event) => {
-                if (!canEditQuery(event.currentTarget)) return
-                const value = event.currentTarget.value
-                forget()
-                setList(value === 'pulls' ? 'pulls' : 'issues')
-              }}
-            >
-              <option value="issues">{t('panel.github.issues')}</option>
-              <option value="pulls">{t('panel.github.pulls')}</option>
-            </select>
-          </label>
-          <label className="grid min-w-0 gap-1">
-            <span>{t('panel.github.filter')}</span>
-            <select
-              className="w-full rounded-(--bk-radius) border border-border bg-surface p-1"
-              value={filter}
-              onChange={(event) => {
-                if (!canEditQuery(event.currentTarget)) return
-                const value = event.currentTarget.value
-                forget()
-                setFilter(value === 'closed' || value === 'all' ? value : 'open')
-              }}
-            >
-              <option value="open">{t('panel.github.state.open')}</option>
-              <option value="closed">{t('panel.github.state.closed')}</option>
-              <option value="all">{t('panel.github.all')}</option>
-            </select>
-          </label>
-          <Button
-            type="submit"
-            variant="secondary"
-            disabled={!repository.trim()}
-            aria-disabled={loading}
-            className="aria-disabled:opacity-50"
-          >
-            {t(result?.kind === 'ready' ? 'panel.github.refresh' : 'panel.github.load')}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={!repository && !current}
-            onClick={(event) => {
-              if (!canEditQuery(event.currentTarget)) return
-              forget(true)
-              setRepository('')
-              setList('issues')
-              setFilter('open')
-              repositoryInput.current?.focus()
-            }}
-          >
-            {t('panel.github.clear')}
-          </Button>
-        </div>
-      </form>
-      <p role="status" className="text-muted">
-        {loading
-          ? t('panel.github.loading')
-          : !result
-            ? t('panel.github.start')
-            : result.kind !== 'ready'
-              ? t(`panel.github.error.${result.kind}`)
-              : result.items.length === 0
-                ? t(`panel.github.empty.${list}`)
-                : t('panel.github.page', { page })}
-      </p>
+      <GitHubQueryForm
+        formRef={browser}
+        repositoryInput={repositoryInput}
+        repository={repository}
+        list={list}
+        filter={filter}
+        busy={loading || checks.busy}
+        hasPage={current !== null}
+        ready={result?.kind === 'ready'}
+        submit={submit}
+        canEditQuery={canEditQuery}
+        forget={forget}
+        setRepository={setRepository}
+        setList={setList}
+        setFilter={setFilter}
+      />
+
+      <GitHubPageStatus loading={loading} result={result} list={list} page={page} />
       {current && result?.kind === 'ready' && result.items.length > 0 && (
-        <ul aria-label={t(`panel.github.${list}`)} className="divide-y divide-border">
-          {result.items.map((item) => {
-            const pinned = isShortlisted(selected, current.query, item)
-            const kind = t(`panel.github.shortlist.kind.${current.query.list}`)
-            return (
-              <li key={item.number} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
-                <span className="font-mono text-muted">#{item.number}</span>
-                <span className="min-w-0 flex-1" dir="auto">
-                  {item.title}
-                </span>
-                <span className="text-muted">{t(`panel.github.state.${item.state}`)}</span>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={pinned || selected.length >= SHORTLIST_LIMIT}
-                  aria-label={t(
-                    pinned ? 'panel.github.shortlist.addedItem' : 'panel.github.shortlist.addItem',
-                    { kind, number: item.number },
-                  )}
-                  onClick={(event) => {
-                    if (canUseMainControl(event.currentTarget)) shortlist.add(current, item)
-                  }}
-                >
-                  {t(pinned ? 'panel.github.shortlist.added' : 'panel.github.shortlist.add')}
-                </Button>
-              </li>
-            )
-          })}
-        </ul>
+        <GitHubResultRows
+          page={current}
+          selected={selected}
+          root={resultsRef}
+          gesture={lease.generation}
+          showChecks={'readChecks' in bridge}
+          checksDisabled={
+            checks.busy ||
+            loading ||
+            !panelVisible ||
+            !pageVisible ||
+            !windowActive.current ||
+            !props.permitsPlanning() ||
+            !checks.canInspect(current)
+          }
+          add={(item, source) => {
+            if (canUseMainControl(source)) shortlist.add(current, item)
+          }}
+          check={(item, source) => checkHead(current, item, source)}
+        />
+      )}
+      {current && checks.view?.ticket.page === current && (
+        <GitHubChecksView
+          view={checks.view}
+          close={() => {
+            if (checks.view) checks.close(checks.view)
+          }}
+        />
       )}
       {result?.kind === 'ready' && result.capped && (
         <p className="text-muted">{t('panel.github.cap')}</p>
       )}
       {current && (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            aria-disabled={loading || previous === null}
-            className="aria-disabled:opacity-50"
-            onClick={(event) => {
-              if (!loading && previous && canUseMainControl(event.currentTarget))
-                void load(previous)
-            }}
-          >
-            {t('panel.github.previous')}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            aria-disabled={!canNext}
-            className="aria-disabled:opacity-50"
-            onClick={(event) => {
-              if (canNext && next && canUseMainControl(event.currentTarget)) void load(next)
-            }}
-          >
-            {t('panel.github.next')}
-          </Button>
-        </div>
+        <GitHubPageNavigation
+          page={page}
+          canNext={canNext}
+          busy={loading || checks.busy}
+          select={(nextPage, source) => {
+            if (canUseMainControl(source)) void load(nextPage)
+          }}
+        />
       )}
       <Shortlist
         entries={selected}
@@ -464,11 +464,13 @@ function GitHubBrowser(props: {
         canPlan={panelVisible && pageVisible && props.permitsPlanning()}
         reviewSource={{
           location,
-          idle: !loading && !active.current,
+          idle: !loading && !active.current && !checks.busyNow(),
           permits: (origin, item, source, permitsMode) =>
             !active.current &&
+            !checks.busyNow() &&
             canPlanControl(source, permitsMode) &&
             !active.current &&
+            !checks.busyNow() &&
             shortlist.snapshot() === origin &&
             origin.includes(item),
         }}
