@@ -22,6 +22,11 @@ export function packagedServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     'BRASKIT_REVIEW_API_KEY',
     'BRASKIT_REVIEW_MODEL',
   ])
+  if (env.BRASKIT_DRAFT_CODING_ENABLE === '1') {
+    allowed.add('BRASKIT_DRAFT_CODING_ENABLE')
+    allowed.add('BRASKIT_DRAFT_CODING_API_KEY')
+    allowed.add('BRASKIT_DRAFT_CODING_MODEL')
+  }
   return {
     ...Object.fromEntries(Object.entries(env).filter(([key]) => allowed.has(key.toUpperCase()))),
     // Use ws's own implementations, not optional addons resolved from parent directories.

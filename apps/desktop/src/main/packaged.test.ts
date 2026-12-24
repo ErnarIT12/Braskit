@@ -34,3 +34,20 @@ test('packaged server ignores startup overrides and does not inherit the executa
     WS_NO_UTF_8_VALIDATE: '1',
   })
 })
+
+test('Draft Coding configuration is separate and only forwarded with explicit opt-in', () => {
+  const config = {
+    BRASKIT_DRAFT_CODING_ENABLE: '0',
+    BRASKIT_DRAFT_CODING_API_KEY: 'test-value',
+    BRASKIT_DRAFT_CODING_MODEL: 'test-model',
+    OPENAI_API_KEY: 'ambient',
+  }
+  expect(packagedServerEnv(config)).toEqual({ WS_NO_BUFFER_UTIL: '1', WS_NO_UTF_8_VALIDATE: '1' })
+  expect(packagedServerEnv({ ...config, BRASKIT_DRAFT_CODING_ENABLE: '1' })).toEqual({
+    BRASKIT_DRAFT_CODING_ENABLE: '1',
+    BRASKIT_DRAFT_CODING_API_KEY: 'test-value',
+    BRASKIT_DRAFT_CODING_MODEL: 'test-model',
+    WS_NO_BUFFER_UTIL: '1',
+    WS_NO_UTF_8_VALIDATE: '1',
+  })
+})
