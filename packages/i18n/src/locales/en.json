@@ -167,6 +167,15 @@
       "openButton": "Open transcript"
     },
     "localFile": {
+      "replacement": {
+        "choose": "Choose replacement target",
+        "cancel": "Cancel replacement target",
+        "armed": "Replacement target selected. Choose text from the latest eligible saved Review reply to preview a local replacement.",
+        "undo": "Undo proposed replacement",
+        "applied": "Proposed replacement applied to the local draft only.",
+        "unavailable": "Select nonempty text in the current draft to choose a replacement target.",
+        "undone": "Proposed replacement undone."
+      },
       "title": "Local file",
       "disclosure": "Open up to 6 text files from this device (128 KiB total). No autosave or automatic agent access. Download a copy to keep a draft. Closing this panel, moving it to another window, switching workspaces, or reconnecting clears the open drafts.",
       "choose": "Choose local text files",
@@ -390,6 +399,22 @@
       "openSettings": "Settings"
     },
     "agent": {
+      "replacement": {
+        "select": "Select reply text",
+        "selection": "Reply text (read-only)",
+        "preview": "Preview local replacement",
+        "title": "Replace selected local draft text?",
+        "disclosure": "Untrusted reply text. Only the exact selected reply text replaces the selected text in the open local draft. Inserted line breaks use LF; untouched raw draft text is preserved. This changes an in-memory draft only; nothing is written to disk, executed, or sent to an agent.",
+        "target": "Draft: {{name}}",
+        "old": "Selected draft text ({{count}} UTF-16 units)",
+        "next": "Selected reply text ({{count}} UTF-16 units)",
+        "apply": "Apply to local draft",
+        "unavailable": "No eligible local draft selection. Keep Review and Local file visible side by side in the same project, select draft text, and try again.",
+        "uncertain": "The replacement could not be verified. Inspect Local file before trying again; nothing is retried automatically.",
+        "applied": "Replacement applied to local draft.",
+        "close": "Close reply text",
+        "escaped": "Show escaped text (line breaks and tabs)"
+      },
       "title": "Agent",
       "open": "Open agent",
       "provider": "OpenAI Review",
