@@ -1,13 +1,19 @@
 import type { ClientSession, ConnectionState } from '@braskit/client-core'
-import { createI18n } from '@braskit/i18n'
-import { resolveKeybindings, type KeybindingOverride } from '@braskit/workbench'
+import { getReviewAvailability } from '@braskit/contracts'
+import { createI18n, resources } from '@braskit/i18n'
+import {
+  resolveKeybindings,
+  type KeybindingOverride,
+  type PanelWindowLocation,
+} from '@braskit/workbench'
 import { builtinCommands, builtinKeybindings } from '@braskit/workbench/react'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
-import { AppProviders } from '../providers.tsx'
+import { AppProviders, useReviewSending, WorkbenchProjectContext } from '../providers.tsx'
 import { addRequests } from './projects/add-request.ts'
+import { fakeProjectsSession, project } from './projects/fake-session.ts'
 import { welcomePanel } from './welcome.tsx'
 
 // The context that the workbench gives its panels; the panel only reads it.
@@ -104,4 +110,189 @@ test('the sketch button opens the drawing board', async () => {
   const { openPanel } = setup()
   await userEvent.click(screen.getByRole('button', { name: 'Open sketch board' }))
   expect(openPanel).toHaveBeenCalledExactlyOnceWith('sketch')
+})
+
+const alpha = '00000000-0000-4000-8000-000000000001'
+const beta = '00000000-0000-4000-8000-000000000002'
+const docked: PanelWindowLocation = { isPoppedOut: () => false, onChange: () => () => {} }
+
+function PauseFixture() {
+  const { control } = useReviewSending()
+  return <button onClick={() => control.setPaused(true)}>Pause fixture</button>
+}
+
+function scopedSetup(
+  options: {
+    configured?: boolean
+    ready?: boolean
+    language?: 'en' | 'ru'
+    location?: PanelWindowLocation
+  } = {},
+) {
+  const openPanel = vi.fn()
+  workbench.current = {
+    api: { openPanel },
+    navigationReady: options.ready ?? true,
+    platform: 'windows',
+    commands: builtinCommands,
+    keybindings: resolveKeybindings(builtinKeybindings, [], 'windows'),
+  }
+  const f = fakeProjectsSession([
+    project(alpha, 'Alpha workspace', {
+      inspection: { status: 'ok', isGitRepo: true, inspectedAt: null },
+    }),
+    project(beta, 'Beta workspace'),
+  ])
+  const call = vi.fn(async (_method: unknown, _input: unknown) => ({
+    configured: options.configured ?? true,
+  }))
+  Object.assign(f.session, { rpc: { call } })
+  const i18n = createI18n(options.language ?? 'en')
+  const Panel = welcomePanel.component
+  function tree(scope: string | null) {
+    return (
+      <AppProviders i18n={i18n} session={f.session}>
+        <WorkbenchProjectContext value={scope}>
+          <Panel
+            params={{}}
+            panelId="welcome"
+            api={{
+              setTitle() {},
+              close() {},
+              updateParams() {},
+              windowLocation: options.location ?? docked,
+            }}
+          />
+          <PauseFixture />
+        </WorkbenchProjectContext>
+      </AppProviders>
+    )
+  }
+  const view = render(tree(alpha))
+  return { ...f, openPanel, call, select: (scope: string | null) => view.rerender(tree(scope)) }
+}
+
+test('a scoped Welcome links existing tools without opening files or submitting a review', async () => {
+  const h = scopedSetup()
+  expect(screen.getByRole('heading', { level: 1, name: 'Alpha workspace' })).toBeTruthy()
+  expect(screen.getByText('Last folder check: Ready')).toBeTruthy()
+  expect(screen.getByText('Git repository detected at last check.')).toBeTruthy()
+  expect(screen.queryByText(/C:\\work/)).toBeNull()
+  await screen.findByText('Server configuration present. Provider access is not verified here.')
+  const home = within(screen.getByRole('region', { name: 'Project workspace' }))
+  for (const label of [
+    'Projects',
+    'Local file',
+    'Open agent',
+    'Review worktrees',
+    'Open sketch board',
+    'Open connection settings',
+  ])
+    await userEvent.click(home.getByRole('button', { name: label }))
+  expect(h.openPanel.mock.calls).toEqual([
+    ['projects'],
+    ['local-file'],
+    ['agent'],
+    ['worktrees'],
+    ['sketch'],
+    ['settings'],
+  ])
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.call).toHaveBeenCalledExactlyOnceWith(getReviewAvailability, {})
+})
+
+test('only the current inspected registration is shown and stale rows are never reported as ready', async () => {
+  const h = scopedSetup()
+  await screen.findByText('Server configuration present. Provider access is not verified here.')
+  h.select(beta)
+  expect(screen.getByRole('heading', { level: 1, name: 'Beta workspace' })).toBeTruthy()
+  expect(screen.queryByText('Alpha workspace')).toBeNull()
+  expect(screen.getByText('No Git repository detected at last check.')).toBeTruthy()
+  act(() =>
+    h.confirm({
+      upsert: [
+        project(beta, 'Beta workspace', {
+          inspection: { status: 'missing', isGitRepo: true, inspectedAt: null },
+        }),
+      ],
+    }),
+  )
+  expect(screen.getByText('Last folder check: Folder not found')).toBeTruthy()
+  expect(screen.queryByText('Git repository detected at last check.')).toBeNull()
+  expect(
+    screen.getByText('Review requires a registered project with a successful folder check.'),
+  ).toBeTruthy()
+  act(() => h.store.setState({ status: 'stale' }))
+  expect(screen.getByText('Last folder check: Current registration unavailable')).toBeTruthy()
+  expect(screen.queryByText('Beta workspace')).toBeNull()
+  act(() => h.store.setState({ status: 'loading' }))
+  expect(screen.getByText('Last folder check: Loading projects…')).toBeTruthy()
+  act(() => {
+    h.store.setState({ status: 'ready' })
+    h.confirm({ remove: [beta] })
+  })
+  expect(screen.getByText('Last folder check: Current registration unavailable')).toBeTruthy()
+  h.select(null)
+  expect(screen.getByRole('heading', { level: 1, name: 'Braskit' })).toBeTruthy()
+  expect(screen.queryByRole('region', { name: 'Project workspace' })).toBeNull()
+})
+
+test('Review readiness is informational, distinguishes permissions, pause and connection', async () => {
+  const h = scopedSetup({ configured: false })
+  await screen.findByText('Not configured on this server')
+  const current = h.connection.getState()
+  if (current.status !== 'open') throw Error('Expected open fixture')
+  act(() =>
+    h.connection.setState({ ...current, session: { ...current.session, scopes: ['read'] } }, true),
+  )
+  expect(
+    screen.getByText('Read-only connection. New Review submissions are unavailable.'),
+  ).toBeTruthy()
+  act(() =>
+    h.connection.setState({ ...current, session: { ...current.session, scopes: ['write'] } }, true),
+  )
+  expect(screen.getByText('Review requires permission to read this project.')).toBeTruthy()
+  expect(screen.queryByText('Alpha workspace')).toBeNull()
+  act(() =>
+    h.connection.setState(
+      { status: 'reconnecting', attempt: 1, retryAt: 1, reason: 'fixture' },
+      true,
+    ),
+  )
+  expect(
+    screen.getByText('Review is unavailable while the local server is disconnected.'),
+  ).toBeTruthy()
+  expect(screen.queryByText('Alpha workspace')).toBeNull()
+  act(() => h.connection.setState(current, true))
+  await waitFor(() => expect(screen.getByText('Not configured on this server')).toBeTruthy())
+  await userEvent.click(screen.getByRole('button', { name: 'Pause fixture' }))
+  expect(screen.getByText(/Review sending is paused in this window/)).toBeTruthy()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('detached Home does not promise Review submission and navigation waits for layout restore', async () => {
+  const h = scopedSetup({
+    ready: false,
+    location: { isPoppedOut: () => true, onChange: () => () => {} },
+  })
+  expect(
+    screen.getByText('Open this panel in the main workbench window to send a review.'),
+  ).toBeTruthy()
+  const home = within(screen.getByRole('region', { name: 'Project workspace' }))
+  const buttons = home.getAllByRole('button')
+  for (const button of buttons) {
+    expect(button).toHaveProperty('disabled', true)
+    await userEvent.click(button)
+  }
+  expect(h.openPanel).not.toHaveBeenCalled()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('Project Home labels are translated to Russian', async () => {
+  scopedSetup({ language: 'ru' })
+  const { projectHome } = resources.ru.translation.panel
+  const home = within(screen.getByRole('region', { name: projectHome.title }))
+  expect(home.getByRole('heading', { name: projectHome.editTitle })).toBeTruthy()
+  expect(home.getByRole('button', { name: projectHome.openConnections })).toBeTruthy()
+  await home.findByText(projectHome.configured)
 })
