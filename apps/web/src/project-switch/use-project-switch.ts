@@ -29,12 +29,17 @@ type RowRoute = {
 export const ProjectSwitchContext = createContext<RowRoute | null>(null)
 
 function sourceLive(origin: Origin) {
-  return (
-    origin.source.isConnected &&
-    origin.source.ownerDocument === window.document &&
-    (!origin.location || origin.location.isPoppedOut() === false) &&
-    origin.permits()
-  )
+  const mounted = () => origin.source.isConnected && origin.source.ownerDocument === window.document
+  try {
+    return (
+      mounted() &&
+      (!origin.location || origin.location.isPoppedOut() === false) &&
+      origin.permits() &&
+      mounted()
+    )
+  } catch {
+    return false
+  }
 }
 
 /** One main-shell controller owns both entry points and the sole discard confirmation. */
@@ -59,19 +64,47 @@ export function useProjectSwitchController({
   const live = useRef<object | null>(null)
   const committed = useRef(false)
 
-  const close = useCallback(() => {
-    const old = held.current
-    held.current = null
-    old?.dispose?.()
-    setPending(null)
+  // Source/host callbacks can reenter this controller. Retirements may run inside
+  // a transition, but a second request or confirmation cannot steal its slot.
+  const transition = useRef<object | null>(null)
+  const enter = useCallback(() => {
+    const previous = transition.current
+    const token = previous ?? {}
+    if (!previous) transition.current = token
+    return {
+      token,
+      release() {
+        if (!previous && transition.current === token) transition.current = null
+      },
+    }
   }, [])
+
+  const close = useCallback(() => {
+    const lease = enter()
+    try {
+      const old = held.current
+      held.current = null
+      setPending(null)
+      old?.dispose?.()
+      return true
+    } catch {
+      return false
+    } finally {
+      lease.release()
+    }
+  }, [enter])
 
   const cancelFrom = useCallback(
     (root: HTMLElement) => {
-      const attempt = held.current
-      if (attempt && root.contains(attempt.origin.source)) close()
+      const lease = enter()
+      try {
+        const attempt = held.current
+        if (attempt && root.contains(attempt.origin.source) && held.current === attempt) close()
+      } finally {
+        lease.release()
+      }
     },
-    [close],
+    [close, enter],
   )
 
   useLayoutEffect(() => {
@@ -85,13 +118,20 @@ export function useProjectSwitchController({
       const next = {}
       live.current = next
       setRevision(next)
-      const attempt = held.current
-      if (
-        attempt &&
-        (!valid(attempt.ticket, markers, value, store.getState(), client.connection.getState()) ||
-          !sourceLive(attempt.origin))
-      )
-        close()
+      const lease = enter()
+      try {
+        const attempt = held.current
+        if (
+          attempt &&
+          (!valid(attempt.ticket, markers, value, store.getState(), client.connection.getState()) ||
+            !sourceLive(attempt.origin)) &&
+          held.current === attempt &&
+          live.current === next
+        )
+          close()
+      } finally {
+        lease.release()
+      }
     }
     const offRows = store.subscribe(check)
     const offLink = client.connection.subscribe(check)
@@ -101,11 +141,16 @@ export function useProjectSwitchController({
       live.current = null
       const old = held.current
       held.current = null
-      old?.dispose?.()
-      offRows()
-      offLink()
+      const lease = enter()
+      try {
+        old?.dispose?.()
+      } finally {
+        lease.release()
+        offRows()
+        offLink()
+      }
     }
-  }, [client, store, value, markers, close])
+  }, [client, store, value, markers, close, enter])
 
   const available =
     projects.status === 'ready' && link.status === 'open' && link.session.scopes.includes('read')
@@ -117,71 +162,124 @@ export function useProjectSwitchController({
   }
 
   function request(to: string, origin: Origin, expected?: Project) {
-    if (
-      !available ||
-      committed.current ||
-      live.current !== revision ||
-      to === value ||
-      held.current ||
-      (to && !ProjectId.safeParse(to).success) ||
-      !sourceLive(origin)
-    )
-      return
-    const rows = store.getState()
-    const connection = client.connection.getState()
-    if (rows !== projects || connection !== link || live.current !== revision) return
-    const source = registration(rows, value),
-      target = registration(rows, to)
-    if (!source || !target || (expected && target !== expected)) return
-    setChangedIn(null)
-    const draftRevision = markers.current()
-    if (!draftRevision) {
-      // The very same ownership and registration checks apply to a clean workbench.
-      commit(to)
-      return
+    if (transition.current) return
+    const lease = enter()
+    let installing: Attempt | null = null
+    const current = () =>
+      transition.current === lease.token && !committed.current && live.current === revision
+    const idle = () => current() && held.current === null
+    try {
+      if (
+        !available ||
+        !idle() ||
+        to === value ||
+        (to && !ProjectId.safeParse(to).success) ||
+        !sourceLive(origin) ||
+        !idle()
+      )
+        return
+      const rows = store.getState(),
+        connection = client.connection.getState()
+      if (rows !== projects || connection !== link || !idle()) return
+      const source = registration(rows, value),
+        target = registration(rows, to)
+      if (!source || !target || (expected && target !== expected) || !idle()) return
+      const exact = (attempt: Attempt | null) =>
+        current() &&
+        held.current === attempt &&
+        store.getState() === rows &&
+        client.connection.getState() === connection &&
+        registration(rows, value) === source &&
+        registration(rows, to) === target &&
+        sourceLive(origin) &&
+        current() &&
+        held.current === attempt
+      setChangedIn(null)
+      const draftRevision = markers.current()
+      if (!exact(null) || markers.current() !== draftRevision || !idle()) return
+      if (!draftRevision) {
+        commit(to)
+        return
+      }
+      const ticket: Ticket = {
+        markers,
+        revision: draftRevision,
+        connection,
+        from: value,
+        source,
+        to,
+        target,
+      }
+      if (!valid(ticket, markers, value, rows, connection) || !idle()) {
+        if (idle()) setChangedIn(markers)
+        return
+      }
+      const attempt: Attempt = { ticket, origin }
+      installing = attempt
+      held.current = attempt
+      const dispose = origin.location?.onChange(() => {
+        if (held.current === attempt) close()
+      })
+      if (held.current !== attempt) {
+        dispose?.()
+        return
+      }
+      if (dispose) attempt.dispose = dispose
+      if (
+        !exact(attempt) ||
+        markers.current() !== draftRevision ||
+        !current() ||
+        held.current !== attempt
+      ) {
+        if (held.current === attempt) close()
+        return
+      }
+      setPending(attempt)
+      installing = null
+    } catch {
+      if (installing && held.current === installing) close()
+    } finally {
+      lease.release()
     }
-    const ticket: Ticket = {
-      markers,
-      revision: draftRevision,
-      connection,
-      from: value,
-      source,
-      to,
-      target,
-    }
-    if (!valid(ticket, markers, value, rows, connection)) {
-      setChangedIn(markers)
-      return
-    }
-    const attempt: Attempt = { ticket, origin }
-    held.current = attempt
-    const dispose = origin.location?.onChange(() => {
-      if (held.current === attempt) close()
-    })
-    if (held.current !== attempt) {
-      dispose?.()
-      return
-    }
-    if (dispose) attempt.dispose = dispose
-    setPending(attempt)
   }
-
   function confirm(attempt: Attempt) {
-    if (held.current !== attempt) return
-    const { ticket, origin } = attempt
-    close()
-    if (
-      committed.current ||
-      !sourceLive(origin) ||
-      !valid(ticket, markers, value, store.getState(), client.connection.getState())
-    )
-      return
-    const latest = markers.current()
-    if (latest && latest !== ticket.revision) {
-      setChangedIn(markers)
-      return
+    if (transition.current || held.current !== attempt) return
+    const lease = enter()
+    const current = () =>
+      transition.current === lease.token &&
+      available &&
+      !committed.current &&
+      live.current === revision
+    const empty = () => current() && held.current === null
+    try {
+      if (!current() || held.current !== attempt) return
+      const { ticket, origin } = attempt
+      if (!close() || !empty() || !sourceLive(origin) || !empty()) return
+      const rows = store.getState(),
+        connection = client.connection.getState()
+      if (!valid(ticket, markers, value, rows, connection) || !empty()) return
+      const latest = markers.current()
+      if (latest && latest !== ticket.revision) {
+        setChangedIn(markers)
+        return
+      }
+      if (
+        store.getState() !== rows ||
+        client.connection.getState() !== connection ||
+        !sourceLive(origin) ||
+        !empty()
+      )
+        return
+      const final = markers.current()
+      if (final && final !== ticket.revision) {
+        setChangedIn(markers)
+        return
+      }
+      if (final !== latest || !empty()) return
+      commit(ticket.to)
+    } finally {
+      lease.release()
     }
-    commit(ticket.to)
   }
 
   const dialog = pending && valid(pending.ticket, markers, value, projects, link) ? pending : null
