@@ -10,6 +10,7 @@ import { definePanel, type PanelHostApi, type PanelWindowLocation } from '@brask
 import { GitPullRequestIcon } from 'lucide-react'
 import {
   useCallback,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -19,6 +20,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
+import { ProjectSwitchContext } from '../../project-switch/use-project-switch.ts'
 import { useBridge, useConnection, useSession, useWorkbenchProject } from '../../providers.tsx'
 import { Shortlist } from './GitHubShortlist.tsx'
 import {
@@ -38,9 +40,10 @@ function GitHubPanel({ api }: { api: PanelHostApi }) {
   const connection = useConnection()
   const client = useSession()
   const project = useWorkbenchProject()
+  const route = useContext(ProjectSwitchContext)
   const scope = useMemo(
     () => ({}),
-    [desktop, bridge, client, connection, project, api.windowLocation],
+    [desktop, bridge, client, connection, project, api.windowLocation, api.panelVisibility],
   )
   const watchConnection = useCallback(
     (invalidate: () => void) =>
@@ -72,6 +75,13 @@ function GitHubPanel({ api }: { api: PanelHostApi }) {
           bridge={bridge}
           scope={scope}
           location={api.windowLocation}
+          visibility={api.panelVisibility}
+          permitsPlanning={() =>
+            route !== null &&
+            route.client === client &&
+            route.value === (project ?? '') &&
+            route.permitsScope()
+          }
           isCurrent={() => client.connection.getState() === connection}
           watchConnection={watchConnection}
         />
@@ -84,6 +94,8 @@ function GitHubBrowser(props: {
   bridge: GitHubBridge
   scope: object
   location: PanelWindowLocation
+  visibility: PanelHostApi['panelVisibility']
+  permitsPlanning(): boolean
   isCurrent(): boolean
   watchConnection(invalidate: () => void): () => void
 }) {
@@ -95,16 +107,19 @@ function GitHubBrowser(props: {
   const [view, setView] = useState<View | null>(null)
   // Old event handlers can run while React is batching a new query or dock/connection change.
   // Each invalidation synchronously retires their authority, even if other state stays the same.
-  const [lease, setLease] = useState(() => ({ owner: scope }))
+  const leaseGeneration = useRef(0)
+  const [lease, setLease] = useState(() => ({ owner: scope, generation: 0 }))
   const liveLease = useRef<typeof lease | null>(null)
   const renewLease = useCallback(() => {
-    const next = { owner: scope }
+    const next = { owner: scope, generation: ++leaseGeneration.current }
     liveLease.current = next
     setLease(next)
   }, [scope])
   const shortlist = useMemo(() => createGitHubShortlist(scope), [scope])
   const selected = useSyncExternalStore(shortlist.subscribe, shortlist.snapshot)
   const [poppedOut, setPoppedOut] = useState(() => location.isPoppedOut())
+  const [panelVisible, setPanelVisible] = useState(() => props.visibility?.isVisible() === true)
+  const [pageVisible, setPageVisible] = useState(() => document.visibilityState === 'visible')
   const active = useRef<Attempt | null>(null)
   const approvalRequested = useRef(false)
   const browser = useRef<HTMLFormElement>(null)
@@ -162,10 +177,36 @@ function GitHubBrowser(props: {
     }
   }, [forget, location])
 
+  // Tab visibility changes retire movement gestures, but never extend/clear the shortlist's existing lifetime.
+  useLayoutEffect(() => {
+    let live = true
+    const update = (visible: boolean) => {
+      if (!live) return
+      renewLease()
+      setPanelVisible(visible)
+    }
+    const pageUpdate = (event: Event) => {
+      if (!live) return
+      renewLease()
+      setPageVisible(event.type !== 'pagehide' && document.visibilityState === 'visible')
+    }
+    const dispose = props.visibility?.onChange(update)
+    setPanelVisible(props.visibility?.isVisible() === true)
+    document.addEventListener('visibilitychange', pageUpdate)
+    window.addEventListener('pagehide', pageUpdate)
+    window.addEventListener('pageshow', pageUpdate)
+    return () => {
+      live = false
+      dispose?.()
+      document.removeEventListener('visibilitychange', pageUpdate)
+      window.removeEventListener('pagehide', pageUpdate)
+      window.removeEventListener('pageshow', pageUpdate)
+    }
+  }, [props.visibility, renewLease])
+
   function isLiveRender() {
-    return (
-      liveLease.current === lease && lease.owner === scope && shortlist.isActive() && isCurrent()
-    )
+    const live = () => liveLease.current === lease && lease.owner === scope && shortlist.isActive()
+    return live() && isCurrent() && live()
   }
 
   function canEditQuery(source: HTMLElement) {
@@ -179,7 +220,7 @@ function GitHubBrowser(props: {
     )
   }
 
-  function canUseMainControl(source: HTMLButtonElement) {
+  function canUseMainControl(source: HTMLElement) {
     const form = browser.current
     return (
       isLiveRender() &&
@@ -188,6 +229,22 @@ function GitHubBrowser(props: {
       source.ownerDocument === window.document &&
       form?.isConnected === true &&
       form.ownerDocument === window.document
+    )
+  }
+
+  function canPlanControl(source: HTMLElement, permitsMode: () => boolean) {
+    return (
+      panelVisible &&
+      pageVisible &&
+      props.visibility?.isVisible() === true &&
+      document.visibilityState === 'visible' &&
+      canUseMainControl(source) &&
+      props.permitsPlanning() &&
+      isLiveRender() &&
+      permitsMode() &&
+      !source.matches(':disabled') &&
+      source.isConnected &&
+      source.ownerDocument === window.document
     )
   }
 
@@ -415,8 +472,20 @@ function GitHubBrowser(props: {
       )}
       <Shortlist
         entries={selected}
-        remove={(item, source) => canUseMainControl(source) && shortlist.remove(item)}
-        clear={(source) => canUseMainControl(source) && shortlist.clear(selected)}
+        gestureKey={lease.generation}
+        canPlan={panelVisible && pageVisible && props.permitsPlanning()}
+        move={(origin, item, stage, source, permitsMode) =>
+          canPlanControl(source, permitsMode) && shortlist.move(origin, item, stage)
+        }
+        remove={(item, source, permit) =>
+          (permit
+            ? canPlanControl(source, permit) && shortlist.snapshot() === selected
+            : canUseMainControl(source)) && shortlist.remove(item)
+        }
+        clear={(source, permit) =>
+          (permit ? canPlanControl(source, permit) : canUseMainControl(source)) &&
+          shortlist.clear(selected)
+        }
       />
     </div>
   )

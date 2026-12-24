@@ -54,6 +54,7 @@ test('only exact returned rows from the current page can enter a bounded local s
       list: 'issues',
       title: 'Task 1',
       state: 'open',
+      stage: 'todo',
     },
   ])
   expect(model.add(view, outside)).toBe(false)
@@ -160,5 +161,49 @@ test('malformed identities or text never become selectable references', () => {
   ]) {
     expect(model.add(load([row]), row)).toBe(false)
   }
+  expect(model.snapshot()).toEqual([])
+})
+
+test('manual planning moves are exact local snapshot changes, never GitHub states or another task', () => {
+  const { model, load } = setup()
+  model.activate()
+  const issue = item(1)
+  const first = load([issue])
+  expect(model.add(first, issue)).toBe(true)
+  const pull = { ...item(1), state: 'closed' as const }
+  const second = load([pull], 'pulls')
+  expect(model.add(second, pull)).toBe(true)
+  const initial = model.snapshot()
+  const [a, b] = initial
+  if (!a || !b) throw Error('Expected two different tasks')
+  expect(initial.map((entry) => entry.stage)).toEqual(['todo', 'todo'])
+  const changed = vi.fn()
+  model.subscribe(changed)
+  expect(model.move(initial, a, 'todo')).toBe(false)
+  expect(model.move(initial, a, 'merged' as never)).toBe(false)
+  expect(model.move(initial, { ...a }, 'done')).toBe(false)
+  expect(model.move(initial, a, 'done')).toBe(true)
+  expect(model.move(initial, b, 'doing')).toBe(false)
+  const current = model.snapshot()
+  expect(current).not.toBe(initial)
+  expect(current[0]).toEqual({ ...a, stage: 'done' })
+  expect(current[1]).toBe(b)
+  expect(current[0]?.state).toBe('open')
+  expect(initial[0]?.stage).toBe('todo')
+  expect(Object.isFrozen(current)).toBe(true)
+  expect(Object.isFrozen(current[0])).toBe(true)
+  expect(model.move(current, a, 'doing')).toBe(false)
+  expect(model.move(current, b, 'doing')).toBe(true)
+  const planned = model.snapshot()
+  expect(planned[1]).toEqual({ ...b, stage: 'doing', state: 'closed' })
+  expect(model.move(planned, planned[0]!, 'todo')).toBe(true)
+  expect(changed).toHaveBeenCalledTimes(3)
+  const beforeClear = model.snapshot()
+  expect(model.clear(beforeClear)).toBe(true)
+  expect(model.move(beforeClear, beforeClear[0]!, 'doing')).toBe(false)
+  expect(model.add(second, pull)).toBe(true)
+  expect(model.snapshot()[0]?.stage).toBe('todo')
+  model.invalidate(true)
+  expect(model.move(beforeClear, beforeClear[1]!, 'done')).toBe(false)
   expect(model.snapshot()).toEqual([])
 })

@@ -9,7 +9,15 @@ export const SHORTLIST_LIMIT = 10
 
 export type Query = Omit<GitHubReadRequest, 'requestId'>
 export type View = Readonly<{ owner: object; query: Query; result: GitHubReadResult | null }>
-export type ShortlistedTask = Readonly<GitHubItem & { repository: string; list: GitHubList }>
+export const PLANNING_STAGES = ['todo', 'doing', 'done'] as const
+export type PlanningStage = (typeof PLANNING_STAGES)[number]
+export type ShortlistedTask = Readonly<
+  GitHubItem & { repository: string; list: GitHubList; stage: PlanningStage }
+>
+
+export function isPlanningStage(value: unknown): value is PlanningStage {
+  return value === 'todo' || value === 'doing' || value === 'done'
+}
 
 const empty: readonly ShortlistedTask[] = Object.freeze([])
 const OWNER = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i
@@ -145,8 +153,22 @@ export function createGitHubShortlist(owner: object) {
           number: item.number,
           title: item.title,
           state: item.state,
+          stage: 'todo',
         }),
       ])
+      return true
+    },
+    // Planning is local to this exact selected snapshot. Never alter the recorded GitHub state.
+    move(origin: readonly ShortlistedTask[], item: ShortlistedTask, stage: PlanningStage) {
+      if (
+        !active ||
+        origin !== entries ||
+        !entries.includes(item) ||
+        !isPlanningStage(stage) ||
+        item.stage === stage
+      )
+        return false
+      replace(entries.map((entry) => (entry === item ? Object.freeze({ ...entry, stage }) : entry)))
       return true
     },
     remove(item: ShortlistedTask) {
