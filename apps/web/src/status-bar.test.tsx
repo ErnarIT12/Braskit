@@ -1,4 +1,8 @@
-import { getReviewAvailability, PROTOCOL_VERSION } from '@braskit/contracts'
+import {
+  getDraftCodingAvailability,
+  getReviewAvailability,
+  PROTOCOL_VERSION,
+} from '@braskit/contracts'
 import type { ClientSession, ConnectionState } from '@braskit/client-core'
 import { createI18n } from '@braskit/i18n'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
@@ -127,4 +131,39 @@ test('the footer only reads the provider result already shared with Settings', a
   expect(shortcut.textContent).toContain('Configuration status unavailable')
   expect(footer.textContent).not.toContain('Configured on the server')
   expect(call).toHaveBeenCalledTimes(1)
+})
+
+test('Draft Coding setup has a separate named status and manual configuration check; a late result cannot survive reconnect', async () => {
+  const connection = createStore<ConnectionState>(() => OPEN)
+  const pending = Promise.withResolvers<{ configured: boolean }>()
+  const call = vi.fn((method: { name: string }) =>
+    method.name === getDraftCodingAvailability.name
+      ? pending.promise
+      : Promise.resolve({ configured: false }),
+  )
+  const session = { connection, rpc: { call } } as unknown as ClientSession
+  render(
+    <AppProviders session={session} i18n={createI18n('en')}>
+      <Connections location={{ isPoppedOut: () => false, onChange: () => () => {} }} />
+    </AppProviders>,
+  )
+  const review = screen.getByRole('status', { name: 'OpenAI Review' })
+  const coding = screen.getByRole('status', { name: 'Draft Coding (API)' })
+  await screen.findByText('Not configured on this server')
+  expect(review.textContent).toBe('Not configured on this server')
+  expect(coding.textContent).toBe('Configuration not checked')
+  expect(call).toHaveBeenCalledExactlyOnceWith(getReviewAvailability, {})
+  await userEvent.click(screen.getByRole('button', { name: 'Check Draft Coding setup' }))
+  expect(call).toHaveBeenLastCalledWith(getDraftCodingAvailability, {})
+  expect(call).toHaveBeenCalledTimes(2)
+  expect(coding.textContent).toBe('Checking server configuration…')
+  act(() =>
+    connection.setState(
+      { status: 'reconnecting', attempt: 1, retryAt: 1, reason: 'offline' },
+      true,
+    ),
+  )
+  await act(async () => pending.resolve({ configured: true }))
+  expect(coding.textContent).toBe('Configuration status unavailable')
+  expect(call).toHaveBeenCalledTimes(2)
 })
