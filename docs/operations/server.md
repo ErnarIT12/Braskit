@@ -143,7 +143,7 @@ ephemeral, and limited to one active run per server. Each network stage expires 
 after 24 seconds; confirmation expires after 60 seconds. The requests use output caps of
 1,024 and 4,096 tokens and disable response storage for later retrieval. These are not
 spending caps or zero-retention guarantees. Local cancellation may not prevent charges.
-API billing is separate from ChatGPT; no subscription or quota is connected. The test
+The current coding card can display measured input and output tokens if each completed API response includes valid usage. Totals require both stage measurements and include any repeated context. They are not prices or account quota and are not retained as history. API billing is separate from ChatGPT; no subscription or quota is connected. The test
 fixture uses synthetic responses rather than a live paid request.
 
 ## Staged worktree review
