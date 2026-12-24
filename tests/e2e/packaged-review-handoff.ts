@@ -158,13 +158,18 @@ export function registerPackagedReviewHandoffSmoke(launch: LaunchPackaged) {
       await discard.getByRole('button', { name: 'Stay here' }).click()
       await expect(task).toHaveValue(selected)
       expect(calls).toBe(before)
+      // Dockview may unmount the hidden Server panel. Derive the group from the
+      // currently visible Local file panel instead of the earlier Server locator.
+      await expect(local).toBeVisible()
+      const localGroup = page.locator('.dv-groupview').filter({ has: local })
+      await expect(localGroup).toHaveCount(1)
       await exercisePackagedTaskReviewHandoff(
         app,
         page,
         tools,
         agent,
         task,
-        serverGroup,
+        localGroup,
         () => calls,
       )
     } finally {
