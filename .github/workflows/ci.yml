@@ -93,7 +93,68 @@ jobs:
       - name: Launch packaged Braskit without workspace tools
         env:
           BRASKIT_STAGED_WINDOWS: ${{ runner.temp }}\Braskit Desktop
+          BRASKIT_WALKTHROUGH_DIR: ${{ github.event_name == 'pull_request' && github.event.repository.private == true && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'braskit/preview-') && format('{0}/Braskit Walkthrough', runner.temp) || '' }}
         run: pnpm --filter @braskit/e2e exec playwright test packaged-windows.spec.ts
+
+      - name: Validate opted-in synthetic walkthrough
+        if: ${{ success() && github.event_name == 'pull_request' && github.event.repository.private == true && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'braskit/preview-') }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'Braskit Walkthrough'
+          $root = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
+          if (!$root.PSIsContainer -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Walkthrough directory is not a regular directory'
+          }
+          $expected = @('01-runs-awaiting.png', '02-worker-a-proposal.png', '03-worker-b-proposal.png', '04-chosen-preview.png', '05-draft-after-apply.png', 'proof.json')
+          $entries = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)
+          if ($entries.Count -ne $expected.Count) { throw 'Incorrect walkthrough file count' }
+          $total = 0
+          foreach ($entry in $entries) {
+            if ($expected -cnotcontains $entry.Name -or $entry -isnot [IO.FileInfo] -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entry.Length -le 0) {
+              throw 'Unexpected walkthrough file'
+            }
+            $total += $entry.Length
+            if ($entry.Name -ceq 'proof.json') {
+              if ($entry.Length -gt 4096) { throw 'Walkthrough proof exceeds limit' }
+            } else {
+              if ($entry.Length -le 8 -or $entry.Length -gt 2MB) { throw 'Walkthrough image exceeds limits' }
+              $bytes = [IO.File]::ReadAllBytes($entry.FullName)
+              if ([Convert]::ToHexString($bytes, 0, 8) -cne '89504E470D0A1A0A') { throw 'Expected PNG image' }
+            }
+          }
+          if ($total -gt 5MB) { throw 'Walkthrough exceeds total size limit' }
+          $proof = Get-Content -LiteralPath (Join-Path $dir 'proof.json') -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable
+          $keys = @('schema', 'provider', 'liveProviderRequests', 'fixtureRequests', 'originalBytesUnchanged', 'sourceBeforeSha256', 'sourceAfterSha256', 'chosenWorker', 'undoRestored')
+          if ($proof -isnot [System.Collections.IDictionary] -or $proof.Count -ne $keys.Count) { throw 'Incorrect walkthrough proof shape' }
+          foreach ($key in $keys) {
+            if ($proof.Keys -cnotcontains $key) { throw 'Incorrect walkthrough proof fields' }
+          }
+          if (($proof.schema -isnot [long] -and $proof.schema -isnot [int]) -or $proof.schema -ne 1 -or
+              $proof.provider -isnot [string] -or $proof.provider -cne 'injected-test-fixture' -or
+              ($proof.liveProviderRequests -isnot [long] -and $proof.liveProviderRequests -isnot [int]) -or $proof.liveProviderRequests -ne 0 -or
+              ($proof.fixtureRequests -isnot [long] -and $proof.fixtureRequests -isnot [int]) -or $proof.fixtureRequests -ne 4 -or
+              $proof.originalBytesUnchanged -isnot [bool] -or !$proof.originalBytesUnchanged -or
+              $proof.sourceBeforeSha256 -isnot [string] -or $proof.sourceBeforeSha256 -cne '824b79c2bd8e810a3dd48f6b06fe7c8b061567b3f67559b3ca078b4bab61a821' -or
+              $proof.sourceAfterSha256 -isnot [string] -or $proof.sourceAfterSha256 -cne $proof.sourceBeforeSha256 -or
+              $proof.chosenWorker -isnot [string] -or $proof.chosenWorker -cne 'b' -or $proof.undoRestored -isnot [bool] -or !$proof.undoRestored) {
+            throw 'Walkthrough proof assertions did not match'
+          }
+
+      - name: Upload private synthetic walkthrough
+        if: ${{ success() && github.event_name == 'pull_request' && github.event.repository.private == true && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'braskit/preview-') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: braskit-windows-walkthrough-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}\Braskit Walkthrough\01-runs-awaiting.png
+            ${{ runner.temp }}\Braskit Walkthrough\02-worker-a-proposal.png
+            ${{ runner.temp }}\Braskit Walkthrough\03-worker-b-proposal.png
+            ${{ runner.temp }}\Braskit Walkthrough\04-chosen-preview.png
+            ${{ runner.temp }}\Braskit Walkthrough\05-draft-after-apply.png
+            ${{ runner.temp }}\Braskit Walkthrough\proof.json
+          retention-days: 1
+          compression-level: 0
+          include-hidden-files: false
+          if-no-files-found: error
 
   linux-worktree-smoke:
     runs-on: ubuntu-24.04
