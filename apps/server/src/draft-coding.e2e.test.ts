@@ -10,6 +10,7 @@ import {
   advanceDraftCoding,
   cancelDraftCoding,
   getDraftCodingAvailability,
+  getDraftCodingStatus,
   projectsTopic,
   renameProject,
   startDraftCoding,
@@ -136,6 +137,12 @@ test(
       second = await connect(server)
     expect(await first.client.call(getDraftCodingAvailability, {})).toEqual({ configured: true })
     const projectId = await registered(first.client, folder)
+    const otherFolder = join(folder, 'second')
+    await mkdir(otherFolder)
+    const otherProject = await registered(first.client, otherFolder)
+    const snapshot = (client: RpcClient, id = projectId) =>
+      client.call(getDraftCodingStatus, { projectId: id })
+    expect(await snapshot(first.client)).toEqual({ kind: 'none' })
     const runId = randomUUID()
     const input = {
       projectId,
@@ -149,6 +156,9 @@ test(
       kind: 'read_requested',
       runId,
     })
+    expect(await snapshot(first.client)).toEqual({ kind: 'active', phase: 'awaiting' })
+    expect(await snapshot(first.client, otherProject)).toEqual({ kind: 'none' })
+    expect(await snapshot(second.client)).toEqual({ kind: 'none' })
     expect(begin).toHaveBeenCalledTimes(1)
     expect(propose).not.toHaveBeenCalled()
     expect(await second.client.call(cancelDraftCoding, { runId })).toEqual({ cancelled: false })
@@ -163,6 +173,7 @@ test(
       code: 'rejected',
     })
     expect(propose).not.toHaveBeenCalled()
+    expect(await snapshot(first.client)).toEqual({ kind: 'none' })
     const completeId = randomUUID()
     expect(
       await first.client.call(startDraftCoding, { ...input, runId: completeId, sequence: 2 }),
@@ -174,6 +185,7 @@ test(
       newText,
     })
     expect(propose).toHaveBeenCalledTimes(1)
+    expect(await snapshot(first.client)).toEqual({ kind: 'none' })
     const cancelledId = randomUUID()
     await first.client.call(startDraftCoding, { ...input, runId: cancelledId, sequence: 3 })
     expect(await first.client.call(cancelDraftCoding, { runId: cancelledId })).toEqual({
@@ -183,6 +195,7 @@ test(
       first.client.call(advanceDraftCoding, { runId: cancelledId }),
     ).rejects.toMatchObject({ code: 'rejected' })
     expect(propose).toHaveBeenCalledTimes(1)
+    expect(await snapshot(first.client)).toEqual({ kind: 'none' })
     const obsoleteId = randomUUID()
     await first.client.call(startDraftCoding, { ...input, runId: obsoleteId, sequence: 4 })
     const closed = once(first.socket, 'close')
@@ -193,6 +206,7 @@ test(
       second.client.call(advanceDraftCoding, { runId: obsoleteId }),
     ).rejects.toMatchObject({ code: 'rejected' })
     expect(propose).toHaveBeenCalledTimes(1)
+    expect(await snapshot(second.client)).toEqual({ kind: 'none' })
     await server.close()
     const db = await readFile(join(home, 'state.sqlite'))
     for (const marker of [instruction, approvedText, newText])
