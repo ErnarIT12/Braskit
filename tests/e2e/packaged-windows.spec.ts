@@ -6,6 +6,7 @@ import { _electron, expect, test } from '@playwright/test'
 import type { WebContents } from 'electron'
 import { launchAgentFixture } from './agent-server.ts'
 import { exercisePackagedGitHub } from './packaged-github.ts'
+import { exercisePackagedOpenDraftSearch } from './packaged-open-draft-search.ts'
 import { expectProjectHome, expectSharedHome } from './packaged-project-home.ts'
 import { registerPackagedReviewHandoffSmoke } from './packaged-review-handoff.ts'
 import { registerPackagedReviewBatchSmoke } from './packaged-review-batch.ts'
@@ -442,6 +443,7 @@ test('staged Windows desktop downloads only the chosen draft without changing ei
     await draft.press('Control+y')
     await expect(draft).toHaveValue('edited locally')
     await draft.fill('second temporary 😀\nend')
+    await exercisePackagedOpenDraftSearch(panel)
     const edited = 'second revised 😀\nend'
     await panel.getByRole('button', { name: 'Find in draft' }).click()
     const search = panel.getByRole('textbox', { name: 'Find literal text' })
