@@ -336,3 +336,45 @@ test.each([
   expect(() => link.raw(text)).not.toThrow()
   expect(logger.warn).toHaveBeenCalledWith('RPC close failed', { cause })
 })
+
+test('a per-connection lifetime is stable across methods and retires exactly once', async () => {
+  const lifetimes: import('./server.ts').RpcConnectionLifetime[] = []
+  const retire = vi.fn()
+  const removed = vi.fn()
+  const server = createRpcServer({
+    methods: [
+      method(def, (_input, ctx) => {
+        lifetimes.push(ctx.connection)
+        if (lifetimes.length === 1) {
+          ctx.connection.onClose(retire)
+          ctx.connection.onClose(removed)()
+        }
+        return 'ok'
+      }),
+    ],
+    topics: [],
+    position: () => 0,
+  })
+  const first = wire()
+  const second = wire()
+  server.connect(first.connection, session)
+  server.connect(second.connection, session)
+  for (const link of [first, first, second]) {
+    const reply = link.next()
+    link.send(call)
+    expect(await reply).toMatchObject({ ok: true })
+  }
+  expect(lifetimes[0]).toBe(lifetimes[1])
+  expect(lifetimes[0]).not.toBe(lifetimes[2])
+  expect(lifetimes[0]!.isOpen()).toBe(true)
+  first.raw('invalid')
+  first.disconnect()
+  expect(retire).toHaveBeenCalledTimes(1)
+  expect(removed).not.toHaveBeenCalled()
+  expect(lifetimes[0]!.isOpen()).toBe(false)
+  expect(lifetimes[2]!.isOpen()).toBe(true)
+  const after = vi.fn()
+  lifetimes[0]!.onClose(after)
+  expect(after).toHaveBeenCalledTimes(1)
+  second.disconnect()
+})
