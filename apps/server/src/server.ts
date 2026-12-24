@@ -40,7 +40,12 @@ import { reviewBatchHistoryMethod } from './agents/review-batch-history.ts'
 import type { AgentProvider } from './agents/provider.ts'
 import { createAgentPreviews } from './agents/preview.ts'
 import { createReviewUsage } from './agents/review-usage.ts'
-import { agentMethods, agentTopics, reviewUsageMethod } from './agents/rpc.ts'
+import {
+  agentMethods,
+  agentTopics,
+  reviewUsageMethod,
+  projectReviewUsageMethod,
+} from './agents/rpc.ts'
 import { inspectProjectHandler } from './projects/inspect.ts'
 import { projectMethods, projectTopics } from './projects/rpc.ts'
 import { worktreeMethods, worktreeTopics } from './worktrees/rpc.ts'
@@ -168,6 +173,7 @@ async function serve(
       ...reviewBatchMethods(core, storage, options.agentProvider),
       reviewBatchHistoryMethod(state.db, storage),
       reviewUsageMethod(reviewUsage),
+      projectReviewUsageMethod(reviewUsage),
       ...worktreeMethods(core, storage),
     ],
     topics: [
