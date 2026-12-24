@@ -23,7 +23,7 @@ const empty: readonly ShortlistedTask[] = Object.freeze([])
 const OWNER = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i
 const REPO = /^[a-z0-9_.-]{1,100}$/i
 
-function repositoryName(value: string): string | null {
+export function repositoryName(value: string): string | null {
   const [owner, repo, extra] = value.split('/')
   return owner &&
     repo &&

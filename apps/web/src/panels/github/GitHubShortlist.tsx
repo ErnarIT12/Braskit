@@ -2,6 +2,7 @@ import { Button } from '@braskit/ui'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { GitHubPlanningBoard } from './GitHubPlanningBoard.tsx'
+import { useTaskReviewHandoff, type TaskReviewSource } from './task-review-handoff.tsx'
 import {
   SHORTLIST_LIMIT,
   taskReference,
@@ -13,6 +14,7 @@ export function Shortlist({
   entries,
   gestureKey,
   canPlan,
+  reviewSource,
   move,
   remove,
   clear,
@@ -20,6 +22,7 @@ export function Shortlist({
   entries: readonly ShortlistedTask[]
   gestureKey: number
   canPlan: boolean
+  reviewSource: TaskReviewSource
   move(
     origin: readonly ShortlistedTask[],
     item: ShortlistedTask,
@@ -50,6 +53,17 @@ export function Shortlist({
       root.current.contains(source)
     )
   }
+  const review = useTaskReviewHandoff({
+    root,
+    location: reviewSource.location,
+    entries,
+    gestureKey,
+    modeToken: mode,
+    isList: mode.kind === 'list',
+    canPlan: canPlan && reviewSource.idle,
+    sourcePermit: (origin, entry, button) =>
+      mode.kind === 'list' && reviewSource.permits(origin, entry, button, () => inMode(button)),
+  })
   function choose(kind: typeof mode.kind, source: HTMLButtonElement) {
     if (!inMode(source) || kind === mode.kind) return
     const next = { kind }
@@ -92,6 +106,9 @@ export function Shortlist({
         </Button>
       </div>
       <p className="text-xs text-muted">{t('panel.github.shortlist.hint')}</p>
+      {mode.kind === 'list' && entries.length > 0 && (
+        <p className="text-xs text-muted">{t('panel.github.shortlist.handoff.hint')}</p>
+      )}
       <div
         role="group"
         aria-label={t('panel.github.shortlist.board.views')}
@@ -141,6 +158,7 @@ export function Shortlist({
                   <span dir="ltr" className="min-w-0 flex-1 select-text wrap-anywhere font-mono">
                     {reference}
                   </span>
+                  {review.action(entry)}
                   <Button
                     type="button"
                     variant="ghost"
@@ -168,6 +186,7 @@ export function Shortlist({
           })}
         </ul>
       )}
+      {review.details}
     </section>
   )
 }
