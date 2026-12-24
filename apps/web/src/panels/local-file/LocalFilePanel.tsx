@@ -68,9 +68,8 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     source: !loading ? file : null,
     sourceLive: () => file !== null && downloadable.current === file && !active.current,
   })
-  function exactDraft(expected: LocalFile) {
-    return downloadable.current === expected && !loading && !active.current && !picker.current
-  }
+  const exactDraft = (expected: LocalFile) =>
+    downloadable.current === expected && !loading && !active.current && !picker.current
   const sourceLive = (expected: LocalFile) =>
     permitsLocalDraft(() => exactDraft(expected), location, connection, session)
   const replacement = useReplacementTarget({
@@ -442,6 +441,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                 draftRef={draftRef}
                 draftId={draftId}
                 location={location}
+                visibility={api.panelVisibility}
                 sourceLive={() => sourceLive(file)}
                 edit={edit}
                 retireReplacement={disarmSelection}

@@ -50,6 +50,7 @@ function setup() {
       return () => void listeners.delete(listener)
     },
   }
+  const panelVisibility = { isVisible: () => true, onChange: () => () => {} }
   function move(next: boolean) {
     outside = next
     for (const listener of listeners) listener(next)
@@ -64,7 +65,13 @@ function setup() {
               <Panel
                 params={{}}
                 panelId="local-file"
-                api={{ setTitle() {}, close() {}, updateParams() {}, windowLocation: location }}
+                api={{
+                  setTitle() {},
+                  close() {},
+                  updateParams() {},
+                  windowLocation: location,
+                  panelVisibility,
+                }}
               />
             </ReviewHandoffContext>
           </DraftMarkersContext>
@@ -350,5 +357,32 @@ test('a committed context change without the switch helper still retires the old
   expect(undoButton()).toBeNull()
   act(() => expect(offer?.confirm()).toBe(false))
   expect(h.offer()).toBeNull()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('opening/cancelling Go preserves an armed proposal but an actual jump retires it', async () => {
+  const h = setup()
+  await h.open()
+  const element = await h.arm()
+  const offer = h.offer()
+  expect(offer?.permits()).toBe(true)
+  await h.user.click(screen.getByRole('button', { name: 'Go to position' }))
+  await h.user.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(offer?.permits()).toBe(true)
+  expect([element.selectionStart, element.selectionEnd]).toEqual([7, 13])
+  await h.user.click(screen.getByRole('button', { name: 'Go to position' }))
+  const line = screen.getByRole('textbox', { name: 'Line' })
+  const column = screen.getByRole('textbox', { name: 'Column (UTF-16)' })
+  await h.user.clear(line)
+  await h.user.type(line, '1')
+  await h.user.clear(column)
+  await h.user.type(column, '1')
+  await h.user.click(screen.getByRole('button', { name: 'Go' }))
+  expect([element.selectionStart, element.selectionEnd]).toEqual([0, 0])
+  expect(cancelButton()).toBeNull()
+  expect(offer?.confirm()).toBe(false)
+  expect(element.value).toBe(normalized)
+  expect(h.markers.current()).toBeNull()
+  expect(h.call).toHaveBeenCalledTimes(1)
   expect(h.dispatch).not.toHaveBeenCalled()
 })
