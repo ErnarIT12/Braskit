@@ -4,6 +4,7 @@ import {
   defineLiveTopic,
   defineMethod,
   defineTopic,
+  getProjectReviewTokenUsage,
   readStagedWorktreeDiff,
   type RpcClientMessage,
 } from '@braskit/contracts'
@@ -469,6 +470,67 @@ test.each(['detach', 'replace'] as const)(
     expect(h.timers()).toBe(0)
   },
 )
+
+const projectScope = { projectId: '00000000-0000-4000-8000-000000000001' }
+const projectMeasurement = {
+  kind: 'reported',
+  contributingSessions: 1,
+  inputTokens: 0,
+  outputTokens: 7,
+  validForMs: 1_000,
+} as const
+
+test.each(['detach', 'replace'] as const)(
+  'project usage requires an explicit read on the current link after %s',
+  async (kind) => {
+    const h = setup()
+    await expect(h.client.call(getProjectReviewTokenUsage, projectScope)).rejects.toMatchObject({
+      code: 'unavailable',
+    })
+    h.attach()
+    expect(h.messages).toEqual([])
+    const previous = h.client.call(getProjectReviewTokenUsage, projectScope)
+    const request = h.messages[0]!
+    if (kind === 'detach') h.client.detach()
+    h.attach()
+    await expect(previous).rejects.toMatchObject({ code: 'unavailable' })
+    expect(h.messages).toEqual([request])
+    expect(h.timers()).toBe(0)
+
+    const current = h.client.call(getProjectReviewTokenUsage, projectScope)
+    const next = h.messages[1]!
+    expect(next.id).not.toBe(request.id)
+    h.receive({ type: 'result', id: request.id, ok: true, value: projectMeasurement })
+    expect(h.timers()).toBe(1)
+    h.receive({ type: 'result', id: next.id, ok: true, value: { kind: 'unavailable' } })
+    await expect(current).resolves.toEqual({ kind: 'unavailable' })
+    expect(h.timers()).toBe(0)
+  },
+)
+
+test('project usage accepts measured zero and rejects malformed or overbroad snapshots', async () => {
+  const h = setup()
+  h.attach()
+  const read = (value: unknown) => {
+    const call = h.client.call(getProjectReviewTokenUsage, projectScope)
+    h.receive({ type: 'result', id: h.messages.at(-1)!.id, ok: true, value })
+    return call
+  }
+  await expect(read(projectMeasurement)).resolves.toEqual(projectMeasurement)
+  for (const invalid of [
+    { kind: 'unavailable', inputTokens: 0 },
+    { ...projectMeasurement, costUsd: 0 },
+    { ...projectMeasurement, contributingSessions: 0 },
+    { ...projectMeasurement, contributingSessions: 33 },
+    { ...projectMeasurement, inputTokens: 320_000_001 },
+    { ...projectMeasurement, outputTokens: -1 },
+    { ...projectMeasurement, validForMs: 0 },
+    { ...projectMeasurement, validForMs: 300_001 },
+  ]) {
+    await expect(read(invalid)).rejects.toMatchObject({ code: 'internal' })
+  }
+  expect(h.timers()).toBe(0)
+})
 
 test('a failed non-replaying send never retries or logs transport details', async () => {
   const h = setup()
