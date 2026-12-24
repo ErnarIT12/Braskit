@@ -383,6 +383,7 @@
       "choose": "Choose local text files",
       "loading": "Reading selected files…",
       "draft": "Local draft",
+      "wrapLongLines": "Wrap long lines",
       "compare": "Compare draft",
       "download": "Download draft copy (.txt)",
       "reset": "Reset draft",
