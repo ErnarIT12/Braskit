@@ -475,7 +475,24 @@
         "snapshotState": "State when added: {{state}}",
         "remove": "Remove",
         "removeItem": "Remove {{kind}} {{reference}} from shortlist",
-        "clear": "Clear shortlist"
+        "clear": "Clear shortlist",
+        "board": {
+          "views": "Shortlist view",
+          "listView": "List view",
+          "boardView": "Planning board",
+          "title": "Local planning board",
+          "hint": "Manually organize selected snapshots in this window. These stages are not saved or synced; they do not change GitHub or report agent progress.",
+          "stage": {
+            "todo": "To do",
+            "doing": "In progress",
+            "done": "Done"
+          },
+          "count": "{{count}} selected",
+          "empty": "No selected tasks in this stage.",
+          "unavailable": "Open the board in the visible main window to move or remove cards.",
+          "localStage": "Local stage",
+          "move": "Local stage for {{kind}} {{reference}}"
+        }
       },
       "consent": {
         "title": "Allow anonymous reads from this public GitHub repository?",
