@@ -1,26 +1,71 @@
 import { Button } from '@braskit/ui'
-import { useId, useRef } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { SHORTLIST_LIMIT, taskReference, type ShortlistedTask } from './shortlist.ts'
+import { GitHubPlanningBoard } from './GitHubPlanningBoard.tsx'
+import {
+  SHORTLIST_LIMIT,
+  taskReference,
+  type PlanningStage,
+  type ShortlistedTask,
+} from './shortlist.ts'
 
 export function Shortlist({
   entries,
+  gestureKey,
+  canPlan,
+  move,
   remove,
   clear,
 }: {
   entries: readonly ShortlistedTask[]
-  remove(item: ShortlistedTask, source: HTMLButtonElement): boolean
-  clear(source: HTMLButtonElement): boolean
+  gestureKey: number
+  canPlan: boolean
+  move(
+    origin: readonly ShortlistedTask[],
+    item: ShortlistedTask,
+    stage: PlanningStage,
+    source: HTMLSelectElement,
+    permitsMode: () => boolean,
+  ): boolean
+  remove(item: ShortlistedTask, source: HTMLButtonElement, permitsBoard?: () => boolean): boolean
+  clear(source: HTMLButtonElement, permitsBoard?: () => boolean): boolean
 }) {
   const { t } = useTranslation()
   const headingId = useId()
   const heading = useRef<HTMLHeadingElement>(null)
+  const root = useRef<HTMLElement>(null)
+  const [mode, setMode] = useState<{ kind: 'list' | 'board' }>(() => ({ kind: 'list' }))
+  const liveMode = useRef<typeof mode | null>(mode)
+  useLayoutEffect(() => {
+    liveMode.current = mode
+    return () => {
+      liveMode.current = null
+    }
+  }, [mode])
+  function inMode(source: HTMLElement) {
+    return (
+      liveMode.current === mode &&
+      source.isConnected &&
+      root.current?.isConnected === true &&
+      root.current.contains(source)
+    )
+  }
+  function choose(kind: typeof mode.kind, source: HTMLButtonElement) {
+    if (!inMode(source) || kind === mode.kind) return
+    const next = { kind }
+    liveMode.current = next
+    setMode(next)
+  }
   function focusHeading() {
     if (heading.current?.isConnected) heading.current.focus()
   }
 
   return (
-    <section aria-labelledby={headingId} className="space-y-2 border-t border-border pt-3">
+    <section
+      ref={root}
+      aria-labelledby={headingId}
+      className="space-y-2 border-t border-border pt-3"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id={headingId} ref={heading} tabIndex={-1} className="font-semibold">
           {t('panel.github.shortlist.title')}
@@ -29,19 +74,61 @@ export function Shortlist({
           {t('panel.github.shortlist.count', { selected: entries.length, max: SHORTLIST_LIMIT })}
         </span>
         <Button
+          key={mode.kind === 'board' ? 'board-clear:' + gestureKey : 'list-clear'}
           type="button"
           variant="ghost"
           size="sm"
-          disabled={entries.length === 0}
+          disabled={entries.length === 0 || (mode.kind === 'board' && !canPlan)}
           onClick={(event) => {
-            if (clear(event.currentTarget)) focusHeading()
+            const source = event.currentTarget
+            if (
+              inMode(source) &&
+              clear(source, mode.kind === 'board' ? () => inMode(source) : undefined)
+            )
+              focusHeading()
           }}
         >
           {t('panel.github.shortlist.clear')}
         </Button>
       </div>
       <p className="text-xs text-muted">{t('panel.github.shortlist.hint')}</p>
-      {entries.length === 0 ? (
+      <div
+        role="group"
+        aria-label={t('panel.github.shortlist.board.views')}
+        className="flex flex-wrap gap-1"
+      >
+        <Button
+          type="button"
+          variant={mode.kind === 'list' ? 'secondary' : 'ghost'}
+          size="sm"
+          aria-pressed={mode.kind === 'list'}
+          onClick={(event) => choose('list', event.currentTarget)}
+        >
+          {t('panel.github.shortlist.board.listView')}
+        </Button>
+        <Button
+          type="button"
+          variant={mode.kind === 'board' ? 'secondary' : 'ghost'}
+          size="sm"
+          aria-pressed={mode.kind === 'board'}
+          onClick={(event) => choose('board', event.currentTarget)}
+        >
+          {t('panel.github.shortlist.board.boardView')}
+        </Button>
+      </div>
+      {mode.kind === 'board' ? (
+        // Replace native board controls when their render grant retires; a late native event
+        // on an old select/button must not acquire the next grant after a committed roundtrip.
+        <GitHubPlanningBoard
+          key={gestureKey}
+          entries={entries}
+          canPlan={canPlan}
+          move={(item, stage, source) =>
+            inMode(source) && move(entries, item, stage, source, () => inMode(source))
+          }
+          remove={(item, source) => inMode(source) && remove(item, source, () => inMode(source))}
+        />
+      ) : entries.length === 0 ? (
         <p className="text-muted">{t('panel.github.shortlist.empty')}</p>
       ) : (
         <ul aria-label={t('panel.github.shortlist.title')} className="divide-y divide-border">
@@ -60,7 +147,8 @@ export function Shortlist({
                     size="sm"
                     aria-label={t('panel.github.shortlist.removeItem', { kind, reference })}
                     onClick={(event) => {
-                      if (remove(entry, event.currentTarget)) focusHeading()
+                      if (inMode(event.currentTarget) && remove(entry, event.currentTarget))
+                        focusHeading()
                     }}
                   >
                     {t('panel.github.shortlist.remove')}
