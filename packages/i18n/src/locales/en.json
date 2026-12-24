@@ -74,6 +74,28 @@
       "strokeLimit": "This stroke reached its limit. Finish it before drawing again.",
       "boardStrokeLimit": "This board is full. Undo a stroke or clear the board to keep drawing.",
       "boardLimit": "Too many boards have drawings or history. Clear a board to make room.",
+      "annotation": {
+        "open": "Annotate selection",
+        "title": "Annotated selection",
+        "canvas": "Annotated selection canvas",
+        "back": "Back to unmarked preview",
+        "tools": "Annotation tools",
+        "undo": "Undo mark",
+        "redo": "Redo mark",
+        "clear": "Clear marks",
+        "keys": "Drag with the pointer, or use arrows to move one pixel (Shift: eight pixels). Enter starts or finishes a mark; Esc cancels it.",
+        "disclosure": "Mark only this {{width}} × {{height}} pixel preview. The original stays unchanged. Back discards these local marks. Prepare and download the marked copy separately; no browser capture, upload or agent transfer. Pixels may contain private information.",
+        "limit": "This selection has 32 marks. Undo or clear marks to continue.",
+        "paintFailed": "Could not paint this annotation preview.",
+        "prepare": "Prepare annotated PNG",
+        "download": "Download annotated PNG",
+        "preparing": "Preparing the marked PNG…",
+        "ready": "Annotated PNG ready ({{width}} × {{height}} pixels).",
+        "invalid": "Could not prepare the marked PNG. Try again.",
+        "busy": "Another preview PNG is being prepared. Try again.",
+        "downloadFailed": "Could not start the annotated download. Prepare it again if needed.",
+        "requested": "Annotated download requested. Check your save dialog or downloads."
+      },
       "sample": {
         "mainOnly": "Open Sketch in the main workbench window to preview a selection.",
         "crop": {
@@ -87,6 +109,7 @@
           "busy": "Another image is being decoded. Go back and try again.",
           "invalid": "Could not preview this region. Go back to adjust the selection or choose another PNG.",
           "copy": {
+            "scopeUnavailable": "Open the preview in a visible current workbench to prepare or download the PNG.",
             "disclosure": "Only the shown {{width}} × {{height}} pixel preview is copied (at most 640 pixels per side). Larger selections are downsampled; there is no separate full-resolution export. Original metadata and drawing marks are not included. Pixels can still reveal private information. Prepare locally, then decide whether to download; nothing is sent to an agent.",
             "prepare": "Prepare PNG copy",
             "download": "Download preview PNG",
