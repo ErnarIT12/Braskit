@@ -51,3 +51,23 @@ test('Draft Coding configuration is separate and only forwarded with explicit op
     WS_NO_UTF_8_VALIDATE: '1',
   })
 })
+
+test('parallel coding requires a second explicit opt-in and remains separate from ambient keys', () => {
+  const env = {
+    BRASKIT_DRAFT_CODING_PARALLEL_ENABLE: '1',
+    BRASKIT_DRAFT_CODING_ENABLE: '0',
+    OPENAI_API_KEY: 'ambient',
+  }
+  expect(packagedServerEnv(env)).not.toHaveProperty('BRASKIT_DRAFT_CODING_PARALLEL_ENABLE')
+  expect(packagedServerEnv({ ...env, BRASKIT_DRAFT_CODING_ENABLE: '1' })).toHaveProperty(
+    'BRASKIT_DRAFT_CODING_PARALLEL_ENABLE',
+    '1',
+  )
+  expect(
+    packagedServerEnv({
+      ...env,
+      BRASKIT_DRAFT_CODING_ENABLE: '1',
+      BRASKIT_DRAFT_CODING_PARALLEL_ENABLE: '0',
+    }),
+  ).not.toHaveProperty('BRASKIT_DRAFT_CODING_PARALLEL_ENABLE')
+})

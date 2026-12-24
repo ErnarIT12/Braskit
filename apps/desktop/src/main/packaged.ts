@@ -26,6 +26,8 @@ export function packagedServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     allowed.add('BRASKIT_DRAFT_CODING_ENABLE')
     allowed.add('BRASKIT_DRAFT_CODING_API_KEY')
     allowed.add('BRASKIT_DRAFT_CODING_MODEL')
+    if (env.BRASKIT_DRAFT_CODING_PARALLEL_ENABLE === '1')
+      allowed.add('BRASKIT_DRAFT_CODING_PARALLEL_ENABLE')
   }
   return {
     ...Object.fromEntries(Object.entries(env).filter(([key]) => allowed.has(key.toUpperCase()))),
