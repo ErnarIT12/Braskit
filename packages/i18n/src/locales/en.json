@@ -449,12 +449,13 @@
         "close": "Close draft search"
       },
       "indent": {
-        "group": "Line indentation",
+        "group": "Line editing",
         "indent": "Indent lines",
         "outdent": "Outdent lines",
-        "hint": "2 spaces; outdent up to 2 leading spaces or 1 leading tab.",
+        "duplicate": "Duplicate lines",
+        "hint": "Indent by 2 spaces; outdent up to 2 spaces or 1 leading tab. Duplicate copies the touched lines below.",
         "unchanged": "No indentation changed.",
-        "draftLimit": "Indentation would exceed the local draft limits. Nothing changed.",
+        "draftLimit": "This edit would exceed the local draft limits. Nothing changed.",
         "draftInvalid": "The selected text is not valid for this edit. Nothing changed.",
         "draftLineBreaks": "This edit would combine distinct line breaks. Nothing changed.",
         "unavailable": "The draft or selection changed. Select the lines again."
