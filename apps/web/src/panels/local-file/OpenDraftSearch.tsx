@@ -18,6 +18,7 @@ import { searchOpenDrafts, type DraftHit, type SearchableDraft } from './search-
 
 type View = { owner: object; query: string; invalid: boolean }
 type Jump<T extends SearchableDraft> = {
+  revision: number
   view: View
   files: readonly T[]
   hit: DraftHit<T>
@@ -45,11 +46,23 @@ export function useOpenDraftSearch<T extends SearchableDraft>(props: {
   const held = useRef<View | null>(null)
   const pending = useRef<Jump<T> | null>(null)
   const queryInput = useRef<HTMLInputElement>(null)
-  const publish = useCallback((next: View | null) => {
-    held.current = next
+  const [revision, setRevision] = useState(0)
+  const currentRevision = useRef(0)
+  // Revoke both captured callbacks and their DOM targets on unrelated editor changes.
+  // A deliberate result jump keeps its lease through exactly its own index transition.
+  const invalidateResults = useCallback(() => {
     pending.current = null
-    setView(next)
+    const next = ++currentRevision.current
+    setRevision(next)
   }, [])
+  const publish = useCallback(
+    (next: View | null) => {
+      held.current = next
+      invalidateResults()
+      setView(next)
+    },
+    [invalidateResults],
+  )
   const clear = useCallback(() => publish(null), [publish])
   const shown = props.file && view?.owner === props.owner ? view : null
   const open = shown !== null
@@ -70,6 +83,7 @@ export function useOpenDraftSearch<T extends SearchableDraft>(props: {
   }
   function live(control: HTMLElement | null): boolean {
     return (
+      revision === currentRevision.current &&
       inside(control) &&
       props.location?.isPoppedOut() === false &&
       props.canUse() &&
@@ -81,6 +95,7 @@ export function useOpenDraftSearch<T extends SearchableDraft>(props: {
     const { hit } = ticket
     return (
       live(ticket.control) &&
+      ticket.revision === revision &&
       shown === ticket.view &&
       held.current === ticket.view &&
       ticket.view.owner === props.owner &&
@@ -108,7 +123,7 @@ export function useOpenDraftSearch<T extends SearchableDraft>(props: {
   }
   function jump(hit: DraftHit<T>, control: HTMLButtonElement) {
     if (!shown || !props.files || !result.hits.includes(hit)) return
-    const ticket = { view: shown, files: props.files, hit, control }
+    const ticket = { revision, view: shown, files: props.files, hit, control }
     if (!valid(ticket)) return
     props.retireSelection()
     if (!valid(ticket)) return
@@ -140,6 +155,7 @@ export function useOpenDraftSearch<T extends SearchableDraft>(props: {
 
   return {
     clear,
+    invalidateResults,
     afterCommit,
     content: !open ? (
       <Button
@@ -207,7 +223,7 @@ export function useOpenDraftSearch<T extends SearchableDraft>(props: {
         {result.hits.length > 0 && (
           <ul className="grid max-h-52 min-w-0 gap-1 overflow-auto">
             {result.hits.map((hit) => (
-              <li key={`${hit.file.id}:${hit.start}`} className="min-w-0">
+              <li key={`${revision}:${hit.file.id}:${hit.start}`} className="min-w-0">
                 <button
                   type="button"
                   className="grid w-full min-w-0 gap-1 rounded-(--bk-radius) border border-border p-1.5 text-start wrap-anywhere hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent"

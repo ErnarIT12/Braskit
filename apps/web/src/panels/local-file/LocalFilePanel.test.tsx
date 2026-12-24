@@ -812,6 +812,17 @@ test.each(['query', 'input', 'edit', 'file', 'clear', 'project', 'reconnect', 'd
       expect(draft().value).toBe(event === 'edit' ? 'updated foo' : 'alpha foo')
       expect((switcher as HTMLSelectElement).value).toBe('0')
     }
+    if (event === 'edit' || event === 'file') {
+      // Even a React commit between gestures must not silently rebind the old hit node.
+      expect(stale.isConnected).toBe(false)
+      const fresh = openSearchHit(2, 1, 6)
+      expect(fresh).not.toBe(stale)
+      stale.click()
+      expect(draft().value).toBe(event === 'edit' ? 'updated foo' : 'gamma')
+      await user.click(fresh)
+      expect(draft().value).toBe('beta foo')
+      expect(selectedRange()).toEqual([5, 8])
+    }
     expect(h.dispatch).not.toHaveBeenCalled()
   },
 )
