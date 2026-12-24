@@ -561,9 +561,41 @@
           "move": "Local stage for {{kind}} {{reference}}"
         }
       },
+      "checks": {
+        "title": "PR #{{number}} head checks",
+        "open": "Check PR #{{number}} head",
+        "loading": "Checking this pull request head…",
+        "head": "Head {{sha}}",
+        "empty": "No check runs reported for this commit.",
+        "shown": "{{shown}} reported check runs.",
+        "partial": "Showing {{shown}} of {{total}} reported check runs.",
+        "staleHead": "The listed pull request head changed. Refresh the page.",
+        "unverifiedPage": "This pull request page is no longer verified. Refresh the page.",
+        "disclosure": "Snapshot of latest check runs for this exact commit only. Legacy commit statuses, required checks, mergeability and fork or merge-commit checks are not shown.",
+        "close": "Close head checks",
+        "status": {
+          "queued": "Queued",
+          "in_progress": "In progress",
+          "completed": "Completed",
+          "waiting": "Waiting",
+          "requested": "Requested",
+          "pending": "Pending"
+        },
+        "conclusion": {
+          "success": "Success",
+          "failure": "Failure",
+          "neutral": "Neutral",
+          "cancelled": "Cancelled",
+          "skipped": "Skipped",
+          "timed_out": "Timed out",
+          "action_required": "Action required",
+          "stale": "Stale",
+          "startup_failure": "Startup failure"
+        }
+      },
       "consent": {
         "title": "Allow anonymous reads from this public GitHub repository?",
-        "detail": "This window can read issues and pull requests for this repository until cleared or closed. At most 12 pages can be loaded per window. No sign-in is used.",
+        "detail": "This window can read issues, pull requests and explicitly selected open same-repository PR head checks until cleared or closed. Up to 12 page credits per window; a head check uses two credits. No sign-in is used.",
         "allow": "Allow public reads",
         "cancel": "Cancel"
       }
