@@ -39,7 +39,7 @@ const unknown = (projectId: string) => ({ projectId, kind: 'unavailable' })
 function setup() {
   let committed = true
   let primary: RpcConnectionLifetime | undefined
-  const projects = new Map<string, unknown>([
+  const projects = new Map<string, Project>([
     [alpha, project(alpha)],
     [beta, project(beta)],
     [pending, project(pending, 'pending')],
@@ -220,6 +220,7 @@ test('reentrant project remove/re-register retires the entire snapshot; no later
   const first = h.link(['read', 'write'])
   h.single.status.mockImplementationOnce(() => {
     const original = h.projects.get(alpha)
+    if (!original) throw Error('Missing test registration')
     h.projects.delete(alpha)
     h.overview.committed({ ops: [{ op: 'remove', collection: PROJECTS_COLLECTION, id: alpha }] })
     h.projects.set(alpha, original)
