@@ -23,6 +23,8 @@ export type PanelApiLike = Pick<
   | 'onWillFocus'
   | 'location'
   | 'onDidLocationChange'
+  | 'isVisible'
+  | 'onDidVisibilityChange'
 >
 
 export type PanelHostProps = { def: AnyPanelDef; api: PanelApiLike; params: unknown }
@@ -105,6 +107,13 @@ export function PanelHost({ def, api, params }: PanelHostProps): ReactElement {
         isPoppedOut: () => api.location.type === 'popout',
         onChange(listener) {
           const sub = api.onDidLocationChange((evt) => listener(evt.location.type === 'popout'))
+          return () => sub.dispose()
+        },
+      },
+      panelVisibility: {
+        isVisible: () => api.isVisible,
+        onChange(listener) {
+          const sub = api.onDidVisibilityChange((evt) => listener(evt.isVisible))
           return () => sub.dispose()
         },
       },
