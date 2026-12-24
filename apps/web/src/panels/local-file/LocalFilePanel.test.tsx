@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import type { ClientSession } from '@braskit/client-core'
 import { createI18n, resources } from '@braskit/i18n'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -1454,5 +1455,298 @@ test('a newer selection before the indent commit supersedes the queued native re
   expect(setter).not.toHaveBeenCalledWith(2, 2, 'none')
   expect([input.selectionStart, input.selectionEnd]).not.toEqual([2, 2])
   expect(h.markers.current()).not.toBeNull()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('Find cannot invoke a native range method after its query is retired by the method accessor', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), file('find-native.txt', 'foo other'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.setSelectionRange(0, 0)
+  await openFind('foo', 'bar')
+  const native = input.setSelectionRange
+  const calls = vi.fn((start: number, end: number) => native.call(input, start, end))
+  let obtained = false
+  Object.defineProperty(input, 'setSelectionRange', {
+    configurable: true,
+    get() {
+      obtained = true
+      fireEvent.change(search(), { target: { value: 'other' } })
+      return calls
+    },
+  })
+  try {
+    fireEvent.click(nextMatch())
+    expect(obtained).toBe(true)
+    expect(calls).not.toHaveBeenCalled()
+    expect(selectedRange()).toEqual([0, 0])
+  } finally {
+    Reflect.deleteProperty(input, 'setSelectionRange')
+  }
+  expect(search().value).toBe('other')
+  await user.click(nextMatch())
+  expect(selectedRange()).toEqual([4, 9])
+  expect(h.markers.current()).toBeNull()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('Find replacement cannot edit the previous match when a native focus accessor changes the selected range', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), file('find-focus.txt', 'foo foo'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.setSelectionRange(0, 0)
+  await openFind('foo', 'bar')
+  await user.click(nextMatch())
+  expect(selectedRange()).toEqual([0, 3])
+  const focus = vi.fn(input.focus.bind(input))
+  let obtained = false
+  Object.defineProperty(input, 'focus', {
+    configurable: true,
+    get() {
+      obtained = true
+      input.setSelectionRange(4, 7)
+      return focus
+    },
+  })
+  try {
+    fireEvent.click(replaceMatch())
+    expect(obtained).toBe(true)
+    expect(focus).not.toHaveBeenCalled()
+    expect(input.value).toBe('foo foo')
+    expect(selectedRange()).toEqual([4, 7])
+    expect(h.markers.current()).toBeNull()
+    expect(screen.queryByText('Replaced one match in this draft.')).toBeNull()
+  } finally {
+    Reflect.deleteProperty(input, 'focus')
+  }
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('an open draft hit cannot invoke a stale native range method after query change', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), file('same.txt', 'alpha foo'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.setSelectionRange(0, 0)
+  await searchDrafts('foo')
+  const native = input.setSelectionRange
+  const calls = vi.fn((start: number, end: number) => native.call(input, start, end))
+  let obtained = false
+  Object.defineProperty(input, 'setSelectionRange', {
+    configurable: true,
+    get() {
+      obtained = true
+      fireEvent.change(draftSearchInput(), { target: { value: 'alpha' } })
+      return calls
+    },
+  })
+  try {
+    fireEvent.click(openSearchHit(1, 1, 7))
+    expect(obtained).toBe(true)
+    expect(calls).not.toHaveBeenCalled()
+    expect(selectedRange()).toEqual([0, 0])
+  } finally {
+    Reflect.deleteProperty(input, 'setSelectionRange')
+  }
+  await user.click(openSearchHit(1, 1, 1))
+  expect(selectedRange()).toEqual([0, 5])
+  expect(input.value).toBe('alpha foo')
+  expect(h.markers.current()).toBeNull()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test.each([false, true])(
+  'Find range accessor retires exact scope (restored=%s)',
+  async (restore) => {
+    const h = setup(),
+      user = userEvent.setup()
+    await user.upload(choose(), file('same.txt', 'alpha foo'))
+    await screen.findByTestId('local-file-name')
+    const input = draft()
+    input.setSelectionRange(0, 0)
+    await openFind('foo', 'bar')
+    const stale = nextMatch(),
+      call = vi.fn(input.setSelectionRange.bind(input))
+    let obtained = false
+    Object.defineProperty(input, 'setSelectionRange', {
+      configurable: true,
+      get() {
+        obtained = true
+        h.show(false)
+        if (restore) h.show(true)
+        return call
+      },
+    })
+    try {
+      fireEvent.click(stale)
+      expect(obtained).toBe(true)
+      expect(call).not.toHaveBeenCalled()
+      expect(selectedRange()).toEqual([0, 0])
+    } finally {
+      Reflect.deleteProperty(input, 'setSelectionRange')
+    }
+    expect(stale.isConnected).toBe(false)
+    if (!restore) act(() => h.show(true))
+    stale.click()
+    expect(screen.queryByRole('textbox', { name: 'Find literal text' })).toBeNull()
+    await openFind('foo', 'bar')
+    await user.click(nextMatch())
+    expect(selectedRange()).toEqual([6, 9])
+    expect(h.markers.current()).toBeNull()
+    expect(h.dispatch).not.toHaveBeenCalled()
+  },
+)
+
+test.each(['find', 'search'] as const)(
+  'retired %s close native focus does not refocus editor',
+  async (mode) => {
+    const h = setup(),
+      user = userEvent.setup()
+    await user.upload(choose(), file('same.txt', 'alpha foo'))
+    await screen.findByTestId('local-file-name')
+    const input = draft()
+    if (mode === 'find') await openFind('foo', 'bar')
+    else await searchDrafts('foo')
+    const close = screen.getByRole('button', {
+      name: mode === 'find' ? 'Close find' : 'Close draft search',
+    })
+    const call = vi.fn(input.focus.bind(input))
+    let obtained = false
+    Object.defineProperty(input, 'focus', {
+      configurable: true,
+      get() {
+        obtained = true
+        h.show(false)
+        h.show(true)
+        return call
+      },
+    })
+    try {
+      fireEvent.click(close)
+      expect(obtained).toBe(true)
+      expect(call).not.toHaveBeenCalled()
+    } finally {
+      Reflect.deleteProperty(input, 'focus')
+    }
+    expect(close.isConnected).toBe(false)
+    expect(document.activeElement).not.toBe(input)
+    expect(h.markers.current()).toBeNull()
+    expect(h.dispatch).not.toHaveBeenCalled()
+  },
+)
+
+test('open draft range accessor cannot use a hidden and restored panel', async () => {
+  const h = setup(),
+    user = userEvent.setup()
+  await user.upload(choose(), file('same.txt', 'alpha foo'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.setSelectionRange(0, 0)
+  await searchDrafts('foo')
+  const stale = openSearchHit(1, 1, 7)
+  const call = vi.fn(input.setSelectionRange.bind(input))
+  let obtained = false
+  Object.defineProperty(input, 'setSelectionRange', {
+    configurable: true,
+    get() {
+      obtained = true
+      h.show(false)
+      h.show(true)
+      return call
+    },
+  })
+  try {
+    fireEvent.click(stale)
+    expect(obtained).toBe(true)
+    expect(call).not.toHaveBeenCalled()
+    expect(selectedRange()).toEqual([0, 0])
+  } finally {
+    Reflect.deleteProperty(input, 'setSelectionRange')
+  }
+  expect(stale.isConnected).toBe(false)
+  await searchDrafts('alpha')
+  await user.click(openSearchHit(1, 1, 1))
+  expect(selectedRange()).toEqual([0, 5])
+  expect(h.markers.current()).toBeNull()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('cross-draft query value accessor cannot switch after its scope was retired', async () => {
+  const h = setup(),
+    user = userEvent.setup()
+  await user.upload(choose(), [file('same.txt', 'alpha foo'), file('same.txt', 'beta foo')])
+  const switcher = (await screen.findByRole('combobox', {
+    name: 'Open files',
+  })) as HTMLSelectElement
+  await searchDrafts('foo')
+  const query = draftSearchInput() as HTMLInputElement
+  const stale = openSearchHit(2, 1, 6)
+  const own = Object.getOwnPropertyDescriptor(query, 'value')
+  const original = own ?? Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!
+  let obtained = false
+  Object.defineProperty(query, 'value', {
+    configurable: true,
+    enumerable: original.enumerable ?? false,
+    get() {
+      const raw = original.get!.call(query) as string
+      if (!obtained) {
+        obtained = true
+        h.show(false)
+        h.show(true)
+      }
+      return raw
+    },
+    set: original.set!,
+  })
+  try {
+    fireEvent.click(stale)
+    expect(obtained).toBe(true)
+    expect(draft().value).toBe('alpha foo')
+    expect(switcher.value).toBe('0')
+  } finally {
+    if (own) Object.defineProperty(query, 'value', own)
+    else Reflect.deleteProperty(query, 'value')
+  }
+  expect(stale.isConnected).toBe(false)
+  await searchDrafts('foo')
+  await user.click(openSearchHit(2, 1, 6))
+  expect(draft().value).toBe('beta foo')
+  expect(selectedRange()).toEqual([5, 8])
+  expect(h.markers.current()).toBeNull()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('returning to the same Find query during native selection does not re-arm the old intent', async () => {
+  const h = setup(),
+    user = userEvent.setup()
+  await user.upload(choose(), file('same.txt', 'foo other'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.setSelectionRange(0, 0)
+  await openFind('foo', 'bar')
+  const native = input.setSelectionRange
+  const call = vi.fn((start: number, end: number) => {
+    native.call(input, start, end)
+    flushSync(() => fireEvent.change(search(), { target: { value: 'other' } }))
+    flushSync(() => fireEvent.change(search(), { target: { value: 'foo' } }))
+  })
+  Object.defineProperty(input, 'setSelectionRange', { value: call, configurable: true })
+  try {
+    fireEvent.click(nextMatch())
+    expect(call).toHaveBeenCalledTimes(1)
+    expect(search().value).toBe('foo')
+    expect(selectedRange()).toEqual([0, 3])
+    expect(replaceMatch().disabled).toBe(true)
+    expect(h.markers.current()).toBeNull()
+  } finally {
+    Reflect.deleteProperty(input, 'setSelectionRange')
+  }
+  await user.click(nextMatch())
+  expect(replaceMatch().disabled).toBe(false)
   expect(h.dispatch).not.toHaveBeenCalled()
 })

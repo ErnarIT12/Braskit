@@ -1,56 +1,33 @@
-import { Button } from '@braskit/ui'
 import type { PanelHostApi, PanelWindowLocation } from '@braskit/workbench'
-import {
-  useCallback,
-  useContext,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type RefObject,
-} from 'react'
+import { useCallback, useMemo, useRef, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useSession, useWorkbenchProject } from '../../providers.tsx'
 import { textareaDisplayValue } from '../../review-handoff/model.ts'
-import { ReviewHandoffContext } from '../../review-handoff/scope.ts'
 import {
-  FIND_LITERAL_LIMIT,
   findLiteralMatches,
   replaceLiteralMatch,
   sameMatch,
   stepLiteralMatch,
   validLiteral,
-  type LiteralMatch,
 } from './find-literal.ts'
-
 import { useDraftPosition } from './use-draft-position.tsx'
 import { useLineIndent } from './use-line-indent.tsx'
-type Draft = { id: number; original: string; draft: string }
-type Chosen = { file: Draft; element: HTMLTextAreaElement; match: LiteralMatch }
-type View = {
-  open: boolean
-  query: string
-  replacement: string
-  chosen: Chosen | null
-  feedback: 'invalid' | 'limit' | 'lineBreaks' | 'select' | 'replaced' | 'unchanged' | null
-}
-const resetView = (): View => ({
-  open: false,
-  query: '',
-  replacement: '',
-  chosen: null,
-  feedback: null,
-})
-const selection = (element: HTMLTextAreaElement) => ({
-  start: element.selectionStart,
-  end: element.selectionEnd,
-})
-
+import {
+  focusTextareaSurface,
+  matchesTextareaRange,
+  readTextareaSurface,
+  selectTextareaSurface,
+} from './draft-surface.ts'
+import type { DraftRange } from './draft-position.ts'
+import { LocalLiteralFindControls } from './LocalLiteralFindControls.tsx'
+import { useDraftNavigationScope } from './use-draft-navigation-scope.ts'
+import { invokePositionAction } from './draft-position-native.ts'
+import { ownsQueryFocus, useEditorCommitFocus } from './query-focus.ts'
+import { resetView, type Draft, type View, type PendingFindFocus } from './find-view.ts'
 /** Always keyed by the active local file, not by its name or text. */
 export function LocalDraftEditor({
   file,
   draftRef,
-  afterIndentCommit,
+  afterEditorCommit,
   draftId,
   location,
   visibility,
@@ -61,7 +38,7 @@ export function LocalDraftEditor({
 }: {
   file: Draft
   draftRef: RefObject<HTMLTextAreaElement | null>
-  afterIndentCommit: RefObject<(() => void) | null>
+  afterEditorCommit: RefObject<(() => void) | null>
   draftId: string
   location: PanelWindowLocation | undefined
   visibility: PanelHostApi['panelVisibility']
@@ -71,9 +48,6 @@ export function LocalDraftEditor({
   selectionChanged(): void
 }) {
   const { t } = useTranslation()
-  const client = useSession()
-  const project = useWorkbenchProject()
-  const broker = useContext(ReviewHandoffContext)
   const root = useRef<HTMLDivElement>(null)
   const queryRef = useRef<HTMLInputElement>(null)
   const replacementRef = useRef<HTMLInputElement>(null)
@@ -83,6 +57,19 @@ export function LocalDraftEditor({
     held.current = next
     setView(next)
   }, [])
+  const intent = useRef<object>({})
+  const pendingFocus = useRef<PendingFindFocus | null>(null)
+  const afterIndentCommit = useRef<(() => void) | null>(null)
+  const publishIntent = useCallback(
+    (next: View) => {
+      pendingFocus.current = null
+      intent.current = {}
+      publish(next)
+    },
+    [publish],
+  )
+  const retireScope = useCallback(() => publishIntent(resetView()), [publishIntent])
+  const scope = useDraftNavigationScope(location, visibility, retireScope)
   const position = useDraftPosition({
     file,
     root,
@@ -111,85 +98,123 @@ export function LocalDraftEditor({
       position.refresh()
     },
   })
-  useLayoutEffect(() => {
-    const clear = () => publish(resetView())
-    clear()
-    const offLink = client.connection.subscribe(clear)
-    const offDock = location?.onChange(clear)
-    const offProject =
-      project !== null && broker
-        ? broker.subscribe(() => {
-            if (!broker.matches(project, client)) clear()
-          })
-        : undefined
-    return () => {
-      held.current = null
-      offLink()
-      offDock?.()
-      offProject?.()
-    }
-  }, [client, location, project, broker, publish])
-  useLayoutEffect(() => {
-    if (view.open) queryRef.current?.focus()
-  }, [view.open])
-
+  useEditorCommitFocus({
+    pending: pendingFocus,
+    indentCommit: afterIndentCommit,
+    editorCommit: afterEditorCommit,
+    attempt(item) {
+      const input = queryRef.current
+      const exact = () =>
+        input !== null &&
+        queryRef.current === input &&
+        item.view === view &&
+        held.current === view &&
+        view.open &&
+        item.intent === intent.current &&
+        item.scopeId === scope.id &&
+        item.file === file &&
+        scope.current() &&
+        ownsQueryFocus(input, item.origin)
+      if (!exact()) return 'consumed'
+      if (!input || !live(input, view)) return 'defer'
+      if (exact()) focusQuery(view, item.origin)
+      return 'consumed'
+    },
+  })
   const matches = useMemo(
     () => (view.open ? findLiteralMatches(file.draft, view.query) : []),
     [file.draft, view.open, view.query],
   )
   const chosen = view.chosen?.file === file ? view.chosen : null
   const selectedIndex = chosen ? matches.findIndex((match) => sameMatch(match, chosen.match)) : -1
-
-  function live(control: HTMLElement): HTMLTextAreaElement | null {
-    const element = draftRef.current
-    const container = root.current
-    if (
-      held.current !== view ||
-      !sourceLive() ||
-      !container?.isConnected ||
-      container.ownerDocument !== window.document ||
-      !control.isConnected ||
-      control.ownerDocument !== window.document ||
-      !container.contains(control) ||
-      !element?.isConnected ||
-      element.ownerDocument !== window.document ||
-      !container.contains(element) ||
-      element.value !== textareaDisplayValue(file.draft) ||
-      (project !== null && broker !== null && !broker.matches(project, client))
-    )
+  function live(control: HTMLElement, expected = view): HTMLTextAreaElement | null {
+    const element = draftRef.current,
+      container = root.current
+    const exact = () =>
+      scope.current() &&
+      held.current === expected &&
+      draftRef.current === element &&
+      root.current === container &&
+      container?.isConnected === true &&
+      container.ownerDocument === window.document &&
+      control.isConnected &&
+      control.ownerDocument === window.document &&
+      container.contains(control) &&
+      !control.closest('[hidden]') &&
+      !control.matches(':disabled') &&
+      element?.isConnected === true &&
+      element.ownerDocument === window.document &&
+      container.contains(element) &&
+      !element.closest('[hidden]')
+    if (!element || !exact()) return null
+    try {
+      if (!sourceLive() || element.value !== textareaDisplayValue(file.draft) || !scope.permits())
+        return null
+    } catch {
       return null
-    return element
+    }
+    return exact() ? element : null
   }
-
+  function focusQuery(expected: View, origin: Element | null = document.activeElement) {
+    const input = queryRef.current,
+      before = intent.current
+    if (!input) return
+    const permitted = () =>
+      live(input, expected) !== null &&
+      queryRef.current === input &&
+      intent.current === before &&
+      scope.current() &&
+      ownsQueryFocus(input, origin)
+    invokePositionAction(input, () => input.focus, permitted)
+  }
   function open(control: HTMLElement) {
-    if (!live(control)) return
+    const element = live(control)
+    if (!element) return
     indent.retireFindTransition()
     position.retire()
     retireReplacement()
-    if (view.open) queryRef.current?.focus()
-    else publish({ ...resetView(), open: true })
+    if (live(control) !== element) return
+    if (view.open) focusQuery(view)
+    else {
+      const origin = document.activeElement,
+        next = { ...resetView(), open: true }
+      publishIntent(next)
+      pendingFocus.current = { view: next, intent: intent.current, scopeId: scope.id, file, origin }
+    }
   }
-
   function close(control: HTMLElement) {
     const element = live(control)
     if (!element) return
     indent.retireFindTransition()
     retireReplacement()
-    publish(resetView())
-    element.focus()
+    if (live(control) !== element) return
+    const next = resetView()
+    publishIntent(next)
+    focusTextareaSurface(
+      element,
+      textareaDisplayValue(file.draft),
+      () => live(element, next) === element,
+    )
   }
-
   function changeLiteral(control: HTMLInputElement, key: 'query' | 'replacement') {
-    if (!live(control)) return
+    const element = live(control),
+      input = key === 'query' ? queryRef : replacementRef
+    if (!element || input.current !== control) return
     retireReplacement()
+    if (live(control) !== element || input.current !== control) return
     const value = control.value
+    if (live(control) !== element || input.current !== control) return
     if (!validLiteral(value)) {
-      publish({ ...view, chosen: null, feedback: 'invalid' })
+      publishIntent({ ...view, chosen: null, feedback: 'invalid' })
       return
     }
-    publish({ ...view, [key]: value, chosen: key === 'query' ? null : view.chosen, feedback: null })
+    publishIntent({
+      ...view,
+      [key]: value,
+      chosen: key === 'query' ? null : view.chosen,
+      feedback: null,
+    })
   }
-
   function literalInputsMatch(): boolean {
     const query = queryRef.current
     const replacement = replacementRef.current
@@ -206,69 +231,129 @@ export function LocalDraftEditor({
       replacement.value === view.replacement
     )
   }
-
+  function selectionLive(
+    control: HTMLElement,
+    element: HTMLTextAreaElement,
+    expected: View,
+    display: string,
+    range: DraftRange,
+  ): boolean {
+    try {
+      const exactSelection = () =>
+        literalInputsMatch() && matchesTextareaRange(element, display, range)
+      return (
+        live(control, expected) === element &&
+        exactSelection() &&
+        live(control, expected) === element &&
+        exactSelection() &&
+        held.current === expected &&
+        draftRef.current === element &&
+        scope.current()
+      )
+    } catch {
+      return false
+    }
+  }
   function navigate(direction: 1 | -1, control: HTMLElement) {
     const element = live(control)
     if (!element || !view.open) return
+    const before = intent.current
     retireReplacement()
+    if (live(control) !== element) return
     if (!literalInputsMatch()) {
-      publish({ ...view, chosen: null, feedback: 'select' })
+      if (live(control) === element) publish({ ...view, chosen: null, feedback: 'select' })
       return
     }
-    const match = stepLiteralMatch(matches, selection(element), direction)
+    const display = textareaDisplayValue(file.draft)
+    const reading = readTextareaSurface(element, display)
+    if (!reading) return
+    const match = stepLiteralMatch(matches, reading.range, direction)
     if (!match) return
-    element.focus()
-    element.setSelectionRange(match.start, match.end)
-    selectionChanged()
-    position.refresh()
+    const allowed = () =>
+      intent.current === before &&
+      selectionLive(control, element, view, display, reading.range) &&
+      intent.current === before &&
+      scope.current()
+    if (!focusTextareaSurface(element, display, allowed)) return
+    if (
+      !selectTextareaSurface(
+        element,
+        display,
+        match,
+        () => allowed() && document.activeElement === element,
+      )
+    )
+      return
     const current = held.current
     if (
       !current?.open ||
       current.query !== view.query ||
       current.replacement !== view.replacement ||
-      !sourceLive() ||
-      draftRef.current !== element ||
-      !element.isConnected ||
-      element.ownerDocument !== window.document ||
-      element.value !== textareaDisplayValue(file.draft) ||
-      !literalInputsMatch() ||
-      !sameMatch(selection(element), match)
+      !selectionLive(element, element, current, display, match) ||
+      document.activeElement !== element ||
+      intent.current !== before ||
+      !scope.current()
     )
       return
-    publish({ ...current, chosen: { file, element, match }, feedback: null })
+    selectionChanged()
+    position.refresh()
+    const next = held.current
+    if (
+      !next?.open ||
+      next.query !== view.query ||
+      next.replacement !== view.replacement ||
+      !selectionLive(element, element, next, display, match) ||
+      intent.current !== before ||
+      !scope.current()
+    )
+      return
+    publish({ ...next, chosen: { file, element, match }, feedback: null })
   }
-
   function replace(control: HTMLElement) {
     const element = live(control)
     if (!element || !view.open) return
     retireReplacement()
+    if (live(control) !== element) return
+    const display = textareaDisplayValue(file.draft)
+    const reading = readTextareaSurface(element, display)
+    const target = chosen
     if (
       !literalInputsMatch() ||
-      !chosen ||
-      chosen.element !== element ||
-      !sameMatch(selection(element), chosen.match)
+      !reading ||
+      !target ||
+      target.element !== element ||
+      !sameMatch(reading.range, target.match)
     ) {
-      publish({ ...view, chosen: null, feedback: 'select' })
+      if (live(control) === element) publish({ ...view, chosen: null, feedback: 'select' })
       return
     }
+    const allowed = () => selectionLive(control, element, view, display, target.match)
+    if (!allowed()) return
     const result = replaceLiteralMatch(
       file.draft,
-      element.value,
+      reading.display,
       view.query,
       view.replacement,
-      chosen.match,
+      target.match,
     )
+    if (!allowed()) return
     if (result.kind !== 'ready') {
       publish({ ...view, feedback: result.kind })
       return
     }
+    if (!focusTextareaSurface(element, display, allowed) || !allowed()) return
     const changed = result.draft !== file.draft
-    publish({ ...view, chosen: null, feedback: changed ? 'replaced' : 'unchanged' })
-    if (changed) edit(result.draft)
-    element.focus()
+    if (changed && !edit(result.draft, false, allowed)) return
+    if (held.current === view)
+      publish({ ...view, chosen: null, feedback: changed ? 'replaced' : 'unchanged' })
   }
-
   function onSelect(element: HTMLTextAreaElement) {
+    if (
+      draftRef.current !== element ||
+      !element.isConnected ||
+      element.ownerDocument !== window.document
+    )
+      return
     selectionChanged()
     position.refresh()
     const current = held.current
@@ -276,11 +361,16 @@ export function LocalDraftEditor({
     if (
       current &&
       selected &&
-      (selected.element !== element || !sameMatch(selection(element), selected.match))
+      (selected.element !== element ||
+        !matchesTextareaRange(
+          element,
+          textareaDisplayValue(selected.file.draft),
+          selected.match,
+        )) &&
+      held.current === current
     )
       publish({ ...current, chosen: null, feedback: null })
   }
-
   return (
     <div
       ref={root}
@@ -315,116 +405,19 @@ export function LocalDraftEditor({
         }
       }}
     >
-      {view.open ? (
-        <div
-          role="group"
-          aria-label={t('panel.localFile.find.group')}
-          className="grid min-w-0 gap-2 rounded-(--bk-radius) border border-border p-2"
-        >
-          <label className="grid min-w-0 gap-1">
-            {t('panel.localFile.find.query')}
-            <input
-              ref={queryRef}
-              value={view.query}
-              maxLength={FIND_LITERAL_LIMIT}
-              spellCheck={false}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              onChange={(event) => changeLiteral(event.currentTarget, 'query')}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  event.preventDefault()
-                  navigate(event.shiftKey ? -1 : 1, event.currentTarget)
-                }
-              }}
-              className="min-w-0 rounded-(--bk-radius) border border-border bg-bg p-1"
-            />
-          </label>
-          <p role="status">
-            {!view.query
-              ? t('panel.localFile.find.empty')
-              : matches.length === 0
-                ? t('panel.localFile.find.noMatches')
-                : selectedIndex < 0
-                  ? t('panel.localFile.find.count', { count: matches.length })
-                  : t('panel.localFile.find.position', {
-                      index: selectedIndex + 1,
-                      count: matches.length,
-                    })}
-          </p>
-          <div className="flex flex-wrap gap-1">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
-              disabled={!matches.length}
-              onClick={(event) => navigate(-1, event.currentTarget)}
-            >
-              {t('panel.localFile.find.previous')}
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
-              disabled={!matches.length}
-              onClick={(event) => navigate(1, event.currentTarget)}
-            >
-              {t('panel.localFile.find.next')}
-            </Button>
-          </div>
-          <label className="grid min-w-0 gap-1">
-            {t('panel.localFile.find.replacement')}
-            <input
-              ref={replacementRef}
-              value={view.replacement}
-              maxLength={FIND_LITERAL_LIMIT}
-              spellCheck={false}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              onChange={(event) => changeLiteral(event.currentTarget, 'replacement')}
-              className="min-w-0 rounded-(--bk-radius) border border-border bg-bg p-1"
-            />
-          </label>
-          <div className="flex flex-wrap gap-1">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
-              disabled={selectedIndex < 0}
-              onClick={(event) => replace(event.currentTarget)}
-            >
-              {t('panel.localFile.find.replace')}
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
-              onClick={(event) => close(event.currentTarget)}
-            >
-              {t('panel.localFile.find.close')}
-            </Button>
-          </div>
-          {view.feedback && <p role="status">{t(`panel.localFile.find.${view.feedback}`)}</p>}
-        </div>
-      ) : (
-        <div>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
-            onClick={(event) => open(event.currentTarget)}
-          >
-            {t('panel.localFile.find.open')}
-          </Button>
-        </div>
-      )}
+      <LocalLiteralFindControls
+        key={`find-scope-${scope.id}`}
+        view={view}
+        selectedIndex={selectedIndex}
+        matchCount={matches.length}
+        queryRef={queryRef}
+        replacementRef={replacementRef}
+        open={open}
+        close={close}
+        changeLiteral={changeLiteral}
+        navigate={navigate}
+        replace={replace}
+      />
       <label htmlFor={draftId}>{t('panel.localFile.draft')}</label>
       <textarea
         key={file.id}

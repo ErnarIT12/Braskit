@@ -44,7 +44,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const active = useRef<LocalFileBatch | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const draftRef = useRef<HTMLTextAreaElement>(null)
-  const afterIndentCommit = useRef<(() => void) | null>(null)
+  const afterEditorCommit = useRef<(() => void) | null>(null)
   const focusAfterClose = useRef<number | null>(null)
   const nextFileId = useRef(0)
   const downloadable = useRef<LocalFile | null>(null)
@@ -106,15 +106,18 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     root,
     draftRef,
     location,
+    visibility: api.panelVisibility,
     files: view?.files,
     file,
     canUse: () => file !== null && sourceLive(file),
-    switchTo: (index) => {
-      if (!view) return
+    switchTo: (index, permit) => {
+      if (!view || !file || !view.files[index] || !permit()) return false
       retireCoding()
       retireReplacement()
+      if (!permit() || !exactDraft(file)) return false
       downloadable.current = null
       setState({ ...view, index, diff: null, status: 'idle' })
+      return true
     },
     retireSelection: () => {
       disarmSelection()
@@ -216,7 +219,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   useLayoutEffect(() => {
     downloadable.current = loading ? null : file
     selectSearchHit()
-    afterIndentCommit.current?.()
+    afterEditorCommit.current?.()
     return () => {
       downloadable.current = null
     }
@@ -435,7 +438,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                 key={file.id}
                 file={file}
                 draftRef={draftRef}
-                afterIndentCommit={afterIndentCommit}
+                afterEditorCommit={afterEditorCommit}
                 draftId={draftId}
                 location={location}
                 visibility={api.panelVisibility}
