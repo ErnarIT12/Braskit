@@ -5,6 +5,7 @@ import { expect, test, type ElectronApplication } from '@playwright/test'
 import { launchAgentFixture } from './agent-server.ts'
 import { registerPackagedParallelCodingSmoke } from './packaged-parallel-draft-coding.ts'
 import { registerPackagedDraftCodingSmoke } from './packaged-draft-coding.ts'
+import { registerPackagedFileCatalogSmoke } from './packaged-file-catalog.ts'
 import { exercisePackagedReplyReplacement } from './packaged-reply-replacement.ts'
 import { CONNECTED } from './support.ts'
 
@@ -16,6 +17,7 @@ type LaunchPackaged = (
 ) => Promise<ElectronApplication>
 
 export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
+  registerPackagedFileCatalogSmoke(launch)
   registerPackagedDraftCodingSmoke(launch)
   registerPackagedParallelCodingSmoke(launch)
   test('staged Windows runs a fixture review pair once after reconnect', async () => {
