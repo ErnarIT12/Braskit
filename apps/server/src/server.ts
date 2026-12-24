@@ -43,6 +43,7 @@ import { createDraftCodingRuns } from './agents/draft-coding-runs.ts'
 import { draftCodingMethods } from './agents/draft-coding-rpc.ts'
 import { createParallelDraftCodingRuns } from './agents/parallel-draft-coding-runs.ts'
 import { parallelDraftCodingMethods } from './agents/parallel-draft-coding-rpc.ts'
+import { createCodingProjectOverview } from './agents/coding-project-overview.ts'
 import { createAgentPreviews } from './agents/preview.ts'
 import { createReviewUsage } from './agents/review-usage.ts'
 import {
@@ -198,6 +199,12 @@ async function serve(
       codingRuns.occupied() || (codingRuns.configured() && !codingRuns.canAdmit()),
     newId: randomUUID,
   })
+  const codingOverview = createCodingProjectOverview({
+    storage,
+    single: codingRuns,
+    parallel: parallelRuns,
+    isCommitted: () => !state.db.isTransaction,
+  })
   const worker = createEffectWorker({
     core,
     storage,
@@ -222,6 +229,7 @@ async function serve(
       ...agentMethods(core, storage, options.agentProvider),
       ...draftCodingMethods(codingRuns),
       ...parallelDraftCodingMethods(parallelRuns),
+      codingOverview.method,
       ...reviewBatchMethods(core, storage, options.agentProvider),
       reviewBatchHistoryMethod(state.db, storage),
       reviewUsageMethod(reviewUsage),
@@ -242,6 +250,7 @@ async function serve(
   })
   // Isolated listeners: a client that cannot be served must not keep the queue
   // from seeing the new work.
+  const stopCodingOverview = core.onCommit(codingOverview.committed)
   const stopCodingRuns = core.onCommit(codingRuns.committed)
   const stopParallelRuns = core.onCommit(parallelRuns.committed)
   core.onCommit(({ position, ops }) => rpc.publish({ position, ops }))
@@ -292,6 +301,8 @@ async function serve(
   })
 
   async function shutdown() {
+    codingOverview.close()
+    stopCodingOverview()
     codingRuns.close()
     parallelRuns?.close()
     stopCodingRuns()
