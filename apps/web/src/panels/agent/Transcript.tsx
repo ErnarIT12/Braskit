@@ -7,12 +7,23 @@ import {
   type AgentLiveSnapshot,
 } from '@braskit/contracts'
 import { Button } from '@braskit/ui'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useConnection, useSession } from '../../providers.tsx'
+import type { PanelWindowLocation } from '@braskit/workbench'
 import { ReviewComparison } from './ReviewComparison.tsx'
+import { ReplyReplacement } from './ReplyReplacement.tsx'
+import { createReplyProof, validReplyRows } from './reply-replacement-proof.ts'
 
-function Entry({ item, compare = false }: { item: AgentItem; compare?: boolean }) {
+function Entry({
+  item,
+  compare = false,
+  replacement,
+}: {
+  item: AgentItem
+  compare?: boolean
+  replacement?: ReactNode
+}) {
   const { t } = useTranslation()
   switch (item.kind) {
     case 'user_message':
@@ -32,6 +43,7 @@ function Entry({ item, compare = false }: { item: AgentItem; compare?: boolean }
           </span>
           <p className="wrap-anywhere whitespace-pre-wrap">{item.text}</p>
           {compare && item.kind === 'assistant_text' && <ReviewComparison reply={item.text} />}
+          {replacement}
         </div>
       )
     case 'notice':
@@ -67,6 +79,8 @@ export function Transcript({
   retrying,
   retryLocked,
   renderActivity,
+  replacementLocation,
+  replacementPermits,
 }: {
   sessionId: string
   activeTurnId: string | null
@@ -75,6 +89,8 @@ export function Transcript({
   retrying: string | null
   retryLocked: string | undefined
   renderActivity?(events: readonly AgentItem[] | null): ReactNode
+  replacementLocation?: PanelWindowLocation | undefined
+  replacementPermits?(): boolean
 }) {
   const { t } = useTranslation()
   const { rpc, connection: connectionStore } = useSession()
@@ -89,6 +105,8 @@ export function Transcript({
     sessionId: string
   } | null>(null)
   const [entries, setEntries] = useState<AgentItem[]>([])
+  const [replyProof] = useState(createReplyProof)
+  const proven = useSyncExternalStore(replyProof.subscribe, replyProof.get)
   const [partial, setPartial] = useState(false)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const log = useRef<HTMLDivElement>(null)
@@ -105,6 +123,19 @@ export function Transcript({
     // Subscriptions belong to this panel. The session's global collection cache is
     // keyed only by topic name, so it cannot distinguish two transcripts.
     const rows = new Map<string, AgentItem>()
+    const link = connectionStore.getState()
+    let alive = true
+    let fresh = false
+    let linkRetired = false
+    const retireProof = () => {
+      fresh = false
+      replyProof.clear()
+    }
+    const offConnection = connectionStore.subscribe(() => {
+      // An old subscription cannot regain replacement authority after a connection ABA.
+      linkRetired = true
+      retireProof()
+    })
     function confirmActivity() {
       // Other collections can finish resubscribing before this transcript.
       // Only acknowledge data on the connection this subscription has confirmed.
@@ -112,35 +143,72 @@ export function Transcript({
       if (observed.status === 'open') setActivityReady({ connection: observed, sessionId })
     }
     function publish() {
+      if (!alive) return
       confirmActivity()
-      setEntries([...rows.values()].sort((a, b) => a.seq - b.seq))
+      const items = [...rows.values()].sort((a, b) => a.seq - b.seq)
+      if (
+        fresh &&
+        !linkRetired &&
+        link.status === 'open' &&
+        connectionStore.getState() === link &&
+        validReplyRows(items, sessionId)
+      )
+        replyProof.publish({ connection: link, sessionId, rows: items })
+      else retireProof()
+      setEntries(items)
       setStatus('ready')
     }
-    return rpc.subscribe(
+    const unsubscribe = rpc.subscribe(
       agentTranscriptTopic,
       { sessionId },
       {
         snapshot({ items, hasMore }) {
+          if (!alive) return
+          retireProof()
+          fresh =
+            !linkRetired &&
+            link.status === 'open' &&
+            connectionStore.getState() === link &&
+            validReplyRows(items, sessionId)
           rows.clear()
           for (const item of items) if (item.sessionId === sessionId) rows.set(item.id, item)
           setPartial(hasMore)
           publish()
         },
         delta({ upsert, remove }) {
+          if (!alive) return
+          if (
+            !validReplyRows(upsert, sessionId) ||
+            new Set(remove).size !== remove.length ||
+            upsert.some((row) => remove.includes(row.id))
+          )
+            retireProof()
           for (const item of upsert) if (item.sessionId === sessionId) rows.set(item.id, item)
           for (const id of remove) rows.delete(id)
           publish()
         },
         resumed() {
+          if (!alive) return
+          linkRetired = true
+          retireProof()
           confirmActivity()
         },
         end() {
+          if (!alive) return
+          linkRetired = true
+          retireProof()
           setStatus('error')
           setActivityReady(null)
         },
       },
     )
-  }, [connectionStore, rpc, sessionId])
+    return () => {
+      alive = false
+      retireProof()
+      offConnection()
+      unsubscribe()
+    }
+  }, [connectionStore, rpc, sessionId, replyProof])
 
   useEffect(() => {
     if (connection.status !== 'open') return
@@ -215,6 +283,21 @@ export function Transcript({
             <Entry
               item={item}
               key={item.id}
+              replacement={
+                proven &&
+                proven.connection === connection &&
+                proven.sessionId === sessionId &&
+                item.kind === 'assistant_text' &&
+                proven.rows.at(-2) === item &&
+                replacementPermits ? (
+                  <ReplyReplacement
+                    proof={replyProof}
+                    snapshot={proven}
+                    location={replacementLocation}
+                    selected={replacementPermits}
+                  />
+                ) : null
+              }
               compare={
                 item.kind === 'assistant_text' &&
                 item.parentToolCallItemId === null &&

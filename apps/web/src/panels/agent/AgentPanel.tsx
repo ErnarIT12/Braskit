@@ -165,7 +165,6 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     current.requested.model === null &&
     current.requested.effort === null &&
     current.queue.count === 0
-
   function actionOwner() {
     const root = panelRoot.current
     const mounted = () => root !== null && panelRoot.current === root
@@ -185,15 +184,12 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
     }
     return { mounted, scoped, onConnection, canDispatch }
   }
-
   function chooseSession(target: string) {
     retireActivity()
     retire()
-    // Ordinary errors are transient. An unknown send outcome must still be visible on return.
     if (failure && failure !== 'panel.agent.uncertain') recordFailure(sessionId, null)
     setSessionId(target)
   }
-
   async function retry(turnId: string) {
     const owner = actionOwner()
     if (
@@ -358,7 +354,6 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
       />
     )
   }
-
   return (
     <div ref={panelRoot} className="flex h-full min-h-0 flex-col text-sm" data-testid="panel-agent">
       <header className="flex flex-wrap items-center gap-2 border-b border-border p-3">
@@ -413,6 +408,16 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
           retrying={retrying}
           retryLocked={retried[sessionId]}
           renderActivity={showActivity}
+          replacementLocation={api.windowLocation}
+          replacementPermits={() =>
+            activeActivity.current === activityEpoch &&
+            workbenchProject === projectId &&
+            sessionPicker.current?.value === sessionId &&
+            projectPicker.current?.value === projectId &&
+            !pending &&
+            !sending.current &&
+            !batchHeld.current
+          }
         />
       ) : (
         <div className="grid flex-1 place-content-center gap-2 overflow-auto p-5 text-muted">
