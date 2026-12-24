@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication } from '@playwright/test'
+import type { WebContents } from 'electron'
 import { CONNECTED } from './support.ts'
 
 type Launch = (
@@ -69,7 +70,8 @@ export function registerPackagedFileCatalogSmoke(launch: Launch) {
       const win = await desktop.browserWindow(page)
       const gate = await win.evaluateHandle((win) => {
         const state = { count: 0 }
-        win.webContents.session.on('will-download', (event) => {
+        const contents: WebContents = win.webContents
+        contents.session.on('will-download', (event) => {
           state.count++
           event.preventDefault()
         })
