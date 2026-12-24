@@ -162,13 +162,14 @@ export function useReviewOverview(options: Options) {
           summary,
           blocked,
           onToggle(source: HTMLButtonElement) {
-            if (!permits(source) || held.current !== owner) return
+            if (!permits(source) || held.current !== owner) return false
             if (owner) close()
             else {
               const ticket = {}
               held.current = ticket
               setOwner(ticket)
             }
+            return true
           },
           canInspect(id: string) {
             return !blocked && inspectable(id)

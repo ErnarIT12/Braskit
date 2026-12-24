@@ -1,8 +1,9 @@
 import type { AgentItem, AgentSession, Project } from '@braskit/contracts'
 import { Button } from '@braskit/ui'
 import type { PanelWindowLocation } from '@braskit/workbench'
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ProjectReviewUsage } from './ProjectReviewUsage.tsx'
 import { ReviewRunHistory } from './ReviewRunHistory.tsx'
 import { ReviewUsage } from './ReviewUsage.tsx'
 import {
@@ -28,6 +29,9 @@ function ActivityTime({ at, label }: { at: string; label: string | null }) {
 }
 
 export function ReviewActivity(props: {
+  activityEpoch: object
+  activeActivity: RefObject<object>
+  retireActivity(): void
   projectId: string | null
   currentProject: Project | null
   location: PanelWindowLocation | undefined
@@ -40,7 +44,7 @@ export function ReviewActivity(props: {
     | {
         summary: readonly ReviewProjectSummary[] | null
         blocked: boolean
-        onToggle(source: HTMLButtonElement): void
+        onToggle(source: HTMLButtonElement): boolean
         canInspect(id: string): boolean
         onInspect(id: string, source: HTMLButtonElement): void
       }
@@ -123,7 +127,9 @@ export function ReviewActivity(props: {
                 aria-pressed={overview !== null}
                 aria-disabled={props.projectOverview.blocked || undefined}
                 aria-describedby={props.projectOverview.blocked ? overviewHintId : undefined}
-                onClick={(event) => props.projectOverview?.onToggle(event.currentTarget)}
+                onClick={(event) => {
+                  if (props.projectOverview?.onToggle(event.currentTarget)) props.retireActivity()
+                }}
               >
                 {t('panel.activity.overview.toggle')}
               </Button>
@@ -134,6 +140,20 @@ export function ReviewActivity(props: {
               )}
             </>
           )}
+          {!overview &&
+            props.connected &&
+            props.status === 'ready' &&
+            props.currentProject &&
+            props.currentProject.id === props.projectId &&
+            props.currentProject.inspection.status === 'ok' && (
+              <ProjectReviewUsage
+                key={`usage:${props.currentProject.id}:${props.sessionId ?? ''}`}
+                project={props.currentProject}
+                activityEpoch={props.activityEpoch}
+                activeActivity={props.activeActivity}
+                location={props.location}
+              />
+            )}
           {!props.connected ? (
             <p>{t('panel.activity.disconnected')}</p>
           ) : props.status === 'unavailable' ? (
