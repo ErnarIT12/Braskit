@@ -38,7 +38,16 @@ export async function exerciseLinuxWorkspaceFoundation(
       FileReader: { prototype: { readAsArrayBuffer(this: unknown, blob: unknown): void } }
       WebSocket: { prototype: { send(this: Socket, data: unknown): void } }
     }
-    const counts = { a: 0, b: 0, reads: 0, status: 0, setup: 0, forbidden: 0 }
+    const counts = {
+      a: 0,
+      b: 0,
+      reads: 0,
+      status: 0,
+      setup: 0,
+      parallelSetup: 0,
+      batchSetup: 0,
+      forbidden: 0,
+    }
     const slice = browser.File.prototype.slice
     const read = browser.FileReader.prototype.readAsArrayBuffer
     const send = browser.WebSocket.prototype.send
@@ -69,6 +78,8 @@ export async function exerciseLinuxWorkspaceFoundation(
           if (call?.type === 'call') {
             if (call.method === 'draftCoding.status') counts.status++
             else if (call.method === 'draftCoding.availability') counts.setup++
+            else if (call.method === 'draftCoding.parallelAvailability') counts.parallelSetup++
+            else if (call.method === 'agent.reviewBatch.available') counts.batchSetup++
             else if (typeof call.method === 'string' && forbidden.has(call.method))
               counts.forbidden++
           }
@@ -119,14 +130,32 @@ export async function exerciseLinuxWorkspaceFoundation(
     await expect(draft).toHaveCount(0)
     await expect(local).not.toContainText('linux-secret-a')
     await expect(local).not.toContainText('linux-secret-b')
-    expect(await observed()).toEqual({ a: 0, b: 0, reads: 0, status: 0, setup: 0, forbidden: 0 })
+    expect(await observed()).toEqual({
+      a: 0,
+      b: 0,
+      reads: 0,
+      status: 0,
+      setup: 0,
+      parallelSetup: 0,
+      batchSetup: 0,
+      forbidden: 0,
+    })
 
     await row(1).click()
     await expect(local.getByTestId('local-file-name')).toHaveText(names[1])
     await expect(draft).toHaveValue(contents[1].replace(/\r\n/g, '\n'))
     await expect(row(0)).toBeEnabled()
     await expect(row(1)).toHaveCount(0)
-    expect(await observed()).toEqual({ a: 0, b: 1, reads: 1, status: 0, setup: 0, forbidden: 0 })
+    expect(await observed()).toEqual({
+      a: 0,
+      b: 1,
+      reads: 1,
+      status: 0,
+      setup: 0,
+      parallelSetup: 0,
+      batchSetup: 0,
+      forbidden: 0,
+    })
 
     await draft.fill('edited only in this local draft')
     await expect(draft).toHaveValue('edited only in this local draft')
@@ -161,9 +190,24 @@ export async function exerciseLinuxWorkspaceFoundation(
     await expect(settings).toBeVisible()
     const setup = settings.getByRole('status', { name: 'Draft Coding (API)' })
     await expect(setup).toHaveText('Configuration not checked')
-    await settings.getByRole('button', { name: 'Check Draft Coding setup' }).click()
+    await settings.getByRole('button', { name: 'Check AI modes' }).click()
     await expect(setup).toHaveText('Not configured on this server')
-    expect(await observed()).toEqual({ a: 0, b: 1, reads: 1, status: 1, setup: 1, forbidden: 0 })
+    await expect(
+      settings.getByRole('status', { name: 'Compare two coding proposals (API)' }),
+    ).toHaveText('Not configured on this server')
+    await expect(settings.getByRole('status', { name: 'Parallel text Review' })).toHaveText(
+      'Parallel Review support is unavailable or uncertain.',
+    )
+    expect(await observed()).toEqual({
+      a: 0,
+      b: 1,
+      reads: 1,
+      status: 1,
+      setup: 1,
+      parallelSetup: 1,
+      batchSetup: 1,
+      forbidden: 0,
+    })
     expect(await readFile(paths[0])).toEqual(Buffer.from(contents[0]))
     expect(await readFile(paths[1])).toEqual(Buffer.from(contents[1]))
   } finally {
