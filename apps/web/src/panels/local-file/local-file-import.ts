@@ -1,8 +1,77 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react'
-import { displayName, type State } from './local-draft-state.ts'
+import { displayName, type LocalFile, type State } from './local-draft-state.ts'
 import { readLocalBatch, type LocalFileBatch } from './read-text.ts'
 
 export type LocalImport = { result: Promise<void>; cancel(): void }
+export type ImportPreflight = { picker: RefObject<object | null>; token: object }
+export type ImportPublication = {
+  read: LocalFileBatch
+  pending: State
+  previous: State | null
+  next: State | null
+}
+
+export function releaseImportPreflight(preflight: ImportPreflight) {
+  if (preflight.picker.current === preflight.token) preflight.picker.current = null
+}
+
+/** Reserve the native catalog chooser before any permit or retirement can reenter New. */
+export function reserveCatalogPicker(
+  picker: RefObject<object | null>,
+  exact: (token: object | null) => boolean,
+  permits: (token: object) => boolean,
+  retire: () => void,
+): object | null {
+  if (!exact(null)) return null
+  const token = {},
+    preflight = { picker, token }
+  picker.current = token
+  let acquired = false
+  try {
+    if (!permits(token) || !exact(token)) return null
+    retire()
+    if (!permits(token) || !exact(token)) return null
+    acquired = true
+    return token
+  } catch {
+    return null
+  } finally {
+    if (!acquired) releaseImportPreflight(preflight)
+  }
+}
+
+/** Retire existing grants and recheck the exact preflight on both sides of cancellation. */
+export function prepareLocalImport(
+  retire: () => void,
+  guard: () => boolean,
+  cancel: () => void,
+  downloadable: RefObject<LocalFile | null>,
+) {
+  retire()
+  if (!guard()) return false
+  cancel()
+  if (!guard()) return false
+  downloadable.current = null
+  return true
+}
+
+/** Keep a completed read physically reserved until its exact terminal state actually commits. */
+export function releaseImportPublication(
+  publication: RefObject<ImportPublication | null>,
+  active: RefObject<LocalFileBatch | null>,
+  state: State | null,
+) {
+  const item = publication.current
+  if (!item) return
+  if (
+    active.current !== item.read ||
+    state === item.next ||
+    (state !== item.pending && state !== item.previous)
+  ) {
+    publication.current = null
+    if (active.current === item.read) active.current = null
+  }
+}
 
 type ImportOptions = {
   chosen: ArrayLike<File>
@@ -14,6 +83,8 @@ type ImportOptions = {
   prepare(): boolean
   permits(): boolean
   resetInput?(): void
+  preflight: ImportPreflight
+  publication: RefObject<ImportPublication | null>
 }
 
 /** Existing bounded import pipeline for the eager picker and the explicit single catalog row. */
@@ -27,14 +98,28 @@ export function beginLocalFileImport(options: ImportOptions): LocalImport | null
       return false
     }
   }
+  const { preflight, publication } = options
+  const preflightLive = () => preflight.picker.current === preflight.token
   const initial = active.current
-  if (!permitted() || active.current !== initial) {
+  function refuse() {
+    releaseImportPreflight(preflight)
     resetInput?.()
     return null
   }
-  if (!prepare() || active.current !== null || !permitted() || active.current !== null) {
-    resetInput?.()
-    return null
+  if (!preflightLive() || !permitted() || active.current !== initial || !preflightLive())
+    return refuse()
+  try {
+    if (
+      !prepare() ||
+      active.current !== null ||
+      !preflightLive() ||
+      !permitted() ||
+      active.current !== null ||
+      !preflightLive()
+    )
+      return refuse()
+  } catch {
+    return refuse()
   }
   const files = previous?.files ?? []
   const index = previous?.index ?? 0
@@ -47,6 +132,7 @@ export function beginLocalFileImport(options: ImportOptions): LocalImport | null
     },
   }
   active.current = reservation
+  releaseImportPreflight(preflight)
   let held = reservation
   function current() {
     const expected = held
@@ -78,24 +164,19 @@ export function beginLocalFileImport(options: ImportOptions): LocalImport | null
   active.current = read
   const pending: State = { owner, files, index, diff: null, status: 'loading' }
   setState(pending)
-  function restore() {
-    setState((current) =>
-      current === pending
-        ? previous?.status === 'loading'
-          ? { ...previous, status: 'idle' }
-          : previous
-        : current,
-    )
-  }
-  function publish(next: State) {
+  function publish(next: State | null) {
+    if (active.current !== read || publication.current?.read === read) return
+    publication.current = { read, pending, previous, next }
     setState((state) => (state === pending ? next : state))
   }
+  function restore() {
+    publish(previous?.status === 'loading' ? { ...previous, status: 'idle' } : previous)
+  }
   function consume(): 'retired' | 'denied' | 'allowed' {
-    if (active.current !== read) return 'retired'
+    if (active.current !== read || publication.current?.read === read) return 'retired'
     const allowed = current()
     // A permit callback can retire this import or start another one synchronously.
-    if (active.current !== read) return 'retired'
-    active.current = null
+    if (active.current !== read || publication.current?.read === read) return 'retired'
     return allowed ? 'allowed' : 'denied'
   }
   const result = read.result.then(
@@ -141,10 +222,12 @@ export function beginLocalFileImport(options: ImportOptions): LocalImport | null
   return {
     result,
     cancel() {
-      if (active.current !== read) return
-      active.current = null
-      read.cancel()
-      restore()
+      if (active.current !== read || publication.current?.read === read) return
+      try {
+        read.cancel()
+      } finally {
+        restore()
+      }
     },
   }
 }

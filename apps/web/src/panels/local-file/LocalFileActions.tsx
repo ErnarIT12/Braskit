@@ -20,7 +20,9 @@ export function LocalFileActions(props: {
       {props.file && !props.loading && (
         <>
           <Button type="button" size="sm" onClick={props.compare}>
-            {t('panel.localFile.compare')}
+            {t(
+              props.file.untitled ? 'panel.localFile.untitled.compare' : 'panel.localFile.compare',
+            )}
           </Button>
           <Button
             type="button"
@@ -32,20 +34,37 @@ export function LocalFileActions(props: {
           </Button>
           {props.extras}
           <Button type="button" size="sm" variant="secondary" onClick={props.reset}>
-            {t('panel.localFile.reset')}
+            {t(props.file.untitled ? 'panel.localFile.untitled.reset' : 'panel.localFile.reset')}
           </Button>
           {props.view.files.length > 1 && (
             <Button type="button" size="sm" variant="secondary" onClick={props.closeFile}>
-              {t('panel.localFile.closeActive')}
+              {t(
+                props.file.untitled
+                  ? 'panel.localFile.untitled.close'
+                  : 'panel.localFile.closeActive',
+              )}
             </Button>
           )}
         </>
       )}
-      <Button type="button" size="sm" variant="secondary" onClick={props.clear}>
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        onClick={
+          !props.loading && props.view.files.length === 1 && props.file?.untitled
+            ? props.closeFile
+            : props.clear
+        }
+      >
         {t(
-          props.view.files.length > 1 || props.loading
-            ? 'panel.localFile.clearAll'
-            : 'panel.localFile.clear',
+          props.view.files.some((file) => file.untitled)
+            ? props.view.files.length > 1 || props.loading
+              ? 'panel.localFile.untitled.clearAll'
+              : 'panel.localFile.untitled.close'
+            : props.view.files.length > 1 || props.loading
+              ? 'panel.localFile.clearAll'
+              : 'panel.localFile.clear',
         )}
       </Button>
     </div>
@@ -66,7 +85,13 @@ export function OpenFileSelector({
   const { t } = useTranslation()
   return (
     <div className="grid min-w-0 gap-1">
-      <label htmlFor={id}>{t('panel.localFile.openFiles')}</label>
+      <label htmlFor={id}>
+        {t(
+          files.some((f) => f.untitled)
+            ? 'panel.localFile.untitled.openDrafts'
+            : 'panel.localFile.openFiles',
+        )}
+      </label>
       <select
         id={id}
         value={file.id}
@@ -76,6 +101,7 @@ export function OpenFileSelector({
         {files.map((f, i) => (
           <option key={f.id} value={f.id} dir="auto">
             {i + 1}. {f.name}
+            {f.untitled ? ' · ' + t('panel.localFile.untitled.marker') : ''}
             {f.draft !== f.original ? ' · ' + t('panel.localFile.modified') : ''}
           </option>
         ))}

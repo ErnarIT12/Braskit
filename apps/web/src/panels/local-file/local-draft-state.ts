@@ -2,7 +2,14 @@ import type { ClientSession, ConnectionState } from '@braskit/client-core'
 import type { PanelWindowLocation } from '@braskit/workbench'
 import type { ReviewDiffLine } from '../agent/compare-review.ts'
 
-export type LocalFile = { id: number; name: string; size: number; original: string; draft: string }
+export type LocalFile = {
+  id: number
+  name: string
+  size: number
+  original: string
+  draft: string
+  untitled?: true
+}
 
 export type State = {
   owner: object
