@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication } from '@playwright/test'
 import { launchAgentFixture } from './agent-server.ts'
+import { registerPackagedDraftCodingSmoke } from './packaged-draft-coding.ts'
 import { exercisePackagedReplyReplacement } from './packaged-reply-replacement.ts'
 import { CONNECTED } from './support.ts'
 
@@ -14,6 +15,7 @@ type LaunchPackaged = (
 ) => Promise<ElectronApplication>
 
 export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
+  registerPackagedDraftCodingSmoke(launch)
   test('staged Windows runs a fixture review pair once after reconnect', async () => {
     const staged = process.env.BRASKIT_STAGED_WINDOWS
     test.skip(

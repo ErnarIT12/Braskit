@@ -31,6 +31,9 @@ export function launchDesktop(home: string, userData: string): Promise<ElectronA
       // A test must never use an operator's separately billed provider, including on fallback.
       BRASKIT_REVIEW_API_KEY: '',
       BRASKIT_REVIEW_MODEL: '',
+      BRASKIT_DRAFT_CODING_ENABLE: '',
+      BRASKIT_DRAFT_CODING_API_KEY: '',
+      BRASKIT_DRAFT_CODING_MODEL: '',
     },
   })
 }
