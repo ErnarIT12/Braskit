@@ -25,6 +25,9 @@ import {
   type DraftDirection,
 } from './draft-surface.ts'
 import { indentDraftLines, type IndentMode } from './line-indent.ts'
+import { duplicateDraftLines } from './line-duplicate.ts'
+
+type LineMode = IndentMode | 'duplicate'
 
 type Draft = { id: number; original: string; draft: string }
 type Lease = { scope: object; epoch: object; file: Draft; id: number }
@@ -264,7 +267,7 @@ export function useLineIndent({
     composing.current = started
     if (live.current?.scope === scope) issue(file)
   }
-  function run(mode: IndentMode, trigger: HTMLButtonElement) {
+  function run(mode: LineMode, trigger: HTMLButtonElement) {
     if (attempt.current || composing.current || !available) return
     const element = permits(lease, trigger)
     if (!element) return
@@ -284,7 +287,10 @@ export function useLineIndent({
         live.current === lease
       )
     }
-    const result = indentDraftLines(file.original, file.draft, display, range, mode)
+    const result =
+      mode === 'duplicate'
+        ? duplicateDraftLines(file.original, file.draft, display, range)
+        : indentDraftLines(file.original, file.draft, display, range, mode)
     if (!exactSelection()) return
     if (result.kind !== 'ready') {
       setFeedback(result.kind)
@@ -431,6 +437,16 @@ export function useLineIndent({
             onClick={(event) => run('outdent', event.currentTarget)}
           >
             {t('panel.localFile.indent.outdent')}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className={wrap}
+            disabled={!enabled}
+            onClick={(event) => run('duplicate', event.currentTarget)}
+          >
+            {t('panel.localFile.indent.duplicate')}
           </Button>
           <span className="text-xs text-muted wrap-anywhere">
             {t('panel.localFile.indent.hint')}
