@@ -41,11 +41,17 @@ async function main(): Promise<void> {
         ? createOpenAIDraftCodingProvider(process.env)
         : undefined
     const parallelB = parallelA ? createOpenAIDraftCodingProvider(process.env) : undefined
+    const extraA =
+      parallelA && parallelB && process.env.BRASKIT_DRAFT_CODING_CROSS_PROJECT_ENABLE === '1'
+        ? createOpenAIDraftCodingProvider(process.env)
+        : undefined
+    const extraB = extraA ? createOpenAIDraftCodingProvider(process.env) : undefined
     server = await startServer({
       ...(agentProvider && { agentProvider }),
       ...(draftCodingProvider && { draftCodingProvider }),
       ...(parallelA &&
         parallelB && { parallelDraftCodingProviders: [parallelA, parallelB] as const }),
+      ...(extraA && extraB && { secondParallelDraftCodingProviders: [extraA, extraB] as const }),
       host: options.host,
       port: options.port,
       home,
