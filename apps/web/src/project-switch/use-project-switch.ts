@@ -197,7 +197,9 @@ export function useProjectSwitchController({
         !committed.current &&
         live.current === revision &&
         store.getState() === projects &&
-        client.connection.getState() === link
+        client.connection.getState() === link &&
+        !committed.current &&
+        live.current === revision
       )
     },
     cancelFrom,
