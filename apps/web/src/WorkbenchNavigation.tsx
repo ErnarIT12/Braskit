@@ -6,6 +6,7 @@ import {
   FolderOpenIcon,
   GitBranchIcon,
   GitPullRequestIcon,
+  HouseIcon,
   MessageSquareIcon,
   PencilIcon,
   SettingsIcon,
@@ -15,6 +16,7 @@ import { useTranslation } from 'react-i18next'
 import { useBridge } from './providers.tsx'
 
 const TOOLS = [
+  { panel: 'welcome', label: 'shell.navigation.home', Icon: HouseIcon },
   { panel: 'projects', label: 'panel.projects.title', Icon: FolderOpenIcon },
   { panel: 'agent', label: 'shell.navigation.review', Icon: MessageSquareIcon },
   { panel: 'runs', label: 'panel.runs.title', Icon: ActivityIcon },
@@ -28,7 +30,7 @@ const TOOLS = [
 /** Launches the same registered dock panels as Welcome and the command palette. */
 export function WorkbenchNavigation(): ReactElement {
   const { t } = useTranslation()
-  const { api } = useWorkbench()
+  const { api, navigationReady } = useWorkbench()
   const tools = useBridge()?.github ? TOOLS : TOOLS.filter((tool) => tool.panel !== 'github')
   return (
     <nav
@@ -41,7 +43,8 @@ export function WorkbenchNavigation(): ReactElement {
           variant="ghost"
           size="sm"
           className="h-auto min-h-(--bk-row-height) min-w-0 max-w-full whitespace-normal wrap-anywhere"
-          onClick={() => api.openPanel(panel)}
+          disabled={!navigationReady}
+          onClick={() => navigationReady && api.openPanel(panel)}
         >
           <Icon aria-hidden="true" />
           {t(label)}
