@@ -36,7 +36,9 @@ export function createLocalReplacementBroker(projectId: string, client: object) 
   function advance() {
     const next = {}
     revision = next
-    for (const listener of [...listeners]) listener()
+    // A callback may unsubscribe or install another listener; notify only this snapshot.
+    const snapshot = Array.from(listeners)
+    for (const listener of snapshot) listener()
     return next
   }
   function matches(project: string | null, session: object) {
