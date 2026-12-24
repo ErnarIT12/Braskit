@@ -1,6 +1,10 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { stubDraftUrls } from '../local-file/download-test-urls.ts'
-import { preparePreviewPng, requestPreviewPngDownload } from './preview-png.ts'
+import {
+  preparePreviewPng,
+  requestPreviewPngDownload,
+  type PreviewPngFilename,
+} from './preview-png.ts'
 import { blobBytes, fixtureBlob, fixtureBytes, PREVIEW_SIZE } from './preview-png-fixture.ts'
 
 afterEach(() => {
@@ -127,4 +131,61 @@ test('a lost authority cancels before click and releases the URL', () => {
   expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:braskit-test')
   vi.runAllTimers()
   expect(revoke).toHaveBeenCalledTimes(1)
+})
+
+test('annotated PNG uses only the separately allowed fixed filename', () => {
+  vi.useFakeTimers()
+  const { create, revoke } = stubDraftUrls()
+  create.mockReturnValue('blob:braskit-annotated-test')
+  const links: HTMLAnchorElement[] = []
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    links.push(this)
+  })
+  expect(
+    requestPreviewPngDownload(fixtureBlob(), () => true, '../other.png' as PreviewPngFilename),
+  ).toBe(false)
+  expect(create).not.toHaveBeenCalled()
+  expect(
+    requestPreviewPngDownload(fixtureBlob(), () => true, 'braskit-annotated-selection.png'),
+  ).toBe(true)
+  expect(links.map((link) => [link.download, link.href])).toEqual([
+    ['braskit-annotated-selection.png', 'blob:braskit-annotated-test'],
+  ])
+  vi.runAllTimers()
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:braskit-annotated-test')
+})
+
+test('revocation while retrieving a native encoder or byte reader prevents the physical call', async () => {
+  const first = surface()
+  let live = true
+  const encode = vi.fn<(done: BlobCallback, type?: string) => void>()
+  Object.defineProperty(first.canvas, 'toBlob', {
+    configurable: true,
+    get() {
+      live = false
+      return encode
+    },
+  })
+  expect(await preparePreviewPng(first.canvas, PREVIEW_SIZE, () => live)).toEqual({
+    state: 'cancelled',
+  })
+  expect(encode).not.toHaveBeenCalled()
+  const second = surface()
+  const blob = fixtureBlob()
+  const read = vi.fn(() => Promise.resolve(fixtureBytes()))
+  Object.defineProperty(blob, 'arrayBuffer', {
+    configurable: true,
+    get() {
+      live = false
+      return read
+    },
+  })
+  live = true
+  second.encode.mockImplementationOnce((done) => done(blob))
+  expect(await preparePreviewPng(second.canvas, PREVIEW_SIZE, () => live)).toEqual({
+    state: 'cancelled',
+  })
+  expect(read).not.toHaveBeenCalled()
 })

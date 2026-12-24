@@ -1,4 +1,5 @@
 import type { PanelHostApi } from '@braskit/workbench'
+import { projectsTopic } from '@braskit/contracts'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useConnection, useSession, useWorkbenchProject } from '../../providers.tsx'
 
@@ -7,6 +8,7 @@ export function useSketchPreview(location: PanelHostApi['windowLocation']) {
   const session = useSession()
   const connection = useConnection()
   const project = useWorkbenchProject()
+  const projects = session.collection(projectsTopic)
   const owner = useMemo(() => ({}), [session, connection, project, location])
   const [ticket, setTicket] = useState<{ owner: object } | null>(null)
   const active = useRef<typeof ticket>(null)
@@ -27,12 +29,14 @@ export function useSketchPreview(location: PanelHostApi['windowLocation']) {
     update(location?.isPoppedOut() ?? true)
     // Invalidate synchronously, including disconnect/reconnect or popout/return in one render.
     const offConnection = session.connection.subscribe(close)
+    const offProjects = projects.subscribe(close)
     return () => {
       active.current = null
       offLocation?.()
       offConnection()
+      offProjects()
     }
-  }, [owner, location, session, close])
+  }, [owner, location, session, projects, close])
   const live = useCallback(
     () =>
       ticket !== null &&
@@ -40,7 +44,8 @@ export function useSketchPreview(location: PanelHostApi['windowLocation']) {
       ticket.owner === owner &&
       !!location &&
       !location.isPoppedOut() &&
-      session.connection.getState() === connection,
+      session.connection.getState() === connection &&
+      active.current === ticket,
     [ticket, owner, location, session, connection],
   )
   function open(button: HTMLButtonElement) {

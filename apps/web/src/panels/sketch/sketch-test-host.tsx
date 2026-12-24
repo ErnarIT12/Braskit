@@ -3,13 +3,15 @@ import { createI18n } from '@braskit/i18n'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { vi } from 'vitest'
+import { StrictMode } from 'react'
 import { AppProviders, WorkbenchProjectContext } from '../../providers.tsx'
+import { ProjectSwitchContext } from '../../project-switch/use-project-switch.ts'
 import { fakeProjectsSession } from '../projects/fake-session.ts'
 import { SketchBoardsContext } from './context.ts'
 import { createSketchBoards } from './model.ts'
 import { sketchPanel } from './SketchPanel.tsx'
 
-export function setup(language: 'en' | 'ru' = 'en') {
+export function setup(language: 'en' | 'ru' = 'en', strict = false, routeProof = true) {
   const boards = createSketchBoards()
   const i18n = createI18n(language)
   const Panel = sketchPanel.component
@@ -27,6 +29,20 @@ export function setup(language: 'en' | 'ru' = 'en') {
       }
     },
   }
+  let panelVisible = true
+  let routeAllowed = true
+  const showListeners = new Set<(visible: boolean) => void>()
+  const panelVisibility = {
+    isVisible: () => panelVisible,
+    onChange(fn: (visible: boolean) => void) {
+      showListeners.add(fn)
+      return () => void showListeners.delete(fn)
+    },
+  }
+  function show(value: boolean) {
+    panelVisible = value
+    for (const fn of showListeners) fn(value)
+  }
   function move(value: boolean) {
     outside = value
     for (const fn of listeners) fn(value)
@@ -35,26 +51,53 @@ export function setup(language: 'en' | 'ru' = 'en') {
     return (
       <AppProviders i18n={i18n} session={session}>
         <SketchBoardsContext value={boards}>
-          <WorkbenchProjectContext value={project}>
-            <Panel
-              key={project}
-              panelId="sketch"
-              params={{}}
-              api={{ setTitle() {}, close() {}, updateParams() {}, windowLocation }}
-            />
-          </WorkbenchProjectContext>
+          <ProjectSwitchContext
+            value={
+              routeProof
+                ? {
+                    client: session,
+                    value: project ?? '',
+                    available: true,
+                    permitsScope: () => routeAllowed,
+                    cancelFrom() {},
+                    requestRow() {},
+                  }
+                : null
+            }
+          >
+            <WorkbenchProjectContext value={project}>
+              <Panel
+                key={project}
+                panelId="sketch"
+                params={{}}
+                api={{
+                  setTitle() {},
+                  close() {},
+                  updateParams() {},
+                  windowLocation,
+                  panelVisibility,
+                }}
+              />
+            </WorkbenchProjectContext>
+          </ProjectSwitchContext>
         </SketchBoardsContext>
       </AppProviders>
     )
   }
-  const { rerender, unmount } = render(view('alpha'))
+  const scopedView = (project: string | null) =>
+    strict ? <StrictMode>{view(project)}</StrictMode> : view(project)
+  const { rerender, unmount } = render(scopedView(routeProof ? 'alpha' : null))
   return {
     boards,
     move,
+    show,
+    setRoute: (value: boolean) => {
+      routeAllowed = value
+    },
     connection,
     call,
     unmount,
-    choose: (project: string | null) => rerender(view(project)),
+    choose: (project: string | null) => rerender(scopedView(project)),
   }
 }
 

@@ -200,6 +200,7 @@ function Sketch({ api }: { api: PanelHostApi }) {
         key={scope ?? 'shared'}
         live={preview.live}
         scrub={preview.scrub}
+        visibility={api.panelVisibility}
         close={() => {
           returnToDrawing.current = true
           preview.close()
