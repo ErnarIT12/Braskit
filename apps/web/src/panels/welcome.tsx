@@ -1,5 +1,5 @@
 import { BraskitMark, Button, Kbd } from '@braskit/ui'
-import { definePanel, formatChord } from '@braskit/workbench'
+import { definePanel, formatChord, type PanelHostApi } from '@braskit/workbench'
 import { useWorkbench } from '@braskit/workbench/react'
 import {
   FolderPlusIcon,
@@ -11,7 +11,8 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
-import { useConnection } from '../providers.tsx'
+import { useConnection, useWorkbenchProject } from '../providers.tsx'
+import { ProjectHome } from './ProjectHome.tsx'
 import { openAddProject } from './projects/add-request.ts'
 
 /** The commands the panel advertises, in this order. */
@@ -21,7 +22,16 @@ const SHORTCUT_COMMANDS = [
   'workbench.applyPreset.1',
 ] as const
 
-function Welcome() {
+function Welcome({ api }: { api: PanelHostApi }) {
+  const projectId = useWorkbenchProject()
+  return projectId === null ? (
+    <SharedWelcome />
+  ) : (
+    <ProjectHome projectId={projectId} location={api.windowLocation} />
+  )
+}
+
+function SharedWelcome() {
   const { t } = useTranslation()
   const connection = useConnection()
   const { api, commands, keybindings, platform } = useWorkbench()
