@@ -19,11 +19,17 @@ export {
   topic,
   type TopicHandler,
 } from './hub.ts'
-export type CallContext = { session: SessionInfo }
+/** A single authenticated transport, not a reusable session identifier. */
+export type RpcConnectionLifetime = {
+  isOpen(): boolean
+  onClose(listener: () => void): () => void
+}
+export type CallContext = { session: SessionInfo; connection: RpcConnectionLifetime }
 export type PublishBatch = { position: number; ops: readonly CollectionOp[] }
 export type RpcConnection = {
   send(text: string): void
   bufferedAmount?(): number
+  isOpen?(): boolean
   close(code: number, reason: string): void
   onMessage(listener: (text: string) => void): void
   onClose(listener: () => void): void
@@ -65,6 +71,19 @@ export function createRpcServer(options: {
     publishLive: hub.publishLive,
     connect(connection, session) {
       let open = true
+      const retirement = new Set<() => void>()
+      const lifetime: RpcConnectionLifetime = {
+        isOpen: () => open && (connection.isOpen?.() ?? true),
+        onClose(listener) {
+          if (!lifetime.isOpen()) {
+            listener()
+            return () => {}
+          }
+          retirement.add(listener)
+          return () => void retirement.delete(listener)
+        },
+      }
+      const ctx: CallContext = { session, connection: lifetime }
       function closeConnection(code: number, reason: string) {
         try {
           connection.close(code, reason)
@@ -73,7 +92,10 @@ export function createRpcServer(options: {
         }
       }
       function send(message: RpcServerMessage, livePreview = false) {
-        if (!open) return
+        if (!lifetime.isOpen()) {
+          close()
+          return
+        }
         // Outside the try: a value that cannot be serialized is the handler's failure,
         // reported by the caller. Only the transport costs the connection.
         const text = JSON.stringify(message)
@@ -99,7 +121,7 @@ export function createRpcServer(options: {
           if (!handler) throw new RpcFailure('unknown_method', 'Unknown method')
           if (!session.scopes.includes(handler.scope))
             throw new RpcFailure('forbidden', 'Forbidden')
-          const value = await handler.invoke(msg.params, { session })
+          const value = await handler.invoke(msg.params, ctx)
           send({ type: 'result', id: msg.id, ok: true, value })
         } catch (cause) {
           const error = toRpcError(cause)
@@ -107,14 +129,27 @@ export function createRpcServer(options: {
           send({ type: 'result', id: msg.id, ok: false, error })
         }
       }
-      const subscriptions = hub.connect({ session }, send)
+      const subscriptions = hub.connect(ctx, send)
       function close() {
+        if (!open) return
         open = false
         subscriptions.close()
+        const listeners = Array.from(retirement)
+        retirement.clear()
+        for (const listener of listeners) {
+          try {
+            listener()
+          } catch {
+            // Borrowed lifetime callbacks cannot prevent any other retirement or log their data.
+          }
+        }
       }
       connection.onClose(close)
       connection.onMessage((text) => {
-        if (!open) return
+        if (!lifetime.isOpen()) {
+          close()
+          return
+        }
         const msg = decodeRpcClientMessage(text)
         if (!msg) {
           close()
