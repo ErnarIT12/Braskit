@@ -14,10 +14,9 @@ export async function exercisePackagedTaskReviewHandoff(
     .locator('.dv-tab')
     .filter({ hasText: /^Local file$/ })
     .click()
-  await tools.getByRole('button', { name: 'GitHub', exact: true }).click()
   const github = page.getByTestId('panel-github')
-  await expect(agent).toBeVisible()
-  await expect(github).toBeVisible()
+  const home = page.getByTestId('panel-welcome')
+  const openHome = tools.getByRole('button', { name: 'Home', exact: true })
   await app.evaluate(({ BrowserWindow, dialog }) => {
     const root = 'https://api.github.com/repos/fixture-org/example',
       state = { prompts: 0, gets: 0 }
@@ -64,6 +63,18 @@ export async function exercisePackagedTaskReviewHandoff(
     }
   })
   const counts = () => app.evaluate(() => Reflect.get(globalThis, 'braskitTaskReviewSmoke'))
+  const beforeNavigation = calls()
+  await openHome.click()
+  await expect(home).toBeVisible()
+  await expect(home).toHaveAccessibleName('Project workspace')
+  await expect(
+    home.getByRole('heading', { level: 1, name: 'Handoff project', exact: true }),
+  ).toBeVisible()
+  await home.getByRole('button', { name: 'Open GitHub tasks', exact: true }).click()
+  await expect(github).toBeVisible()
+  await expect(agent).toBeVisible()
+  expect(calls()).toBe(beforeNavigation)
+  expect(await counts()).toEqual({ prompts: 0, gets: 0 })
   await github.getByRole('textbox', { name: 'Public repository' }).fill('fixture-org/example')
   expect(await counts()).toEqual({ prompts: 0, gets: 0 })
   await github.getByRole('button', { name: 'Load page' }).click()
@@ -99,6 +110,21 @@ export async function exercisePackagedTaskReviewHandoff(
   await expect(task).toHaveValue(exact)
   await expect(agent.getByRole('combobox', { name: 'Session' }).getByRole('option')).toHaveCount(1)
   await expect(agent.getByRole('button', { name: 'Send task' })).toBeDisabled()
+  expect(calls()).toBe(before)
+  expect(await counts()).toEqual({ prompts: 1, gets: 2 })
+  await openHome.click()
+  await expect(home).toBeVisible()
+  await expect(task).toHaveValue(exact)
+  await home.getByRole('button', { name: 'Open GitHub tasks', exact: true }).click()
+  await expect(github).toBeVisible()
+  await expect(
+    github.getByRole('button', { name: 'Prepare Issue #1 for Review', exact: true }),
+  ).toBeVisible()
+  await expect(task).toHaveValue(exact)
+  for (const name of ['Welcome', 'GitHub', 'Agent'])
+    await expect(page.locator('.dv-tab').filter({ hasText: new RegExp(`^${name}$`) })).toHaveCount(
+      1,
+    )
   expect(calls()).toBe(before)
   expect(await counts()).toEqual({ prompts: 1, gets: 2 })
 }

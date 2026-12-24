@@ -173,6 +173,12 @@ export async function exerciseLinuxWorkspaceFoundation(
     await openLocal('unrelated')
     await empty()
     await picker.selectOption({ label: 'main' })
+    await tools.getByRole('button', { name: 'Home', exact: true }).click()
+    const home = page.getByTestId('panel-welcome')
+    await expect(home.getByRole('heading', { level: 1, name: 'main', exact: true })).toBeVisible()
+    await expect(home.getByRole('button', { name: 'Open GitHub tasks', exact: true })).toHaveCount(
+      0,
+    )
     await openLocal('main')
     await empty()
 
