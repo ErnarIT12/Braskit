@@ -146,6 +146,23 @@ spending caps or zero-retention guarantees. Local cancellation may not prevent c
 The current coding card can display measured input and output tokens if each completed API response includes valid usage. Totals require both stage measurements and include any repeated context. They are not prices or account quota and are not retained as history. API billing is separate from ChatGPT; no subscription or quota is connected. The test
 fixture uses synthetic responses rather than a live paid request.
 
+### Optional parallel Draft Coding
+
+After configuring the separate Draft Coding API provider, set
+`BRASKIT_DRAFT_CODING_PARALLEL_ENABLE=1` before launch to opt in to comparing two
+independent proposals for one approved local draft fragment. This does not start any
+requests by itself. The server uses two distinct instances of the same explicitly
+configured API adapter, with independent transport cleanup and one-use continuation
+tickets. It admits either a single coding run or one pair, not both; it cannot admit
+new coding work while a previous raw transport is still settling or uncertain.
+
+Each task is separately approved. The pair's two initial requests send only their
+respective instructions; each explicit Continue sends the same approved range with
+only that worker's continuation context. At most four API requests may be charged.
+No shell, arbitrary tools, source-file write, automatic application or retry is
+provided. Per-worker measured usage is reported when valid, not subscription quota or
+price. Tests use synthetic Responses, not a live paid account.
+
 ## Staged worktree review
 
 The desktop can attach an existing linked worktree to a previously registered main Git checkout.
