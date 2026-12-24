@@ -377,3 +377,20 @@ test('duplicate project display names retain exact row identity in Shared workbe
   expect(h.overviewSnapshots).not.toHaveBeenCalled()
   expect(h.dispatch).not.toHaveBeenCalled()
 })
+
+test('an across-project snapshot can show two real independent pairs without allowing a solo overlap', async () => {
+  const h = fixture(async () => ({
+    rows: [alpha, beta].map((projectId) => ({
+      projectId,
+      kind: 'reported',
+      single: { kind: 'none' },
+      parallel: { kind: 'active', workers: ['begin', 'awaiting'] },
+    })),
+  }))
+  await enter()
+  await click(check())
+  expect(screen.getAllByText(/Worker A: Instruction request/)).toHaveLength(2)
+  expect(screen.getAllByText(/Worker B: Awaiting your confirmation/)).toHaveLength(2)
+  expect(h.snapshots).not.toHaveBeenCalled()
+  expect(h.parallelSnapshots).not.toHaveBeenCalled()
+})

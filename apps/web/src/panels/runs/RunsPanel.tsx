@@ -22,6 +22,7 @@ import {
   type RunsViewMode,
 } from './RunsStatusView.tsx'
 import { now, remaining, readGate, SNAPSHOT_MS, visible, type Clock } from './runs-read-gate.ts'
+import { SharedPairComposer } from './SharedPairComposer.tsx'
 import { CodingProjectOverview } from './CodingProjectOverview.tsx'
 
 const FOLLOW_MS = 120_000
@@ -142,7 +143,8 @@ function Runs({ api }: { api: PanelHostApi }) {
       picker?.value === expected &&
       picker.isConnected &&
       picker.ownerDocument === window.document &&
-      root.current?.contains(picker) === true
+      root.current?.contains(picker) === true &&
+      liveMode.current === expected
     )
   }, [])
 
@@ -391,7 +393,16 @@ function Runs({ api }: { api: PanelHostApi }) {
       <div className="grid min-w-0 gap-3 rounded-(--bk-radius) border border-border bg-surface p-3">
         <RunsModePicker mode={mode} picker={modePicker} changeMode={changeMode} />
         {mode === 'overview' ? (
-          <CodingProjectOverview api={api} permitsMode={modePermits} />
+          <>
+            <CodingProjectOverview api={api} permitsMode={modePermits} />
+            {projectId === null && (
+              <SharedPairComposer
+                api={api}
+                permitsMode={modePermits}
+                overviewActive={() => liveMode.current === 'overview'}
+              />
+            )}
+          </>
         ) : (
           <>
             <h3 className="flex items-center gap-2 font-semibold">
