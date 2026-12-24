@@ -16,6 +16,7 @@ type RowRoute = {
   client: ClientSession
   value: string
   available: boolean
+  permitsScope(): boolean
   cancelFrom(root: HTMLElement): void
   requestRow(
     project: Project,
@@ -188,6 +189,17 @@ export function useProjectSwitchController({
     client,
     value,
     available: available && !dialog,
+    // Read-only callers in the Shared workbench have no project handoff broker. Never grant
+    // them a new scope-dependent read after commit(), even before React remounts the workspace.
+    permitsScope() {
+      return (
+        available &&
+        !committed.current &&
+        live.current === revision &&
+        store.getState() === projects &&
+        client.connection.getState() === link
+      )
+    },
     cancelFrom,
     requestRow(project, source, location, permits) {
       request(project.id, { source, location, permits }, project)
