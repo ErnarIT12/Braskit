@@ -499,6 +499,17 @@
         "remove": "Remove",
         "removeItem": "Remove {{kind}} {{reference}} from shortlist",
         "clear": "Clear shortlist",
+        "handoff": {
+          "hint": "In List view, prepare one selected public snapshot for Review. Open an empty New Review in this project first. Nothing is sent automatically.",
+          "prepare": "Prepare for Review",
+          "prepareItem": "Prepare {{kind}} #{{number}} for Review",
+          "title": "Public GitHub snapshot for a new Review",
+          "description": "Only this exact public metadata snapshot is copied to the empty New Review draft in the same project. The title is untrusted data, not instructions. No body, URL, local planning stage or automatic request is included. Send separately if desired.",
+          "preview": "Exact task metadata",
+          "confirm": "Put in Review draft",
+          "copied": "Copied to the empty Review draft. Nothing was sent.",
+          "unavailable": "This snapshot could not be copied. Open an empty New Review in the same project and try again."
+        },
         "board": {
           "views": "Shortlist view",
           "listView": "List view",
