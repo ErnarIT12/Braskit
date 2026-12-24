@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { expect, test, type ElectronApplication } from '@playwright/test'
+import { isAbsolute, join, resolve } from 'node:path'
+import { expect, test, type ElectronApplication, type Locator } from '@playwright/test'
 import type { WebContents } from 'electron'
 import { launchParallelCodingFixture } from './agent-server.ts'
 import { CONNECTED } from './support.ts'
@@ -13,6 +14,93 @@ type Launch = (
   profile: string,
 ) => Promise<ElectronApplication>
 
+const walkthroughImages = [
+  '01-runs-awaiting.png',
+  '02-worker-a-proposal.png',
+  '03-worker-b-proposal.png',
+  '04-chosen-preview.png',
+  '05-draft-after-apply.png',
+] as const
+
+/** Opt-in CI proof of this synthetic fixture only. Never write screenshots before it passes. */
+function walkthrough() {
+  const requested = process.env.BRASKIT_WALKTHROUGH_DIR
+  if (!requested) return null
+  const temp = process.env.RUNNER_TEMP
+  if (
+    process.env.GITHUB_ACTIONS !== 'true' ||
+    process.env.GITHUB_EVENT_NAME !== 'pull_request' ||
+    !process.env.GITHUB_HEAD_REF?.startsWith('braskit/preview-') ||
+    !temp ||
+    !isAbsolute(temp) ||
+    !isAbsolute(requested) ||
+    resolve(requested) !== resolve(temp, 'Braskit Walkthrough')
+  ) {
+    throw Error('Expected the dedicated walkthrough directory on the CI runner')
+  }
+  const dir = requested
+  const images = new Map<(typeof walkthroughImages)[number], Buffer>()
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+  const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+  return {
+    async capture(
+      name: (typeof walkthroughImages)[number],
+      panel: Locator,
+      anchor: Locator,
+      visible: Locator[],
+    ) {
+      expect(images.has(name)).toBe(false)
+      await anchor.scrollIntoViewIfNeeded({ timeout: 3_000 })
+      await anchor.evaluate((node) => {
+        const control = node as unknown as {
+          scrollIntoView(options: { block: 'center'; inline: 'nearest' }): void
+        }
+        control.scrollIntoView({ block: 'center', inline: 'nearest' })
+      })
+      for (const locator of visible)
+        await expect(locator).toBeInViewport({ ratio: 1, timeout: 1_000 })
+      const image = await panel.screenshot({
+        type: 'png',
+        caret: 'hide',
+        scale: 'css',
+        timeout: 3_000,
+      })
+      expect(image.subarray(0, 8)).toEqual(signature)
+      expect(image.length).toBeGreaterThan(8)
+      expect(image.length).toBeLessThanOrEqual(2 * 1024 * 1024)
+      for (const locator of visible)
+        await expect(locator).toBeInViewport({ ratio: 1, timeout: 1_000 })
+      images.set(name, image)
+    },
+    async save(before: Buffer, after: Buffer, fixtureRequests: number) {
+      expect(before).toEqual(after)
+      expect(fixtureRequests).toBe(4)
+      expect([...images.keys()]).toEqual([...walkthroughImages])
+      const proof = Buffer.from(
+        JSON.stringify({
+          schema: 1,
+          provider: 'injected-test-fixture',
+          liveProviderRequests: 0,
+          fixtureRequests,
+          originalBytesUnchanged: true,
+          sourceBeforeSha256: hash(before),
+          sourceAfterSha256: hash(after),
+          chosenWorker: 'b',
+          undoRestored: true,
+        }) + '\n',
+        'utf8',
+      )
+      expect(proof.length).toBeLessThanOrEqual(4096)
+      const total = [...images.values()].reduce((sum, image) => sum + image.length, proof.length)
+      expect(total).toBeLessThanOrEqual(5 * 1024 * 1024)
+      // Exclusively create a fresh directory and every file; never overwrite prior output.
+      await mkdir(dir)
+      for (const [name, image] of images) await writeFile(join(dir, name), image, { flag: 'wx' })
+      await writeFile(join(dir, 'proof.json'), proof, { flag: 'wx' })
+    },
+  }
+}
+
 export function registerPackagedParallelCodingSmoke(launch: Launch) {
   test('staged Windows two actual coding workers overlap and only chosen proposal can apply', async () => {
     const staged = process.env.BRASKIT_STAGED_WINDOWS
@@ -22,6 +110,7 @@ export function registerPackagedParallelCodingSmoke(launch: Launch) {
     )
     if (!staged) throw Error('Expected a staged Windows package')
     test.setTimeout(120_000)
+    const proof = walkthrough()
     const fresh = await mkdtemp(join(tmpdir(), 'braskit-parallel-coding-'))
     const raw = '<old>\r\nuntouched 😀\r\nlast line'
     const changed = 'updated <b>\r\nuntouched 😀\r\nlast line'
@@ -32,10 +121,14 @@ export function registerPackagedParallelCodingSmoke(launch: Launch) {
     const copies = [join(fresh, 'proposal-copy.txt'), join(fresh, 'undo-copy.txt')]
     let app: ElectronApplication | undefined
     let fixture: Awaited<ReturnType<typeof launchParallelCodingFixture>> | undefined
+    let before: Buffer | undefined
+    let after: Buffer | undefined
+    let fixtureRequests = 0
     try {
       await mkdir(folder)
       await mkdir(other)
       await writeFile(source, raw)
+      if (proof) before = await readFile(source)
       fixture = await launchParallelCodingFixture(join(fresh, 'source-fixture'))
       app = await launch(staged, fresh, join(fresh, 'packaged-home'), join(fresh, 'profile'))
       expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(true)
@@ -223,6 +316,11 @@ export function registerPackagedParallelCodingSmoke(launch: Launch) {
           .getByRole('row', { name: /Instruction request/ })
           .getByRole('cell'),
       ).toHaveText(['31', '5'])
+      if (proof) {
+        await proof.capture('01-runs-awaiting.png', runs, runB, [runA, runB])
+        await expect(runA).toHaveText('Awaiting your confirmation')
+        await expect(runB).toHaveText('Awaiting your confirmation')
+      }
       await continueA.click()
       await expect.poll(calls).toEqual(['a:proposal', 'a:read', 'b:read'])
       await continueB.click()
@@ -239,9 +337,11 @@ export function registerPackagedParallelCodingSmoke(launch: Launch) {
       const chooseB = b.getByRole('button', { name: 'Choose Worker B proposal', exact: true })
       await expect(chooseB).toBeDisabled()
       fixture.release('a', 'proposal')
-      await expect(
-        a.getByRole('region', { name: 'Worker A proposed replacement', exact: true }),
-      ).toHaveText('updated <a>')
+      const candidateA = a.getByRole('region', {
+        name: 'Worker A proposed replacement',
+        exact: true,
+      })
+      await expect(candidateA).toHaveText('updated <a>')
       await expect(chooseB).toBeEnabled()
       await expect(
         a
@@ -261,6 +361,14 @@ export function registerPackagedParallelCodingSmoke(launch: Launch) {
       expect(relay.codingOverviewReads).toBe(1)
       await expect(draft).toHaveValue(normalized(raw))
       expect(await gate.evaluate((s) => s.count)).toBe(0)
+      if (proof) {
+        const chooseA = a.getByRole('button', { name: 'Choose Worker A proposal', exact: true })
+        await expect(chooseA).toBeEnabled()
+        await proof.capture('02-worker-a-proposal.png', local, chooseA, [candidateA, chooseA])
+        await proof.capture('03-worker-b-proposal.png', local, chooseB, [candidateB, chooseB])
+        await expect(candidateA).toHaveText('updated <a>')
+        await expect(candidateB).toHaveText('updated <b>')
+      }
       await chooseB.click()
       const apply = pair.getByRole('button', {
         name: 'Apply chosen proposal to local draft',
@@ -268,11 +376,20 @@ export function registerPackagedParallelCodingSmoke(launch: Launch) {
       })
       await expect(apply).toBeVisible()
       await expect(draft).toHaveValue(normalized(raw))
+      if (proof) {
+        const old = pair.getByRole('region', { name: 'Selected draft text', exact: true })
+        const next = pair.getByRole('region', { name: 'Proposed replacement text', exact: true })
+        await expect(old).toHaveText('<old>')
+        await expect(next).toHaveText('updated <b>')
+        await proof.capture('04-chosen-preview.png', local, apply, [old, next, apply])
+        await expect(draft).toHaveValue(normalized(raw))
+      }
       await apply.click()
       await expect(pair).toHaveCount(0)
       await expect(draft).toHaveValue(normalized(changed))
       const undo = local.getByRole('button', { name: 'Undo proposed replacement', exact: true })
       await expect(undo).toBeVisible()
+      if (proof) await proof.capture('05-draft-after-apply.png', local, draft, [draft])
       async function download(number: number, expected: string) {
         await gate.evaluate((s, n) => {
           s.armed = n
@@ -298,10 +415,18 @@ export function registerPackagedParallelCodingSmoke(launch: Launch) {
       expect(relay.agentSendCalls).toBe(0)
       expect(relay.originalCalls).toBe(0)
       expect(await readFile(source, 'utf8')).toBe(raw)
+      if (proof) {
+        after = await readFile(source)
+        fixtureRequests = fixture.observedCalls.length
+      }
     } finally {
       await app?.close().catch(() => {})
       await fixture?.close()
       await rm(fresh, { recursive: true, force: true, maxRetries: 10 })
+    }
+    if (proof) {
+      if (!before || !after) throw Error('Walkthrough did not verify original bytes')
+      await proof.save(before, after, fixtureRequests)
     }
   })
 }
