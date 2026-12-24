@@ -10,6 +10,16 @@ export async function exercisePackagedGitHub(app: ElectronApplication, page: Pag
   // Exercise the packaged preload/IPC and native consent path without any external request.
   await app.evaluate(({ BrowserWindow, dialog }) => {
     const root = 'https://api.github.com/repos/fixture-org/example'
+    const meta = { id: 42, full_name: 'fixture-org/example', private: false, visibility: 'public' }
+    const sha = 'a'.repeat(40)
+    const pull = {
+      number: 2,
+      title: 'Injected public pull request',
+      state: 'open',
+      url: root + '/pulls/2',
+      base: { repo: meta },
+      head: { repo: meta, sha },
+    }
     const state = { prompts: 0, gets: 0 }
     Reflect.set(globalThis, 'braskitGitHubSmokeState', state)
     BrowserWindow.getAllWindows()[0]?.focus()
@@ -32,12 +42,7 @@ export async function exercisePackagedGitHub(app: ElectronApplication, page: Pag
       const url = new URL(href)
       if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') return get(input, init)
       state.gets++
-      if (url.href === root)
-        return Response.json({
-          full_name: 'fixture-org/example',
-          private: false,
-          visibility: 'public',
-        })
+      if (url.href === root) return Response.json(meta)
       if (url.href === root + '/issues?state=open&per_page=10&page=1')
         return Response.json([
           {
@@ -49,15 +54,32 @@ export async function exercisePackagedGitHub(app: ElectronApplication, page: Pag
             html_url: 'https://example.invalid/omitted',
           },
         ])
-      if (url.href === root + '/pulls?state=open&per_page=10&page=1')
-        return Response.json([
-          {
-            number: 2,
-            title: 'Injected public pull request',
-            state: 'open',
-            url: root + '/pulls/2',
-          },
-        ])
+      if (url.href === root + '/pulls?state=open&per_page=10&page=1') return Response.json([pull])
+      if (url.href === root + '/pulls/2') return Response.json(pull)
+      if (url.href === root + '/commits/' + sha + '/check-runs?filter=latest&per_page=10&page=1')
+        return Response.json({
+          total_count: 2,
+          check_runs: [
+            {
+              id: 1,
+              name: 'Injected build',
+              status: 'in_progress',
+              conclusion: null,
+              head_sha: sha,
+              url: root + '/check-runs/1',
+              output: { summary: 'Synthetic omitted check summary' },
+              details_url: 'https://example.invalid/omitted-check',
+            },
+            {
+              id: 2,
+              name: 'Injected test',
+              status: 'completed',
+              conclusion: 'failure',
+              head_sha: sha,
+              url: root + '/check-runs/2',
+            },
+          ],
+        })
       throw new Error('Unexpected network request in GitHub smoke')
     }
   })
@@ -85,6 +107,17 @@ export async function exercisePackagedGitHub(app: ElectronApplication, page: Pag
   await expect(shortlist.getByText('fixture-org/example#2')).toBeVisible()
   await expect(shortlist.getByText('2 / 10 selected')).toBeVisible()
   expect(await probeGitHub()).toEqual({ prompts: 2, gets: 4 })
+  await github.getByRole('button', { name: 'Check PR #2 head', exact: true }).click()
+  const checks = github.getByRole('region', { name: 'PR #2 head checks' })
+  await expect(checks.getByText('Head ' + 'a'.repeat(12), { exact: true })).toBeVisible()
+  await expect(checks.getByText('Injected build', { exact: true })).toBeVisible()
+  await expect(checks.getByText('In progress', { exact: true })).toBeVisible()
+  await expect(checks.getByText('Completed · Failure', { exact: true })).toBeVisible()
+  await expect(checks.getByText('Synthetic omitted check summary')).toHaveCount(0)
+  await expect(checks.getByRole('link')).toHaveCount(0)
+  expect(await probeGitHub()).toEqual({ prompts: 2, gets: 7 })
+  await checks.getByRole('button', { name: 'Close head checks' }).click()
+  await expect(checks).toHaveCount(0)
   const boardView = shortlist.getByRole('button', { name: 'Planning board', exact: true })
   const listView = shortlist.getByRole('button', { name: 'List view', exact: true })
   const board = shortlist.getByRole('region', { name: 'Local planning board', exact: true })
@@ -125,7 +158,7 @@ export async function exercisePackagedGitHub(app: ElectronApplication, page: Pag
     done.getByText('Pull request · State when added: Open', { exact: true }),
   ).toBeVisible()
   await expect(shortlist.getByText('2 / 10 selected')).toBeVisible()
-  expect(await probeGitHub()).toEqual({ prompts: 2, gets: 4 })
+  expect(await probeGitHub()).toEqual({ prompts: 2, gets: 7 })
   await listView.click()
   await expect(listView).toHaveAttribute('aria-pressed', 'true')
   await expect(board).toHaveCount(0)
@@ -138,7 +171,7 @@ export async function exercisePackagedGitHub(app: ElectronApplication, page: Pag
   await boardView.click()
   await expect(issueStage(doing)).toHaveValue('doing')
   await expect(pullStage(done)).toHaveValue('done')
-  expect(await probeGitHub()).toEqual({ prompts: 2, gets: 4 })
+  expect(await probeGitHub()).toEqual({ prompts: 2, gets: 7 })
   // Packaged Windows is still not an approved Git executable/ACL boundary.
   await tools.getByRole('button', { name: 'Worktrees' }).click()
   await expect(page.getByTestId('worktree-unavailable')).toBeVisible()
@@ -158,10 +191,10 @@ export async function exercisePackagedGitHub(app: ElectronApplication, page: Pag
   await expect(shortlist.getByText('fixture-org/example#1', { exact: true })).toHaveCount(0)
   await expect(shortlist.getByText('fixture-org/example#2', { exact: true })).toBeVisible()
   await expect(shortlist.getByText('1 / 10 selected')).toBeVisible()
-  expect(await probeGitHub()).toEqual({ prompts: 2, gets: 4 })
+  expect(await probeGitHub()).toEqual({ prompts: 2, gets: 7 })
   await shortlist.getByRole('button', { name: 'Clear shortlist' }).click()
   await expect(shortlist.getByText('0 / 10 selected')).toBeVisible()
-  expect(await probeGitHub()).toEqual({ prompts: 2, gets: 4 })
+  expect(await probeGitHub()).toEqual({ prompts: 2, gets: 7 })
   await tools.getByRole('button', { name: 'Worktrees' }).click()
   await expect(page.getByTestId('worktree-unavailable')).toBeVisible()
 }
