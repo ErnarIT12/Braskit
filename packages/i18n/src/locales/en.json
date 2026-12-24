@@ -421,7 +421,7 @@
         "undone": "Proposed replacement undone."
       },
       "title": "Local file",
-      "disclosure": "Open up to 6 text files from this device (128 KiB total). No autosave or automatic agent access. Download a copy to keep a draft. Closing this panel, moving it to another window, switching workspaces, or reconnecting clears the open drafts.",
+      "disclosure": "Open text files from this device (128 KiB source total) or create text drafts in a registered project, up to 6 drafts in all. No autosave or automatic agent access. Download a copy to keep a draft. Closing this panel, moving it to another window, switching workspaces, or reconnecting clears the open drafts.",
       "choose": "Choose local text files",
       "loading": "Reading selected files…",
       "draft": "Local draft",
@@ -437,6 +437,18 @@
       "modified": "edited",
       "closeActive": "Close current file",
       "clearAll": "Clear all files",
+      "untitled": {
+        "create": "New text draft",
+        "hint": "Create a temporary text draft. No file on disk is created.",
+        "badge": "New text draft · not a file on disk",
+        "marker": "text draft",
+        "compare": "Compare with empty draft",
+        "empty": "The new draft is empty.",
+        "reset": "Clear draft text",
+        "close": "Close draft",
+        "clearAll": "Clear all drafts",
+        "openDrafts": "Open drafts"
+      },
       "search": {
         "open": "Search open drafts",
         "group": "Open draft search",
