@@ -21,6 +21,8 @@ function fakeApi(id: string): PanelApiLike & { setTitle: Mock<(title: string) =>
     onWillFocus: () => ({ dispose() {} }),
     location: { type: 'grid' },
     onDidLocationChange: () => ({ dispose() {} }),
+    isVisible: true,
+    onDidVisibilityChange: () => ({ dispose() {} }),
   }
 }
 
@@ -47,6 +49,7 @@ test('renders the registered component with parsed params, the panel id and a ho
   expect(seen[0]?.panelId).toBe('p1')
   expect(Object.keys(seen[0]?.api ?? {}).sort()).toEqual([
     'close',
+    'panelVisibility',
     'setTitle',
     'updateParams',
     'windowLocation',
@@ -231,6 +234,48 @@ test('provides the Dockview popup transition sequence and disposes its listener'
     listener?.({ location })
   })
   expect(changes.mock.calls).toEqual([[true], [false]])
+  unmount()
+  expect(listener).toBeUndefined()
+})
+
+test('passes actual panel visibility transitions independently of focus and disposes the listener', () => {
+  type Change = Parameters<PanelApiLike['onDidVisibilityChange']>[0]
+  let listener: Change | undefined
+  let visible = true
+  const seen: PanelProps<object>['api'][] = []
+  const dock: PanelApiLike = {
+    ...fakeApi('p1'),
+    get isVisible() {
+      return visible
+    },
+    onDidVisibilityChange(callback) {
+      listener = callback
+      return { dispose: () => void (listener = undefined) }
+    },
+  }
+  const changes = vi.fn()
+  const def = definePanel({
+    type: 'hello',
+    title: () => 'Hello',
+    icon: () => null,
+    params: z.object({}),
+    component: ({ api }) => {
+      seen.push(api)
+      useEffect(() => api.panelVisibility?.onChange(changes), [api])
+      return <p>Hello</p>
+    },
+  })
+  const { unmount } = render(withI18n(<PanelHost def={def} api={dock} params={{}} />))
+  expect(seen[0]?.panelVisibility?.isVisible()).toBe(true)
+  act(() => {
+    visible = false
+    listener?.({ isVisible: false })
+    expect(seen[0]?.panelVisibility?.isVisible()).toBe(false)
+    visible = true
+    listener?.({ isVisible: true })
+  })
+  expect(changes.mock.calls).toEqual([[false], [true]])
+  expect(seen[0]?.panelVisibility?.isVisible()).toBe(true)
   unmount()
   expect(listener).toBeUndefined()
 })
