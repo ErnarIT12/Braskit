@@ -7,7 +7,7 @@ import {
   HouseIcon,
   PencilIcon,
   SettingsIcon,
-  TerminalIcon,
+  MessageSquareIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
@@ -86,7 +86,7 @@ function SharedWelcome() {
           {t('panel.welcome.addProject')}
         </Button>
         <Button variant="secondary" onClick={() => api.openPanel('agent')}>
-          <TerminalIcon aria-hidden="true" />
+          <MessageSquareIcon aria-hidden="true" />
           {t('panel.agent.open')}
         </Button>
         <Button variant="secondary" onClick={() => api.openPanel('sketch')}>

@@ -1,5 +1,5 @@
 import type { ClientSession, ConnectionState } from '@braskit/client-core'
-import { getReviewAvailability } from '@braskit/contracts'
+import { getReviewAvailability, type BraskitBridge, type GitHubBridge } from '@braskit/contracts'
 import { createI18n, resources } from '@braskit/i18n'
 import {
   resolveKeybindings,
@@ -15,6 +15,7 @@ import { AppProviders, useReviewSending, WorkbenchProjectContext } from '../prov
 import { addRequests } from './projects/add-request.ts'
 import { fakeProjectsSession, project } from './projects/fake-session.ts'
 import { welcomePanel } from './welcome.tsx'
+import { folderBridge } from './projects/render.tsx'
 
 // The context that the workbench gives its panels; the panel only reads it.
 const workbench = vi.hoisted(() => ({ current: undefined as unknown }))
@@ -127,6 +128,7 @@ function scopedSetup(
     ready?: boolean
     language?: 'en' | 'ru'
     location?: PanelWindowLocation
+    bridge?: BraskitBridge
   } = {},
 ) {
   const openPanel = vi.fn()
@@ -151,7 +153,7 @@ function scopedSetup(
   const Panel = welcomePanel.component
   function tree(scope: string | null) {
     return (
-      <AppProviders i18n={i18n} session={f.session}>
+      <AppProviders i18n={i18n} session={f.session} bridge={options.bridge}>
         <WorkbenchProjectContext value={scope}>
           <Panel
             params={{}}
@@ -180,6 +182,7 @@ test('a scoped Welcome links existing tools without opening files or submitting 
   expect(screen.queryByText(/C:\\work/)).toBeNull()
   await screen.findByText('Server configuration present. Provider access is not verified here.')
   const home = within(screen.getByRole('region', { name: 'Project workspace' }))
+  expect(home.queryByRole('button', { name: 'Open GitHub tasks' })).toBeNull()
   for (const label of [
     'Projects',
     'Local file',
@@ -199,6 +202,31 @@ test('a scoped Welcome links existing tools without opening files or submitting 
     ['sketch'],
     ['settings'],
   ])
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(h.call).toHaveBeenCalledExactlyOnceWith(getReviewAvailability, {})
+})
+
+test('project Home links the real public GitHub task panel only when supported', async () => {
+  const readPage = vi.fn<GitHubBridge['readPage']>()
+  const cancel = vi.fn<GitHubBridge['cancel']>()
+  const clear = vi.fn<GitHubBridge['clear']>()
+  const bridge: BraskitBridge = {
+    ...folderBridge(async () => null),
+    github: { readPage, cancel, clear },
+  }
+  const h = scopedSetup({ bridge })
+  await screen.findByText('Server configuration present. Provider access is not verified here.')
+  const home = within(screen.getByRole('region', { name: 'Project workspace' }))
+  expect(home.getByRole('heading', { name: 'Plan GitHub tasks' })).toBeTruthy()
+  expect(home.getByText(/already-open empty Review draft/)).toBeTruthy()
+  await userEvent.click(home.getByRole('button', { name: 'Open GitHub tasks' }))
+  h.select(beta)
+  expect(home.getByRole('heading', { level: 1, name: 'Beta workspace' })).toBeTruthy()
+  await userEvent.click(home.getByRole('button', { name: 'Open GitHub tasks' }))
+  expect(h.openPanel.mock.calls).toEqual([['github'], ['github']])
+  expect(readPage).not.toHaveBeenCalled()
+  expect(cancel).not.toHaveBeenCalled()
+  expect(clear).not.toHaveBeenCalled()
   expect(h.dispatch).not.toHaveBeenCalled()
   expect(h.call).toHaveBeenCalledExactlyOnceWith(getReviewAvailability, {})
 })

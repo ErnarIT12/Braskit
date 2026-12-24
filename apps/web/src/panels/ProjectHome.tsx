@@ -8,6 +8,7 @@ import { useStore } from 'zustand'
 import { registration } from '../project-switch/authority.ts'
 import {
   ConnectionsShortcutContext,
+  useBridge,
   useConnection,
   useReviewConfiguration,
   useReviewSending,
@@ -30,6 +31,7 @@ export function ProjectHome({
   const { api, navigationReady } = useWorkbench()
   const shortcut = useContext(ConnectionsShortcutContext)
   const client = useSession()
+  const hasGitHub = Boolean(useBridge()?.github)
   const connection = useConnection()
   const review = useReviewConfiguration()
   const { snapshot } = useReviewSending()
@@ -92,12 +94,19 @@ export function ProjectHome({
       button: t('panel.worktrees.open'),
     },
     {
+      id: 'github',
+      title: t('panel.projectHome.githubTitle'),
+      hint: t('panel.projectHome.githubHint'),
+      button: t('panel.projectHome.openGitHub'),
+    },
+    {
       id: 'sketch',
       title: t('panel.projectHome.sketchTitle'),
       hint: t('panel.projectHome.sketchHint'),
       button: t('panel.sketch.open'),
     },
   ] as const
+  const shownTools = hasGitHub ? tools : tools.filter((tool) => tool.id !== 'github')
   return (
     <section
       aria-label={t('panel.projectHome.title')}
@@ -133,7 +142,7 @@ export function ProjectHome({
         </div>
       </header>
       <ol className="flex flex-col gap-(--bk-space-3)">
-        {tools.map((tool) => (
+        {shownTools.map((tool) => (
           <li
             key={tool.id}
             className="flex min-w-0 flex-col gap-(--bk-space-2) rounded-(--bk-radius) border border-border bg-surface p-(--bk-space-3)"
