@@ -60,7 +60,7 @@ export function LocalDraftEditor({
   draftId: string
   location: PanelWindowLocation | undefined
   sourceLive(): boolean
-  edit(text: string): void
+  edit(text: string, displayed?: boolean): void
   retireReplacement(): void
   selectionChanged(): void
 }) {
@@ -381,10 +381,19 @@ export function LocalDraftEditor({
         ref={draftRef}
         value={textareaDisplayValue(file.draft)}
         onChange={(event) => {
+          const element = event.currentTarget
+          if (
+            draftRef.current !== element ||
+            !element.isConnected ||
+            element.ownerDocument !== window.document ||
+            !sourceLive()
+          )
+            return
+          const text = element.value
           const current = held.current
           if (current?.chosen || current?.feedback)
             publish({ ...current, chosen: null, feedback: null })
-          edit(event.target.value)
+          edit(text, true)
         }}
         onPointerDown={retireReplacement}
         onKeyDown={(event) => {

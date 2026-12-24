@@ -25,12 +25,12 @@ import { useReviewHandoffPreview } from '../../review-handoff/preview.tsx'
 import { LocalDraftEditor } from './LocalDraftEditor.tsx'
 import { LocalFileActions } from './LocalFileActions.tsx'
 import { DraftDiff } from './DraftDiff.tsx'
+import { mergeDisplayedEdit } from './displayed-edit.ts'
 import { useOpenDraftSearch } from './OpenDraftSearch.tsx'
-import type { LocalFile, State } from './local-draft-state.ts'
+import { permitsLocalDraft, type LocalFile, type State } from './local-draft-state.ts'
 import { useDraftGuard } from './useDraftGuard.ts'
 import { useReplacementTarget } from './useReplacementTarget.tsx'
 import { useCodingModes } from './useCodingModes.tsx'
-
 function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
   const session = useSession()
@@ -68,16 +68,11 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     source: !loading ? file : null,
     sourceLive: () => file !== null && downloadable.current === file && !active.current,
   })
-  function sourceLive(expected: LocalFile) {
-    return (
-      downloadable.current === expected &&
-      !loading &&
-      !active.current &&
-      !picker.current &&
-      location?.isPoppedOut() === false &&
-      connection === session.connection.getState()
-    )
+  function exactDraft(expected: LocalFile) {
+    return downloadable.current === expected && !loading && !active.current && !picker.current
   }
+  const sourceLive = (expected: LocalFile) =>
+    permitsLocalDraft(() => exactDraft(expected), location, connection, session)
   const replacement = useReplacementTarget({
     source: !loading ? file : null,
     ordinal: (view?.index ?? 0) + 1,
@@ -172,13 +167,13 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   })
   const clearCatalog = catalog.clear
   const clear = useCallback(() => {
+    downloadable.current = null
+    picker.current = null
     clearCatalog()
     clearSearch()
     retireCoding()
     retireReplacement()
     retireHandoff()
-    downloadable.current = null
-    picker.current = null
     focusAfterClose.current = null
     cancel()
     releasePendingEdit()
@@ -192,7 +187,6 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     retireHandoff,
     releasePendingEdit,
   ])
-
   useLayoutEffect(() => {
     clear()
     return cancel
@@ -210,7 +204,6 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     update(location.isPoppedOut())
     return dispose
   }, [location, clear])
-
   useLayoutEffect(() => {
     const input = inputRef.current
     if (!input) return
@@ -220,7 +213,6 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     input.addEventListener('cancel', resetPicker)
     return () => input.removeEventListener('cancel', resetPicker)
   }, [available, owner])
-
   useLayoutEffect(() => {
     downloadable.current = loading ? null : file
     selectSearchHit()
@@ -228,14 +220,12 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
       downloadable.current = null
     }
   })
-
   const fileId = file?.id
   useLayoutEffect(() => {
     const target = focusAfterClose.current
     focusAfterClose.current = null
     if (target !== null && target === fileId) draftRef.current?.focus()
   }, [fileId, owner])
-
   function prepareRead(guard: () => boolean) {
     invalidateSearchResults()
     retireCoding()
@@ -289,17 +279,21 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
       },
     })
   }
-
   function commitDraft(expected: LocalFile, draft: string): LocalFile | null {
     if (!view || file !== expected || !sourceLive(expected)) return null
     invalidateSearchResults()
     retireHandoff()
+    if (!sourceLive(expected)) return null
     if (!textFits(draft) || draft.includes('\0')) {
       setState({ ...view, diff: null, status: 'draftLimit' })
       return null
     }
     // The synchronous hold makes this edit visible to a same-turn project switch.
     if (draft !== expected.draft) holdDraft()
+    if (!exactDraft(expected)) {
+      releasePendingEdit()
+      return null
+    }
     downloadable.current = null
     const changed = { ...expected, draft }
     setState({
@@ -310,14 +304,21 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     })
     return changed
   }
-
-  function edit(draft: string): void {
-    if (!file || !sourceLive(file)) return
+  function edit(text: string, displayed = false): void {
+    if (!view || !file || !sourceLive(file)) return
     retireCoding()
     retireReplacement()
-    commitDraft(file, draft)
+    if (!sourceLive(file)) return
+    const result = displayed
+      ? mergeDisplayedEdit(file.original, file.draft, text)
+      : { kind: 'ready' as const, draft: text }
+    if (result.kind === 'ready') commitDraft(file, result.draft)
+    else {
+      invalidateSearchResults()
+      retireHandoff()
+      if (sourceLive(file)) setState({ ...view, diff: null, status: result.kind })
+    }
   }
-
   function download(button: HTMLButtonElement): void {
     if (
       !view ||
@@ -334,7 +335,6 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     if (!requestDraftDownload(file.draft)) setState({ ...view, status: 'downloadFailed' })
     else if (view.status === 'downloadFailed') setState({ ...view, status: 'idle' })
   }
-
   function closeFile(): void {
     if (!view || !file || loading || downloadable.current !== file) return
     invalidateSearchResults()
@@ -358,7 +358,6 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
       status: 'idle',
     })
   }
-
   return (
     <section
       ref={root}
@@ -482,7 +481,9 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
           {handoffDetails}
           {replacement.feedback}
           {coding.content}
-          {view?.diff && <DraftDiff lines={view.diff} />}
+          {view?.diff && file && (
+            <DraftDiff lines={view.diff} rawChanged={file.original !== file.draft} />
+          )}
         </>
       ) : (
         <p role="status">{t('panel.localFile.dockedOnly')}</p>
@@ -490,7 +491,6 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     </section>
   )
 }
-
 export const localFilePanel = definePanel({
   type: 'local-file',
   title: (t) => t('panel.localFile.title'),
