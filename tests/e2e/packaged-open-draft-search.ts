@@ -14,7 +14,7 @@ export async function exercisePackagedOpenDraftSearch(panel: Locator) {
     await switcher.focus()
     await switcher.press('Home')
     await expect(panel.getByTestId('local-file-name')).toHaveText('fixture text.txt')
-    await expect(draft).toHaveValue('edited locally')
+    await expect(draft).toHaveValue('edited locally\nend')
     await expect(switcher.locator('option')).toHaveCount(2)
     await expect(page.getByTestId('panel-agent')).toHaveCount(0)
 
@@ -28,7 +28,7 @@ export async function exercisePackagedOpenDraftSearch(panel: Locator) {
     await expect(hit.getByText('second temporary 😀', { exact: true })).toBeVisible()
     // Searching by itself neither switches the selected file nor edits its draft.
     await expect(panel.getByTestId('local-file-name')).toHaveText('fixture text.txt')
-    await expect(draft).toHaveValue('edited locally')
+    await expect(draft).toHaveValue('edited locally\nend')
     await hit.click()
     await expect(panel.getByTestId('local-file-name')).toHaveText('second.txt')
     await expect(draft).toHaveValue('second temporary 😀\nend')
