@@ -1,4 +1,4 @@
-import type { GitHubReadResult } from '@braskit/contracts'
+import type { GitHubReadResult, GitHubChecksResult } from '@braskit/contracts'
 import type { Dialog, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { expect, test, vi } from 'vitest'
 import { IPC } from '../shared/ipc-channels.ts'
@@ -84,6 +84,7 @@ test('rejects every channel for an untrusted sender before doing any work', asyn
         document: () => undefined,
         service: {
           read: work as never,
+          readChecks: work as never,
           cancel: work,
           clear: work,
           detach: work,
@@ -104,7 +105,7 @@ test('rejects every channel for an untrusted sender before doing any work', asyn
   for (const listener of handlers.values()) {
     await listener(invokeEvent('braskit://app/index.html'), 'key', 1)
   }
-  expect(work).toHaveBeenCalledTimes(handlers.size - 3)
+  expect(work).toHaveBeenCalledTimes(handlers.size - 4)
 })
 
 test('allows GitHub only for the exact packaged renderer document and current nonce', async () => {
@@ -114,6 +115,7 @@ test('allows GitHub only for the exact packaged renderer document and current no
   const popout = invokeEvent('braskit://app/popout.html')
   const work = vi.fn(async () => null)
   const read = vi.fn(async (): Promise<GitHubReadResult> => ({ kind: 'unavailable' }))
+  const readChecks = vi.fn(async (): Promise<GitHubChecksResult> => ({ kind: 'unavailable' }))
   const cancel = vi.fn()
   const clear = vi.fn()
   const original: GitHubDocument = {
@@ -132,29 +134,45 @@ test('allows GitHub only for the exact packaged renderer document and current no
       pickFolder: work,
       github: {
         document: () => document,
-        service: { read, cancel, clear, detach: vi.fn(), attach: vi.fn(), blur: vi.fn() },
+        service: {
+          read,
+          readChecks,
+          cancel,
+          clear,
+          detach: vi.fn(),
+          attach: vi.fn(),
+          blur: vi.fn(),
+        },
       },
     },
   )
   const submit = handlers.get(IPC.githubRead)!
+  const check = handlers.get(IPC.githubChecks)!
   const abort = handlers.get(IPC.githubCancel)!
   const forget = handlers.get(IPC.githubClear)!
   const request = { requestId: 'fixture', repository: 'local-fixture/sample' }
   expect(await submit(popout, original.nonce, request)).toEqual({ kind: 'unavailable' })
   expect(await submit(main, 'unrelated renderer claim', request)).toEqual({ kind: 'unavailable' })
+  expect(await check(popout, original.nonce, request)).toEqual({ kind: 'unavailable' })
+  expect(await check(main, 'unrelated renderer claim', request)).toEqual({ kind: 'unavailable' })
   await abort(popout, original.nonce, request.requestId)
   await forget(popout, original.nonce)
   expect(read).not.toHaveBeenCalled()
+  expect(readChecks).not.toHaveBeenCalled()
   expect(cancel).not.toHaveBeenCalled()
   expect(clear).not.toHaveBeenCalled()
   await submit(main, original.nonce, request)
+  await check(main, original.nonce, request)
   await abort(main, original.nonce, request.requestId)
   await forget(main, original.nonce)
   expect(read).toHaveBeenCalledExactlyOnceWith(original.epoch, request)
+  expect(readChecks).toHaveBeenCalledExactlyOnceWith(original.epoch, request)
   expect(cancel).toHaveBeenCalledExactlyOnceWith(original.epoch, request.requestId)
   expect(clear).toHaveBeenCalledExactlyOnceWith(original.epoch)
 
   document = { ...original, epoch: {}, nonce: 'second-native-document' }
+  expect(await check(main, original.nonce, request)).toEqual({ kind: 'unavailable' })
+  expect(readChecks).toHaveBeenCalledTimes(1)
   expect(await submit(main, original.nonce, request)).toEqual({ kind: 'unavailable' })
   await abort(main, original.nonce, request.requestId)
   await forget(main, original.nonce)
@@ -162,8 +180,12 @@ test('allows GitHub only for the exact packaged renderer document and current no
   expect(cancel).toHaveBeenCalledTimes(1)
   expect(clear).toHaveBeenCalledTimes(1)
   await submit(main, document.nonce, request)
+  await check(main, document.nonce, request)
+  expect(readChecks).toHaveBeenLastCalledWith(document.epoch, request)
   expect(read).toHaveBeenLastCalledWith(document.epoch, request)
   document = undefined
+  expect(await check(main, original.nonce, request)).toEqual({ kind: 'unavailable' })
+  expect(readChecks).toHaveBeenCalledTimes(2)
   expect(await submit(main, original.nonce, request)).toEqual({ kind: 'unavailable' })
   expect(read).toHaveBeenCalledTimes(2)
 })
@@ -174,6 +196,7 @@ test('a trusted loopback development renderer has no native GitHub capability', 
   const origin = invokeEvent(dev.url)
   const work = vi.fn(async () => null)
   const read = vi.fn(async (): Promise<GitHubReadResult> => ({ kind: 'unavailable' }))
+  const readChecks = vi.fn(async (): Promise<GitHubChecksResult> => ({ kind: 'unavailable' }))
   registerIpc(
     { handle },
     {
@@ -190,6 +213,7 @@ test('a trusted loopback development renderer has no native GitHub capability', 
         }),
         service: {
           read,
+          readChecks,
           cancel: vi.fn(),
           clear: vi.fn(),
           detach: vi.fn(),
@@ -202,5 +226,9 @@ test('a trusted loopback development renderer has no native GitHub capability', 
   expect(await handlers.get(IPC.githubRead)!(origin, 'fixture-document', {})).toEqual({
     kind: 'unavailable',
   })
+  expect(await handlers.get(IPC.githubChecks)!(origin, 'fixture-document', {})).toEqual({
+    kind: 'unavailable',
+  })
+  expect(readChecks).not.toHaveBeenCalled()
   expect(read).not.toHaveBeenCalled()
 })

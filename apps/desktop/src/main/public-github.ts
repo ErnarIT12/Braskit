@@ -1,9 +1,19 @@
 import type {
   GitHubItem,
+  GitHubChecksRequest,
+  GitHubChecksResult,
   GitHubLanguage,
   GitHubReadRequest,
   GitHubReadResult,
 } from '@braskit/contracts'
+import {
+  record,
+  matchesAscii,
+  positiveId,
+  repoIdentity,
+  sameRepoHead,
+  projectCheckRuns,
+} from './public-github-checks.ts'
 
 const API = 'https://api.github.com'
 const SIZE = 10
@@ -20,10 +30,6 @@ const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 type Get = (url: string, options: RequestInit) => Promise<Response>
 type Unavailable = { kind: 'notPublic' | 'rateLimited' | 'network' | 'unavailable' }
 type JsonResult = { kind: 'json'; value: unknown } | Unavailable
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function validId(value: unknown): value is string {
   return typeof value === 'string' && value.length === 36 && REQUEST_ID.test(value)
@@ -151,18 +157,21 @@ function publicRepo(value: unknown, repository: string): boolean {
   )
 }
 
-function matchesAscii(value: unknown, expected: string): boolean {
-  return (
-    typeof value === 'string' &&
-    value.length === expected.length &&
-    !/[^\x21-\x7e]/u.test(value) &&
-    value.toLowerCase() === expected
-  )
+type PageGrant = {
+  requestId: string
+  repository: string
+  repoId: number
+  heads: ReadonlyMap<number, string>
 }
-
-function rows(value: unknown, request: GitHubReadRequest): GitHubItem[] | null {
+type PageOutcome = { result: GitHubReadResult; grant: PageGrant | null }
+function rows(
+  value: unknown,
+  request: GitHubReadRequest,
+  repoId: number | null,
+): { items: GitHubItem[]; heads: Map<number, string> } | null {
   if (!Array.isArray(value) || value.length > SIZE) return null
   const items: GitHubItem[] = []
+  const heads = new Map<number, string>()
   const numbers = new Set<number>()
   const repo = API + '/repos/' + request.repository
   for (const row of value) {
@@ -190,38 +199,104 @@ function rows(value: unknown, request: GitHubReadRequest): GitHubItem[] | null {
       .slice(0, 240)
     if (!title) return null
     numbers.add(row.number)
-    items.push({ number: row.number, title, state: row.state })
+    const sha = request.list === 'pulls' ? sameRepoHead(row, request.repository, repoId) : null
+    if (sha) heads.set(row.number, sha)
+    items.push({
+      number: row.number,
+      title,
+      state: row.state,
+      ...(sha ? { checksAvailable: true as const } : {}),
+    })
   }
-  return items
+  return { items, heads }
 }
 
 async function load(
   get: Get,
   request: GitHubReadRequest,
   signal: AbortSignal,
-): Promise<GitHubReadResult> {
+): Promise<PageOutcome> {
   const repo = API + '/repos/' + request.repository
   const metadata = await getJson(get, repo, META_LIMIT, signal)
-  if (metadata.kind !== 'json') return metadata
-  if (!publicRepo(metadata.value, request.repository)) return { kind: 'notPublic' }
-
+  if (metadata.kind !== 'json') return { result: metadata, grant: null }
+  if (!publicRepo(metadata.value, request.repository))
+    return { result: { kind: 'notPublic' }, grant: null }
+  const repoId = repoIdentity(metadata.value)
   const query = new URLSearchParams({
     state: request.filter,
     per_page: String(SIZE),
     page: String(request.page),
   })
   const page = await getJson(get, repo + '/' + request.list + '?' + query, PAGE_LIMIT, signal)
-  if (page.kind !== 'json') return page
-  const items = rows(page.value, request)
-  if (items === null) return { kind: 'unavailable' }
+  if (page.kind !== 'json') return { result: page, grant: null }
+  const projected = rows(page.value, request, repoId)
+  if (!projected) return { result: { kind: 'unavailable' }, grant: null }
   // GitHub's Issues page may contain only PRs. Pagination uses the raw row count.
   const fullPage = Array.isArray(page.value) && page.value.length === SIZE
   return {
-    kind: 'ready',
-    items,
-    hasNext: fullPage && request.page < LAST_PAGE,
-    capped: fullPage && request.page === LAST_PAGE,
+    result: {
+      kind: 'ready',
+      items: projected.items,
+      hasNext: fullPage && request.page < LAST_PAGE,
+      capped: fullPage && request.page === LAST_PAGE,
+    },
+    grant:
+      repoId !== null && projected.heads.size > 0
+        ? {
+            requestId: request.requestId,
+            repository: request.repository,
+            repoId,
+            heads: projected.heads,
+          }
+        : null,
   }
+}
+function checkRequest(input: unknown): GitHubChecksRequest | null {
+  if (
+    !record(input) ||
+    Object.keys(input).length !== 3 ||
+    !['requestId', 'pageRequestId', 'pullNumber'].every((key) => Object.hasOwn(input, key))
+  )
+    return null
+  const { requestId, pageRequestId, pullNumber } = input
+  return validId(requestId) &&
+    validId(pageRequestId) &&
+    requestId !== pageRequestId &&
+    positiveId(pullNumber)
+    ? { requestId, pageRequestId, pullNumber }
+    : null
+}
+async function loadChecks(
+  get: Get,
+  grant: PageGrant,
+  pullNumber: number,
+  sha: string,
+  signal: AbortSignal,
+): Promise<GitHubChecksResult> {
+  const repo = API + '/repos/' + grant.repository
+  const metadata = await getJson(get, repo, META_LIMIT, signal)
+  if (metadata.kind !== 'json') return metadata
+  if (!publicRepo(metadata.value, grant.repository)) return { kind: 'notPublic' }
+  if (repoIdentity(metadata.value) !== grant.repoId) return { kind: 'staleHead' }
+  const detail = await getJson(get, repo + '/pulls/' + pullNumber, PAGE_LIMIT, signal)
+  if (detail.kind !== 'json') return detail
+  if (
+    !record(detail.value) ||
+    detail.value.number !== pullNumber ||
+    !matchesAscii(detail.value.url, repo + '/pulls/' + pullNumber) ||
+    !['open', 'closed'].includes(detail.value.state as string)
+  )
+    return { kind: 'unavailable' }
+  if (sameRepoHead(detail.value, grant.repository, grant.repoId) !== sha)
+    return { kind: 'staleHead' }
+  const checks = await getJson(
+    get,
+    repo + '/commits/' + sha + '/check-runs?filter=latest&per_page=10&page=1',
+    PAGE_LIMIT,
+    signal,
+  )
+  if (checks.kind !== 'json') return checks
+  return projectCheckRuns(checks.value, repo, sha) ?? { kind: 'unavailable' }
 }
 
 type Budget = { pages: number; prompts: number }
@@ -235,6 +310,7 @@ type DocumentSession = {
   authority: Authority
   budget: Budget
   approved: string | null
+  grant: PageGrant | null
 }
 
 /** Only native consent can grant access to a public repository. */
@@ -247,11 +323,13 @@ export function createPublicGitHub(get: Get) {
         requestId: string
         controller: AbortController
         network: boolean
+        grant?: PageGrant
       }
     | undefined
 
   function revoke(scope: DocumentSession) {
     scope.approved = null
+    scope.grant = null
     if (active?.document === scope) active.controller.abort()
     // Do not free the slot here: abort is a request, not proof the work has stopped.
   }
@@ -265,7 +343,7 @@ export function createPublicGitHub(get: Get) {
         budget = { pages: WINDOW_PAGES, prompts: WINDOW_PROMPTS }
         budgets.set(owner, budget)
       }
-      document = { owner, epoch, authority, budget, approved: null }
+      document = { owner, epoch, authority, budget, approved: null, grant: null }
     },
 
     async read(epoch: object, input: unknown): Promise<GitHubReadResult> {
@@ -274,7 +352,9 @@ export function createPublicGitHub(get: Get) {
       if (!scope.authority.focused()) return { kind: 'needsMain' }
       const request = readRequest(input)
       if (!request) return { kind: 'invalid' }
+      if (document !== scope) return { kind: 'unavailable' }
       if (active) return { kind: 'busy' }
+      scope.grant = null
       if (scope.budget.pages < 1) return { kind: 'budget' }
       const controller = new AbortController()
       const attempt = { document: scope, requestId: request.requestId, controller, network: false }
@@ -293,18 +373,21 @@ export function createPublicGitHub(get: Get) {
           )
           if (!live()) return { kind: 'unavailable' }
           if (allowed !== true) return { kind: 'notApproved' }
-          if (!scope.authority.focused()) return { kind: 'needsMain' }
+          if (!scope.authority.focused() || !live()) return { kind: 'needsMain' }
           scope.approved = request.repository
         }
         scope.budget.pages--
         attempt.network = true
         timeout = setTimeout(() => controller.abort(), DEADLINE_MS)
         const guardedGet: Get = (url, options) => {
-          if (!live() || !scope.authority.focused()) throw new Error('GitHub read not current')
+          if (!live() || !scope.authority.focused() || !live())
+            throw new Error('GitHub read not current')
           return get(url, options)
         }
         const outcome = await load(guardedGet, request, controller.signal)
-        return live() && scope.authority.focused() ? outcome : { kind: 'unavailable' }
+        if (!live() || !scope.authority.focused() || !live()) return { kind: 'unavailable' }
+        scope.grant = outcome.grant
+        return outcome.result
       } catch {
         return { kind: 'unavailable' }
       } finally {
@@ -313,7 +396,78 @@ export function createPublicGitHub(get: Get) {
       }
     },
 
+    async readChecks(epoch: object, input: unknown): Promise<GitHubChecksResult> {
+      const scope = document
+      if (!scope || scope.epoch !== epoch) return { kind: 'unavailable' }
+      if (!scope.authority.focused()) return { kind: 'needsMain' }
+      const request = checkRequest(input)
+      if (!request) return { kind: 'invalid' }
+      if (document !== scope) return { kind: 'unavailable' }
+      if (active) return { kind: 'busy' }
+      const grant = scope.grant,
+        sha = grant?.heads.get(request.pullNumber)
+      if (
+        !grant ||
+        grant.requestId !== request.pageRequestId ||
+        scope.approved !== grant.repository ||
+        !sha
+      )
+        return { kind: 'unverifiedPage' }
+      if (scope.budget.pages < 2) return { kind: 'budget' }
+      const controller = new AbortController()
+      const attempt = {
+        document: scope,
+        requestId: request.requestId,
+        controller,
+        network: true,
+        grant,
+      }
+      active = attempt
+      const live = () =>
+        document === scope &&
+        active === attempt &&
+        !controller.signal.aborted &&
+        scope.grant === grant &&
+        scope.approved === grant.repository
+      let timeout: ReturnType<typeof setTimeout> | undefined
+      try {
+        scope.budget.pages -= 2
+        timeout = setTimeout(() => controller.abort(), DEADLINE_MS)
+        const guardedGet: Get = (url, options) => {
+          if (!live() || !scope.authority.focused() || !live())
+            throw Error('GitHub read not current')
+          return get(url, options)
+        }
+        const outcome = await loadChecks(
+          guardedGet,
+          grant,
+          request.pullNumber,
+          sha,
+          controller.signal,
+        )
+        if (!live() || !scope.authority.focused() || !live()) return { kind: 'unavailable' }
+        if (outcome.kind === 'notPublic') {
+          scope.grant = null
+          scope.approved = null
+        } else if (outcome.kind === 'staleHead') scope.grant = null
+        return outcome
+      } catch {
+        return { kind: 'unavailable' }
+      } finally {
+        if (timeout !== undefined) clearTimeout(timeout)
+        if (active === attempt) active = undefined
+      }
+    },
     cancel(epoch: object, requestId: unknown) {
+      if (
+        validId(requestId) &&
+        document?.epoch === epoch &&
+        document.grant?.requestId === requestId
+      ) {
+        const grant = document.grant
+        document.grant = null
+        if (active?.document === document && active.grant === grant) active.controller.abort()
+      }
       if (active?.document.epoch === epoch && validId(requestId) && active.requestId === requestId)
         active.controller.abort()
     },

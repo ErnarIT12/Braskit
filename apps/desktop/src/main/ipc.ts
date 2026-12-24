@@ -93,6 +93,10 @@ export function registerIpc(
     const epoch = githubEpoch(event, nonce)
     return epoch ? deps.github.service.read(epoch, input) : { kind: 'unavailable' }
   })
+  handle(IPC.githubChecks, async (event, nonce, input) => {
+    const epoch = githubEpoch(event, nonce)
+    return epoch ? deps.github.service.readChecks(epoch, input) : { kind: 'unavailable' }
+  })
   handle(IPC.githubCancel, async (event, nonce, requestId) => {
     const epoch = githubEpoch(event, nonce)
     if (epoch) deps.github.service.cancel(epoch, requestId)
