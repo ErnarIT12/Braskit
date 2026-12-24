@@ -6,7 +6,8 @@ See the [project README](../../README.md) for setup and platform coverage.
 
 1. Open **Projects** in the desktop toolbar and add a local Git checkout.
 2. Choose **Open workbench** on its row in **Projects** in the main window, or use **Workbench project**. The current project row is marked. Arrange panels as tabs or splits. To restore that layout after restarting, select the project again. **Shared workbench** has its own layout.
-3. Open **Settings** to change appearance, language, and keyboard shortcuts. To reuse an arrangement, run **Save layout as preset…** in the command palette. Manage presets under **Settings → Saved layouts**.
+3. In the project's **Welcome** tab, use **Project workspace** to check the last folder inspection and local Review readiness, then open **Local file**, **Open agent**, **Review worktrees**, **Open sketch board**, or **Open connection settings**. The page opens existing tools only; it does not scan files, check a provider account, run Git, or submit a request. An unavailable registration is not shown as ready.
+4. Open **Settings** to change appearance, language, and keyboard shortcuts. To reuse an arrangement, run **Save layout as preset…** in the command palette. Manage presets under **Settings → Saved layouts**.
 
 Choosing a different **Workbench project** asks before discarding changed local file drafts or unsent Review work. **Stay here** keeps this workbench; **Discard and switch** opens the chosen one. A request already submitted may still finish. Clean workbenches switch directly. This protection applies to both the workbench selector and **Open workbench** in Projects, not closing a panel, losing its connection, removing the project or quitting Braskit. Saved reviews and project folders are not deleted.
 
