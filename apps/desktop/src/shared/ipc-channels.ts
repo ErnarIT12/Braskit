@@ -4,6 +4,7 @@ export const IPC = {
   storageSet: 'braskit:storage:set',
   pickFolder: 'braskit:dialog:pick-folder',
   githubRead: 'braskit:github:public-page',
+  githubChecks: 'braskit:github:public-checks',
   githubCancel: 'braskit:github:cancel-page',
   githubClear: 'braskit:github:clear',
 } as const
