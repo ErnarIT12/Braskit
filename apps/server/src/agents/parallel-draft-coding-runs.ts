@@ -86,7 +86,8 @@ export function createParallelDraftCodingRuns({
     createDraftCodingRuns({ ...laneOptions, provider: configured ? providers?.[1] : undefined }),
   ] as const
   let group: Group | null = null
-  let admission: { projectId: string; revoked: boolean } | null = null
+  let admission: { owner: Owner; projectId: string; groupId: string; revoked: boolean } | null =
+    null
   let closed = false
   const history = new WeakMap<Owner, History>()
 
@@ -170,7 +171,12 @@ export function createParallelDraftCodingRuns({
 
   function reserve(input: ParallelDraftCodingStartInput, owner: Owner) {
     if (admission) throw refused()
-    const reservation = { projectId: input.projectId, revoked: false }
+    const reservation = {
+      owner,
+      projectId: input.projectId,
+      groupId: input.groupId,
+      revoked: false,
+    }
     admission = reservation
     try {
       if (
@@ -291,7 +297,15 @@ export function createParallelDraftCodingRuns({
     const w = g.workers[i]
     if (w.cancelled || w.pending !== null || w.phase !== 'awaiting') throw refused()
     const actual = lanes[i].status(g.projectId, owner)
-    if (actual.kind !== 'active' || actual.phase !== 'awaiting' || !live(g)) throw refused()
+    if (
+      actual.kind !== 'active' ||
+      actual.phase !== 'awaiting' ||
+      !live(g) ||
+      w.cancelled ||
+      w.pending !== null ||
+      w.phase !== 'awaiting'
+    )
+      throw refused()
     w.phase = 'propose'
     w.pending = 'advance'
     g.pending++
@@ -318,6 +332,13 @@ export function createParallelDraftCodingRuns({
   }
 
   function cancel(groupId: string, slot: ParallelDraftCodingSlot | 'all', owner: Owner) {
+    const reserved = admission
+    if (reserved?.owner === owner && reserved.groupId === groupId) {
+      if (reserved.revoked || !owner.isOpen() || admission !== reserved || reserved.revoked)
+        return { cancelled: false }
+      reserved.revoked = true
+      return { cancelled: true }
+    }
     const g = find(groupId, owner)
     if (!g) return { cancelled: false }
     let cancelled = false

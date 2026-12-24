@@ -19,13 +19,28 @@ function owner(ctx: CallContext) {
   return ctx.connection
 }
 
-export function draftCodingMethods(runs: ReturnType<typeof createDraftCodingRuns>) {
+export function draftCodingMethods(
+  runs: ReturnType<typeof createDraftCodingRuns>,
+  changed: () => void = () => {},
+) {
   return [
     method(getDraftCodingAvailability, () => ({ configured: runs.configured() })),
     method(getDraftCodingUsageSupport, () => ({ supported: true as const })),
     method(getDraftCodingStatus, ({ projectId }, ctx) => runs.status(projectId, owner(ctx))),
-    method(startDraftCoding, (input, ctx) => runs.start(input, owner(ctx))),
-    method(advanceDraftCoding, ({ runId }, ctx) => runs.advance(runId, owner(ctx))),
-    method(cancelDraftCoding, ({ runId }, ctx) => runs.cancel(runId, owner(ctx))),
+    method(startDraftCoding, (input, ctx) => {
+      const own = owner(ctx)
+      changed()
+      return runs.start(input, own)
+    }),
+    method(advanceDraftCoding, ({ runId }, ctx) => {
+      const own = owner(ctx)
+      changed()
+      return runs.advance(runId, own)
+    }),
+    method(cancelDraftCoding, ({ runId }, ctx) => {
+      const own = owner(ctx)
+      changed()
+      return runs.cancel(runId, own)
+    }),
   ]
 }
