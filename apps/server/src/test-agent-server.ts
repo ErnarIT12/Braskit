@@ -40,7 +40,7 @@ const server = await startServer({
     id: 'openai-review',
     // Intentionally never inspect the text, path, project or environment. This fixture can
     // only wait in memory and return a fixed string or error. No subprocess, tools or I/O.
-    async run({ signal, onTextDelta }) {
+    async run({ signal, onTextDelta, onReviewTokenReport }) {
       const call = ++calls
       if (pending.size >= (parallel ? 2 : 1)) {
         if (parallel) process.send?.({ kind: 'provider', call, pending: pending.size })
@@ -58,6 +58,9 @@ const server = await startServer({
         onTextDelta?.(first)
         if ((await gate.promise) === 'fail') throw new Error('fixture-internal-error-marker')
         onTextDelta?.(second)
+        // In this explicit parallel test fixture only, a successful response reports
+        // fixed measured values. Failed and ordinary fixture runs remain unmeasured.
+        if (parallel) onReviewTokenReport?.({ kind: 'reported', inputTokens: 3, outputTokens: 4 })
         return first + second
       } finally {
         pending.delete(call)
