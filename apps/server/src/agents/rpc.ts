@@ -11,11 +11,13 @@ import {
   getReviewAvailability,
   listAgentHistory,
   getReviewTokenUsage,
+  getProjectReviewTokenUsage,
   isRetryableReviewFailure,
   retryAgentTurn,
   sendAgentMessage,
   type MessageDelivery,
   type ReviewTokenUsage,
+  type ProjectReviewTokenUsage,
 } from '@braskit/contracts'
 import {
   AGENT_COMMANDS,
@@ -168,6 +170,13 @@ export function reviewUsageMethod(usage: Pick<ReviewUsage, 'read'>): MethodHandl
           validForMs: value.validForMs,
         }
       : { kind: 'unavailable' }
+  })
+}
+
+export function projectReviewUsageMethod(usage: Pick<ReviewUsage, 'readProject'>): MethodHandler {
+  return method(getProjectReviewTokenUsage, ({ projectId }): ProjectReviewTokenUsage => {
+    const value = usage.readProject(projectId)
+    return value ? { kind: 'reported', ...value } : { kind: 'unavailable' }
   })
 }
 

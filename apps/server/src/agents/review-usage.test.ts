@@ -7,6 +7,7 @@ import {
   AGENT_SESSIONS_COLLECTION,
   AgentItem,
   AgentSession,
+  getProjectReviewTokenUsage,
   getReviewTokenUsage,
   type Scope,
   type Timers,
@@ -32,7 +33,7 @@ import { createOpenAIReviewProvider } from './openai-review-provider.ts'
 import { createAgentPreviews } from './preview.ts'
 import { readOnlyCapabilities, type AgentProvider } from './provider.ts'
 import { createReviewUsage, REVIEW_USAGE_LIMITS } from './review-usage.ts'
-import { reviewUsageMethod } from './rpc.ts'
+import { projectReviewUsageMethod, reviewUsageMethod } from './rpc.ts'
 
 const measured = { kind: 'reported', inputTokens: 0, outputTokens: 7 } as const
 const cleanups: Array<() => void> = []
@@ -70,7 +71,7 @@ function fakeTime() {
   }
 }
 
-function reviewProvider(): AgentProvider {
+function reviewProvider(inputTokens = 0, outputTokens = 7): AgentProvider {
   const responseId = 'synthetic-response'
   const item = { id: 'synthetic-output', type: 'message', role: 'assistant' }
   const part = { type: 'output_text', text: 'Synthetic reply' }
@@ -87,7 +88,7 @@ function reviewProvider(): AgentProvider {
         id: responseId,
         status: 'completed',
         output: [{ ...item, content: [part] }],
-        usage: { input_tokens: 0, output_tokens: 7, total_tokens: 999 },
+        usage: { input_tokens: inputTokens, output_tokens: outputTokens, total_tokens: 999 },
       },
     },
   ]
@@ -167,28 +168,39 @@ async function fixture() {
       throw Error('Synthetic command was rejected: ' + outcome.code)
     return outcome.result
   }
-  const { projectId } = run(PROJECT_COMMANDS.add, {
-    path: folder.path,
-    pathKey: folder.pathKey,
-    name: 'Synthetic project',
-  }) as { projectId: string }
-  const projectEffect = storage.claimEffects({ now: time.clock.now(), limit: 1 })[0]!
-  expect(projectEffect.type).toBe(PROJECT_INSPECT_EFFECT)
-  core.settleEffect({
-    effectId: projectEffect.id,
-    outcome: 'done',
-    commands: [
-      {
-        type: PROJECT_COMMANDS.completeInspection,
-        payload: { projectId, status: 'ok', isGitRepo: false },
-      },
-    ],
-  })
+  function register(directory: { path: string; pathKey: string }, name: string) {
+    const { projectId } = run(PROJECT_COMMANDS.add, {
+      path: directory.path,
+      pathKey: directory.pathKey,
+      name,
+    }) as { projectId: string }
+    const effect = storage.claimEffects({ now: time.clock.now(), limit: 1 })[0]!
+    expect(effect.type).toBe(PROJECT_INSPECT_EFFECT)
+    core.settleEffect({
+      effectId: effect.id,
+      outcome: 'done',
+      commands: [
+        {
+          type: PROJECT_COMMANDS.completeInspection,
+          payload: { projectId, status: 'ok', isGitRepo: false },
+        },
+      ],
+    })
+    return projectId
+  }
 
-  const create = () =>
+  const projectId = register(folder, 'Synthetic project')
+  async function addProject() {
+    const directory = mkdtempSync(join(tmpdir(), 'braskit-review-usage-other-'))
+    cleanups.push(() => rmSync(directory, { recursive: true, force: true }))
+    const resolved = await resolveProjectPath(directory)
+    if (!resolved.ok) throw Error('Synthetic second fixture directory unavailable')
+    return register(resolved, 'Synthetic second project')
+  }
+  const create = (owner = projectId) =>
     (
       run(AGENT_COMMANDS.create, {
-        projectId,
+        projectId: owner,
         provider: 'openai-review',
         capabilities: readOnlyCapabilities,
         title: null,
@@ -201,7 +213,7 @@ async function fixture() {
   function active(sessionId: string) {
     const session = AgentSession.parse(storage.get(AGENT_SESSIONS_COLLECTION, sessionId))
     if (session.activeTurnId === null) throw Error('Synthetic active turn not present')
-    return { projectId, sessionId, turnId: session.activeTurnId }
+    return { projectId: session.projectId, sessionId, turnId: session.activeTurnId }
   }
 
   async function answer(
@@ -271,6 +283,7 @@ async function fixture() {
     time,
     run,
     create,
+    addProject,
     answer,
     items,
     settleStop,
@@ -560,7 +573,7 @@ test('read RPC serves exact durable SQLite scope, generic misses, and only bound
   const f = await fixture()
   const attempt = await f.answer()
   const server = createRpcServer({
-    methods: [reviewUsageMethod(f.usage)],
+    methods: [reviewUsageMethod(f.usage), projectReviewUsageMethod(f.usage)],
     topics: [],
     position: () => f.core.position(),
   })
@@ -591,6 +604,16 @@ test('read RPC serves exact durable SQLite scope, generic misses, and only bound
 
   const reader = connect(['read'])
   const writeOnly = connect(['write'])
+  const project = { projectId: attempt.scope.projectId }
+  expect(getProjectReviewTokenUsage.scope).toBe('read')
+  expect(getProjectReviewTokenUsage.replay).toBe(false)
+  expect(getProjectReviewTokenUsage.params.safeParse(attempt.scope).success).toBe(false)
+  await expect(reader.call(getProjectReviewTokenUsage, project)).resolves.toEqual({
+    kind: 'unavailable',
+  })
+  await expect(writeOnly.call(getProjectReviewTokenUsage, project)).rejects.toMatchObject({
+    code: 'forbidden',
+  })
   expect(getReviewTokenUsage.scope).toBe('read')
   expect(getReviewTokenUsage.replay).toBe(false)
   expect(getReviewTokenUsage.params.safeParse({ ...attempt.scope, extra: 'reject' }).success).toBe(
@@ -619,6 +642,14 @@ test('read RPC serves exact durable SQLite scope, generic misses, and only bound
     ...measured,
     validForMs: REVIEW_USAGE_LIMITS.retainedMs - 45,
   })
+  await expect(reader.call(getProjectReviewTokenUsage, project)).resolves.toEqual({
+    ...measured,
+    contributingSessions: 1,
+    validForMs: REVIEW_USAGE_LIMITS.retainedMs - 45,
+  })
+  await expect(
+    reader.call(getProjectReviewTokenUsage, { projectId: randomUUID() }),
+  ).resolves.toEqual({ kind: 'unavailable' })
   await expect(writeOnly.call(getReviewTokenUsage, attempt.scope)).rejects.toMatchObject({
     code: 'forbidden',
   })
@@ -630,4 +661,119 @@ test('read RPC serves exact durable SQLite scope, generic misses, and only bound
   await expect(reader.call(getReviewTokenUsage, attempt.scope)).resolves.toEqual({
     kind: 'unavailable',
   })
+})
+
+test('project usage counts only each latest settled session and respects its earliest lease', async () => {
+  const f = await fixture()
+  const a = await f.answer()
+  const project = a.scope.projectId
+  expect(f.usage.readProject(project)).toBeUndefined()
+  a.settle()
+  f.time.advance(10)
+  const b = await f.answer()
+  b.settle()
+  const pos = f.core.position()
+  expect(f.usage.readProject(project)).toEqual({
+    contributingSessions: 2,
+    inputTokens: 0,
+    outputTokens: 14,
+    validForMs: REVIEW_USAGE_LIMITS.retainedMs - 10,
+  })
+  expect(f.core.position()).toBe(pos)
+  expect(f.usage.readProject(randomUUID())).toBeUndefined()
+  const reopened = createReviewUsage(f.deps)
+  expect(reopened.readProject(project)).toBeUndefined()
+  reopened.close()
+  f.time.advance(REVIEW_USAGE_LIMITS.retainedMs - 10)
+  expect(f.usage.readProject(project)).toEqual({
+    contributingSessions: 1,
+    inputTokens: 0,
+    outputTokens: 7,
+    validForMs: 10,
+  })
+  const latest = await f.answer(b.scope.sessionId)
+  expect(f.usage.readProject(project)).toBeUndefined()
+  latest.settle()
+  expect(f.usage.readProject(project)).toEqual({
+    contributingSessions: 1,
+    inputTokens: 0,
+    outputTokens: 7,
+    validForMs: REVIEW_USAGE_LIMITS.retainedMs,
+  })
+  f.time.advance(REVIEW_USAGE_LIMITS.retainedMs)
+  expect(f.usage.readProject(project)).toBeUndefined()
+})
+
+test('simultaneously retained measured sessions stay isolated by registered project', async () => {
+  const f = await fixture()
+  const projectB = await f.addProject()
+  const firstA = await f.answer()
+  const projectA = firstA.scope.projectId
+  expect(projectA).not.toBe(projectB)
+  firstA.settle()
+  const lease = REVIEW_USAGE_LIMITS.retainedMs
+
+  f.time.advance(20)
+  const firstB = await f.answer(f.create(projectB), reviewProvider(11, 13))
+  expect(firstB.scope.projectId).toBe(projectB)
+  expect(f.usage.readProject(projectB)).toBeUndefined()
+  firstB.settle()
+  expect(f.usage.readProject(projectA)).toEqual({
+    contributingSessions: 1,
+    inputTokens: 0,
+    outputTokens: 7,
+    validForMs: lease - 20,
+  })
+  expect(f.usage.readProject(projectB)).toEqual({
+    contributingSessions: 1,
+    inputTokens: 11,
+    outputTokens: 13,
+    validForMs: lease,
+  })
+
+  f.time.advance(10)
+  const secondB = await f.answer(f.create(projectB), reviewProvider(17, 19))
+  secondB.settle()
+  expect(f.usage.readProject(projectB)).toEqual({
+    contributingSessions: 2,
+    inputTokens: 28,
+    outputTokens: 32,
+    validForMs: lease - 10,
+  })
+
+  f.time.advance(10)
+  const latestB = await f.answer(firstB.scope.sessionId, reviewProvider(23, 29))
+  expect(f.usage.readProject(projectB)).toEqual({
+    contributingSessions: 1,
+    inputTokens: 17,
+    outputTokens: 19,
+    validForMs: lease - 10,
+  })
+  latestB.settle()
+  const pos = f.core.position()
+  expect(f.usage.get(firstB.scope)).toBeUndefined()
+  expect(f.usage.readProject(projectB)).toEqual({
+    contributingSessions: 2,
+    inputTokens: 40,
+    outputTokens: 48,
+    validForMs: lease - 10,
+  })
+  expect(f.usage.readProject(projectA)).toEqual({
+    contributingSessions: 1,
+    inputTokens: 0,
+    outputTokens: 7,
+    validForMs: lease - 40,
+  })
+  expect(f.core.position()).toBe(pos)
+
+  f.time.advance(lease - 40)
+  expect(f.usage.readProject(projectA)).toBeUndefined()
+  expect(f.usage.readProject(projectB)).toEqual({
+    contributingSessions: 2,
+    inputTokens: 40,
+    outputTokens: 48,
+    validForMs: 30,
+  })
+  f.run(PROJECT_COMMANDS.remove, { projectId: projectB })
+  expect(f.usage.readProject(projectB)).toBeUndefined()
 })
