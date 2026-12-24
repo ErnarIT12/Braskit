@@ -381,7 +381,7 @@ export function registerPackagedParallelCodingSmoke(launch: Launch) {
         const next = pair.getByRole('region', { name: 'Proposed replacement text', exact: true })
         await expect(old).toHaveText('<old>')
         await expect(next).toHaveText('updated <b>')
-        await proof.capture('04-chosen-preview.png', local, apply, [old, next, apply])
+        await proof.capture('04-chosen-preview.png', local, next, [old, next, apply])
         await expect(draft).toHaveValue(normalized(raw))
       }
       await apply.click()
