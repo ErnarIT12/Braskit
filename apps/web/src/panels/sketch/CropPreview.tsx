@@ -4,6 +4,9 @@ import { useTranslation } from 'react-i18next'
 import type { PngSize } from './local-png.ts'
 import { thumbnailSize, type SampleRegion } from './sample-region.ts'
 import { SampleScreen } from './SampleScreen.tsx'
+import type { usePreviewPngExport } from './use-preview-png-export.ts'
+
+const CONTROL = 'h-auto min-h-(--bk-row-height) max-w-full whitespace-normal wrap-anywhere'
 
 export type Crop = {
   rect: SampleRegion
@@ -16,10 +19,12 @@ export function CropPreview({
   crop,
   raster,
   back,
+  copy,
 }: {
   crop: Crop | null
   raster: RefObject<HTMLCanvasElement | null>
   back(): void
+  copy: Pick<ReturnType<typeof usePreviewPngExport>, 'state' | 'prepare' | 'download'>
 }) {
   const { t } = useTranslation()
   const close = useRef<HTMLButtonElement>(null)
@@ -84,6 +89,36 @@ export function CropPreview({
         aria-label={t('panel.sketch.sample.crop.title')}
         className={crop?.png && crop.status === 'ready' ? 'block h-auto max-w-full' : 'hidden'}
       />
+      {crop?.png && crop.status === 'ready' && thumb && (
+        <div className="space-y-2">
+          <p className="wrap-anywhere text-sm text-muted">
+            {t('panel.sketch.sample.crop.copy.disclosure', thumb)}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              className={CONTROL}
+              disabled={copy.state === 'preparing' || copy.state === 'ready'}
+              onClick={(event) => void copy.prepare(event.currentTarget)}
+            >
+              {t('panel.sketch.sample.crop.copy.prepare')}
+            </Button>
+            <Button
+              variant="secondary"
+              className={CONTROL}
+              disabled={copy.state !== 'ready'}
+              onClick={(event) => copy.download(event.currentTarget)}
+            >
+              {t('panel.sketch.sample.crop.copy.download')}
+            </Button>
+          </div>
+          {copy.state && (
+            <p role="status" className="wrap-anywhere text-sm">
+              {t(`panel.sketch.sample.crop.copy.${copy.state}`, thumb)}
+            </p>
+          )}
+        </div>
+      )}
     </section>
   )
 }
