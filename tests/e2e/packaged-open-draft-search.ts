@@ -1,0 +1,63 @@
+import { expect, type Locator } from '@playwright/test'
+
+/** Exercise the local search against an inactive, edited draft, before any replacement. */
+export async function exercisePackagedOpenDraftSearch(panel: Locator) {
+  const page = panel.page()
+  const draft = panel.getByRole('textbox', { name: 'Local draft' })
+  const switcher = panel.getByRole('combobox', { name: 'Open files' })
+  let chooserRequests = 0
+  const observeChooser = () => {
+    chooserRequests++
+  }
+  page.on('filechooser', observeChooser)
+  try {
+    await switcher.focus()
+    await switcher.press('Home')
+    await expect(panel.getByTestId('local-file-name')).toHaveText('fixture text.txt')
+    await expect(draft).toHaveValue('edited locally')
+    await expect(switcher.locator('option')).toHaveCount(2)
+    await expect(page.getByTestId('panel-agent')).toHaveCount(0)
+
+    await panel.getByRole('button', { name: 'Search open drafts', exact: true }).click()
+    const search = panel.getByRole('region', { name: 'Open draft search', exact: true })
+    const query = search.getByRole('textbox', { name: 'Search literal text in open drafts' })
+    await expect(query).toBeFocused()
+    await query.fill('temporary')
+    await expect(search.getByRole('listitem')).toHaveCount(1)
+    const hit = search.getByRole('button', { name: /^2\. second\.txt · Line 1, column 8/ })
+    await expect(hit.getByText('second temporary 😀', { exact: true })).toBeVisible()
+    // Searching by itself neither switches the selected file nor edits its draft.
+    await expect(panel.getByTestId('local-file-name')).toHaveText('fixture text.txt')
+    await expect(draft).toHaveValue('edited locally')
+    await hit.click()
+    await expect(panel.getByTestId('local-file-name')).toHaveText('second.txt')
+    await expect(draft).toHaveValue('second temporary 😀\nend')
+    await expect(draft).toBeFocused()
+    const selection = () =>
+      draft.evaluate((node) => {
+        const area = node as unknown as {
+          value: string
+          selectionStart: number
+          selectionEnd: number
+        }
+        return {
+          start: area.selectionStart,
+          end: area.selectionEnd,
+          text: area.value.slice(area.selectionStart, area.selectionEnd),
+        }
+      })
+    const expected = { start: 7, end: 16, text: 'temporary' }
+    await expect.poll(selection).toEqual(expected)
+
+    await search.getByRole('button', { name: 'Close draft search', exact: true }).click()
+    await expect(search).toHaveCount(0)
+    await expect(draft).toBeFocused()
+    await expect.poll(selection).toEqual(expected)
+    await expect(draft).toHaveValue('second temporary 😀\nend')
+    await expect(switcher.locator('option')).toHaveCount(2)
+    await expect(page.getByTestId('panel-agent')).toHaveCount(0)
+    expect(chooserRequests).toBe(0)
+  } finally {
+    page.off('filechooser', observeChooser)
+  }
+}
