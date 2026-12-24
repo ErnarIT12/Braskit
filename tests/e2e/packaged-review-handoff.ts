@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication } from '@playwright/test'
 import { CONNECTED } from './support.ts'
+import { exercisePackagedTaskReviewHandoff } from './packaged-task-review-handoff.ts'
 
 type LaunchPackaged = (
   staged: string,
@@ -157,6 +158,15 @@ export function registerPackagedReviewHandoffSmoke(launch: LaunchPackaged) {
       await discard.getByRole('button', { name: 'Stay here' }).click()
       await expect(task).toHaveValue(selected)
       expect(calls).toBe(before)
+      await exercisePackagedTaskReviewHandoff(
+        app,
+        page,
+        tools,
+        agent,
+        task,
+        serverGroup,
+        () => calls,
+      )
     } finally {
       await app?.close().catch(() => {})
       await rm(fresh, { recursive: true, force: true, maxRetries: 10 })
