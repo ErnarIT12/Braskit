@@ -167,6 +167,29 @@
       "openButton": "Open transcript"
     },
     "runs": {
+      "modeLabel": "Run view",
+      "mode": {
+        "single": "Single",
+        "parallel": "Parallel"
+      },
+      "parallel": {
+        "title": "Parallel Draft Coding (API)",
+        "active": "Two workers are reported for the current project and connection.",
+        "none": "No active pair is reported for this project and connection. Local proposals may still await your decision.",
+        "workerA": "Worker A",
+        "workerB": "Worker B",
+        "workerStatus": "{{worker}} status",
+        "phase": {
+          "begin": "Instruction request",
+          "awaiting": "Awaiting your confirmation",
+          "propose": "Proposal request",
+          "draining": "Local worker stopped; transport cleanup is pending",
+          "unavailable": "Unavailable or uncertain",
+          "proposal_ready": "Proposal returned by the local server",
+          "cancelled": "Stopped locally"
+        },
+        "disclosure": "Actual reported worker stages, not applied changes, a global agent inventory or account costs. Continue, Cancel, Choose and Apply stay in Local file."
+      },
       "title": "Runs",
       "open": "Open runs",
       "homeHint": "Inspect the actual current coding run for this project and connection.",
@@ -200,6 +223,44 @@
       "disclosure": "This is one bounded coding run, not a multi-agent task queue. It does not report API charges, cancellation upstream, or whether a draft edit was applied. Continue, apply and undo stay in Local file."
     },
     "localFile": {
+      "parallel": {
+        "open": "Compare two coding proposals",
+        "title": "Compare two coding proposals",
+        "disclosure": "Two distinct tasks use the same exact approved draft selection. Each worker may make two OpenAI API requests (up to four in total), which may be billed separately. Run starts both instruction requests; Continue sends the shared selection with only that worker’s own instruction and continuation. No ChatGPT plan is connected. Cancel retires the local permission; it cannot guarantee upstream cancellation or prevent charges. Do not include secrets. No other drafts, paths or terminal access are sent. Review both proposals and choose only one.",
+        "checking": "Checking parallel coding configuration…",
+        "notConfigured": "Parallel Draft Coding is not enabled on this server.",
+        "ready": "Enter two distinct instructions and approve each worker.",
+        "starting": "Starting both instruction requests…",
+        "running": "Workers have independent stages. Continue each only if you still approve.",
+        "chosen": "{{worker}} proposal chosen; review it before applying.",
+        "unavailable": "Parallel coding is unavailable.",
+        "uncertain": "The operation stopped or could not be verified. Requests may have incurred charges. Nothing is retried automatically.",
+        "cancelled": "Comparison stopped locally.",
+        "applied": "Chosen proposal applied only to the local draft.",
+        "workerA": "Worker A",
+        "workerB": "Worker B",
+        "instruction": "{{worker}} coding instruction",
+        "consent": "I approve both {{worker}} API requests and this exact selection.",
+        "start": "Start both workers",
+        "continue": "Continue {{worker}}",
+        "cancelWorker": "Cancel {{worker}}",
+        "choose": "Choose {{worker}} proposal",
+        "cancelAll": "Cancel both workers",
+        "close": "Close comparison",
+        "apply": "Apply chosen proposal to local draft",
+        "candidate": "{{worker}} proposed replacement",
+        "workerStatus": {
+          "ready": "Not started",
+          "starting": "Instruction request pending",
+          "awaiting": "Awaiting your Continue (confirmation expires 60 seconds after the read request finishes)",
+          "advancing": "Proposal request pending",
+          "proposal": "Proposal ready",
+          "unavailable": "Unavailable or uncertain",
+          "cancelled": "Stopped locally"
+        },
+        "distinct": "Enter two distinct instructions.",
+        "chooseHint": "Choose one proposal after the other worker finishes or is explicitly cancelled. No files are written."
+      },
       "coding": {
         "usage": {
           "title": "Measured API tokens",
