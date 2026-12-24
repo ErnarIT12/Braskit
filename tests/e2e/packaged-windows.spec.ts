@@ -345,7 +345,7 @@ test('staged Windows desktop retains separate project workbenches without leakin
     await welcome.getByRole('button', { name: 'Open agent', exact: true }).click()
     await expect(tab('Agent')).toHaveCount(1)
     await expect(agent.getByRole('textbox')).toHaveValue('')
-    await exercisePackagedNewTextDraft(page, join(fresh, alpha))
+    await exercisePackagedNewTextDraft(page, join(fresh, alpha), desktop)
     await desktop.close()
     app = undefined
 
