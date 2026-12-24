@@ -12,7 +12,6 @@ import { registerPackagedReviewHandoffSmoke } from './packaged-review-handoff.ts
 import { registerPackagedReviewBatchSmoke } from './packaged-review-batch.ts'
 import { registerPackagedSketchCropSmoke } from './packaged-sketch-crop.ts'
 import { CONNECTED, launchDesktop } from './support.ts'
-
 function launchPackaged(staged: string, fresh: string, home: string, profile: string) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -35,7 +34,6 @@ function launchPackaged(staged: string, fresh: string, home: string, profile: st
     },
   })
 }
-
 registerPackagedReviewBatchSmoke(launchPackaged)
 registerPackagedSketchCropSmoke(launchPackaged)
 registerPackagedReviewHandoffSmoke(launchPackaged)
@@ -385,7 +383,7 @@ test('staged Windows desktop downloads only the chosen draft without changing ei
   let app: Awaited<ReturnType<typeof _electron.launch>> | undefined
   try {
     await writeFile(selected, original)
-    await writeFile(other, 'edited locally')
+    await writeFile(other, 'edited locally\r\nend')
     app = await launchPackaged(staged, fresh, join(fresh, 'home'), join(fresh, 'profile'))
     const page = await app.firstWindow()
     await expect(page.locator(CONNECTED)).toBeVisible({ timeout: 25_000 })
@@ -425,13 +423,13 @@ test('staged Windows desktop downloads only the chosen draft without changing ei
     const draft = panel.getByRole('textbox', { name: 'Local draft' })
     await expect(draft).toHaveValue('fixture text\n<literal-markup>')
     await draft.press('Control+a')
-    await page.keyboard.insertText('edited locally')
-    await expect(draft).toHaveValue('edited locally')
+    await page.keyboard.insertText('edited locally\nend')
+    await expect(draft).toHaveValue('edited locally\nend')
     // Positive control: there is a real Chromium edit that Undo would change in file A.
     await draft.press('Control+z')
     await expect(draft).toHaveValue('fixture text\n<literal-markup>')
     await draft.press('Control+y')
-    await expect(draft).toHaveValue('edited locally')
+    await expect(draft).toHaveValue('edited locally\nend')
     const switcher = panel.getByRole('combobox', { name: 'Open files' })
     await switcher.focus()
     await switcher.press('End')
@@ -439,10 +437,12 @@ test('staged Windows desktop downloads only the chosen draft without changing ei
     await expect(switcher).toBeFocused()
     // B starts with exactly A's edited value; no DOM write should be needed to switch.
     await draft.press('Control+z')
-    await expect(draft).toHaveValue('edited locally')
+    await expect(draft).toHaveValue('edited locally\nend')
     await draft.press('Control+y')
-    await expect(draft).toHaveValue('edited locally')
-    await draft.fill('second temporary 😀\nend')
+    await expect(draft).toHaveValue('edited locally\nend')
+    await draft.press('Control+Home')
+    await draft.press('Shift+End')
+    await page.keyboard.insertText('second temporary 😀')
     await exercisePackagedOpenDraftSearch(panel)
     const edited = 'second revised 😀\nend'
     await panel.getByRole('button', { name: 'Find in draft' }).click()
@@ -477,12 +477,12 @@ test('staged Windows desktop downloads only the chosen draft without changing ei
     })
     await panel.getByRole('button', { name: 'Download draft copy (.txt)' }).press('Enter')
     await expect.poll(() => gate.evaluate((s) => s.result)).toBe('completed')
-    expect(await readFile(copy)).toEqual(Buffer.from(edited, 'utf8'))
+    expect(await readFile(copy)).toEqual(Buffer.from('second revised 😀\r\nend', 'utf8'))
     await expect(draft).toHaveValue(edited)
     await expect(comparison).toContainText('+ second revised')
     await switcher.focus()
     await switcher.press('Home')
-    await expect(draft).toHaveValue('edited locally')
+    await expect(draft).toHaveValue('edited locally\nend')
     await panel.getByRole('button', { name: 'Compare draft' }).click()
     await expect(panel.getByTestId('local-file-diff')).toContainText('+ edited locally')
     await expect(panel.locator('literal-markup')).toHaveCount(0)
@@ -491,7 +491,7 @@ test('staged Windows desktop downloads only the chosen draft without changing ei
     await panel.getByRole('button', { name: 'Clear all files' }).click()
     await expect(draft).toHaveCount(0)
     expect(await readFile(selected, 'utf8')).toBe(original)
-    expect(await readFile(other, 'utf8')).toBe('edited locally')
+    expect(await readFile(other, 'utf8')).toBe('edited locally\r\nend')
     expect(await gate.evaluate((s) => s.count)).toBe(1)
   } finally {
     await app?.close().catch(() => {})
