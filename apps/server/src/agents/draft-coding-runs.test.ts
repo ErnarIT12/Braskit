@@ -372,7 +372,7 @@ test('registry independently rejects invalid or ambiguous measurement without re
     begin: async () => ({ ticket, usage: badReport }),
     propose: async () => ({
       proposal: { oldText: 'old', newText: 'new' },
-      get usage() {
+      get usage(): never {
         throw new Error('private invalid measurement')
       },
     }),
