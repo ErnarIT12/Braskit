@@ -26,6 +26,7 @@ import { useOpenDraftSearch } from './OpenDraftSearch.tsx'
 import { displayName, type LocalFile, type State } from './local-draft-state.ts'
 import { useDraftGuard } from './useDraftGuard.ts'
 import { useReplacementTarget } from './useReplacementTarget.tsx'
+import { useDraftCoding } from './useDraftCoding.tsx'
 
 function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
@@ -85,6 +86,18 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     retireForward: retireHandoff,
   })
   const { disarm, retire: retireReplacement } = replacement
+  const coding = useDraftCoding({
+    available: file !== null && !loading,
+    root,
+    draftRef,
+    location,
+    createTarget: replacement.createPrivate,
+  })
+  const retireCoding = coding.retire
+  const disarmSelection = useCallback(() => {
+    retireCoding()
+    disarm()
+  }, [retireCoding, disarm])
   const {
     clear: clearSearch,
     invalidateResults: invalidateSearchResults,
@@ -100,12 +113,13 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     canUse: () => file !== null && sourceLive(file),
     switchTo: (index) => {
       if (!view) return
+      retireCoding()
       retireReplacement()
       downloadable.current = null
       setState({ ...view, index, diff: null, status: 'idle' })
     },
     retireSelection: () => {
-      disarm()
+      disarmSelection()
       retireHandoff()
     },
   })
@@ -118,6 +132,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   }, [])
   const clear = useCallback(() => {
     clearSearch()
+    retireCoding()
     retireReplacement()
     retireHandoff()
     downloadable.current = null
@@ -126,7 +141,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     cancel()
     releasePendingEdit()
     setState(null)
-  }, [cancel, clearSearch, retireReplacement, retireHandoff, releasePendingEdit])
+  }, [cancel, clearSearch, retireCoding, retireReplacement, retireHandoff, releasePendingEdit])
 
   useLayoutEffect(() => {
     clear()
@@ -192,6 +207,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
       return
     }
     invalidateSearchResults()
+    retireCoding()
     retireReplacement()
     retireHandoff()
     cancel()
@@ -264,6 +280,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
 
   function edit(draft: string): void {
     if (!file || !sourceLive(file)) return
+    retireCoding()
     retireReplacement()
     commitDraft(file, draft)
   }
@@ -288,6 +305,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   function closeFile(): void {
     if (!view || !file || loading || downloadable.current !== file) return
     invalidateSearchResults()
+    retireCoding()
     retireReplacement()
     retireHandoff()
     downloadable.current = null
@@ -328,6 +346,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
               type="file"
               multiple
               onClick={() => {
+                retireCoding()
                 retireReplacement()
                 picker.current = owner
               }}
@@ -359,6 +378,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                         view.index !== next
                       ) {
                         invalidateSearchResults()
+                        retireCoding()
                         retireReplacement()
                         retireHandoff()
                         downloadable.current = null
@@ -387,9 +407,10 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                 location={location}
                 sourceLive={() => sourceLive(file)}
                 edit={edit}
-                retireReplacement={disarm}
+                retireReplacement={disarmSelection}
                 selectionChanged={() => {
                   replacement.selectionChanged()
+                  coding.selectionChanged()
                   selectionChanged()
                 }}
               />
@@ -423,6 +444,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                   </Button>
                   {handoffAction}
                   {replacement.controls}
+                  {coding.controls}
                   <Button
                     type="button"
                     size="sm"
@@ -457,6 +479,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
           )}
           {handoffDetails}
           {replacement.feedback}
+          {coding.content}
           {view?.diff && <DraftDiff lines={view.diff} />}
         </>
       ) : (
