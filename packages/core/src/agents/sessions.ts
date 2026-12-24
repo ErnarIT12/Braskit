@@ -5,6 +5,8 @@ import {
   AgentSessionId,
   PROJECTS_COLLECTION,
   Project,
+  RenameReviewSessionInput,
+  reviewSessionRenamable,
   type AgentRejection,
 } from '@braskit/contracts'
 import { z } from 'zod'
@@ -13,6 +15,7 @@ import { command, type CommandSpec, type Decision, type ReadModel } from '../typ
 export const AGENT_COMMANDS = {
   create: 'agent.session.create',
   rename: 'agent.session.rename',
+  renameReview: 'agent.reviewSession.rename',
   remove: 'agent.session.delete',
   stop: 'agent.session.stop',
   configure: 'agent.session.configure',
@@ -116,6 +119,33 @@ export const sessionCommands: Record<string, CommandSpec> = {
       events: session.title === input.title ? [] : [agentEvent('agent.session_renamed', input)],
     })),
   ),
+  [AGENT_COMMANDS.renameReview]: command(RenameReviewSessionInput, (input, { read, actor }) => {
+    const project = Project.safeParse(read.get(PROJECTS_COLLECTION, input.projectId))
+    if (
+      !project.success ||
+      project.data.id !== input.projectId ||
+      project.data.inspection.status !== 'ok'
+    )
+      return reject('project_not_found', 'Project not found or not ready')
+    const parsed = AgentSession.safeParse(read.get(AGENT_SESSIONS_COLLECTION, input.sessionId))
+    if (
+      !parsed.success ||
+      parsed.data.id !== input.sessionId ||
+      parsed.data.projectId !== input.projectId ||
+      parsed.data.provider !== 'openai-review'
+    )
+      return reject('session_not_found', 'Review session not found')
+    const s = parsed.data
+    if (actor.kind !== 'user' || !reviewSessionRenamable(s))
+      return reject('session_busy', 'Review session is not available for renaming')
+    if (s.title !== input.expectedTitle || (s.titleRevision ?? 0) !== input.expectedTitleRevision)
+      return reject('title_conflict', 'Session name changed')
+    if (s.title === input.title) return reject('title_unchanged', 'Session name is unchanged')
+    return {
+      kind: 'accept',
+      events: [agentEvent('agent.session_renamed', { sessionId: s.id, title: input.title })],
+    }
+  }),
   [AGENT_COMMANDS.remove]: command(sessionPayload, (input, { read }) =>
     withSession(read, input.sessionId, () => ({
       kind: 'accept',
