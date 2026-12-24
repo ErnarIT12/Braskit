@@ -66,7 +66,7 @@ describe('Review handoff', () => {
     const allowed = model.offer('project-a', owner)!
     expect(allowed.confirm('  literal  ', () => true)).toBe(true)
     expect(allowed.confirm('duplicate', () => true)).toBe(false)
-    expect(accept).toHaveBeenCalledExactlyOnceWith('  literal  ')
+    expect(accept).toHaveBeenCalledExactlyOnceWith('  literal  ', expect.any(Function))
     const late = model.offer('project-a', owner)!
     off()
     model.bind('project-a', owner, prepare)
@@ -98,11 +98,14 @@ describe('Review handoff', () => {
     const prepare = vi.fn(() => accept)
     model.bind('a', owner, prepare)
     const old = model.offer('a', owner)!
+    const observed: unknown[] = []
     const onRetire = vi.fn(() => {
-      expect(model.matches('a', owner)).toBe(false)
+      observed.push(model.matches('a', owner))
       model.bind('a', owner, prepare)
-      expect(model.offer('a', owner)).toBeNull()
-      expect(old.confirm('old', () => true)).toBe(false)
+      observed.push(
+        model.offer('a', owner),
+        old.confirm('old', () => true),
+      )
     })
     model.subscribe(onRetire)
     model.retire()
@@ -111,6 +114,7 @@ describe('Review handoff', () => {
     model.subscribe(late)
     model.invalidate()
     expect(onRetire).toHaveBeenCalledTimes(1)
+    expect(observed).toEqual([false, null, false])
     expect(late).not.toHaveBeenCalled()
     expect(prepare).toHaveBeenCalledTimes(1)
     expect(accept).not.toHaveBeenCalled()
@@ -139,4 +143,73 @@ describe('Review handoff', () => {
     expect(model.permits(second)).toBe(false)
     expect(model.capture()).toBeNull()
   })
+})
+
+test('target rechecks one-use source grant after its own external probes', () => {
+  const owner = {}
+  const model = createReviewHandoff('a', owner)
+  let sourceLive = true
+  const writes = vi.fn()
+  model.bind('a', owner, () => (_text, permit) => {
+    sourceLive = false
+    if (!permit()) return false
+    writes()
+    return true
+  })
+  expect(model.offer('a', owner)!.confirm('literal', () => sourceLive)).toBe(false)
+  expect(writes).not.toHaveBeenCalled()
+})
+test('target-side retirement cannot reenter a consumed offer', () => {
+  const owner = {}
+  const model = createReviewHandoff('a', owner)
+  const writes = vi.fn()
+  model.bind('a', owner, () => (_text, permit) => {
+    model.invalidate()
+    if (!permit()) return false
+    writes()
+    return true
+  })
+  const offer = model.offer('a', owner)!
+  expect(offer.confirm('literal', () => true)).toBe(false)
+  expect(offer.confirm('literal', () => true)).toBe(false)
+  expect(writes).not.toHaveBeenCalled()
+})
+
+test('an observer exception cannot turn a completed local copy into a false failure', () => {
+  const owner = {}
+  const model = createReviewHandoff('a', owner)
+  const writes = vi.fn()
+  model.bind('a', owner, () => (text, permit) => {
+    if (!permit()) return false
+    writes(text)
+    model.invalidate()
+    return true
+  })
+  model.subscribe(() => {
+    throw Error('observer failed')
+  })
+  const later = vi.fn()
+  model.subscribe(later)
+  expect(model.offer('a', owner)!.confirm('literal', () => true)).toBe(true)
+  expect(writes).toHaveBeenCalledExactlyOnceWith('literal')
+  expect(later).toHaveBeenCalledOnce()
+})
+test('throwing target preparation fails closed and authority notifies every observer', () => {
+  const owner = { root: document.createElement('div'), project: {}, connection: {} }
+  const model = createReviewHandoff('a', owner)
+  model.bind('a', owner, () => {
+    throw Error('target unavailable')
+  })
+  expect(model.offer('a', owner)).toBeNull()
+  const authority = createHandoffAuthority(() => owner)
+  authority.start()
+  const ticket = authority.capture()!
+  authority.subscribe(() => {
+    throw Error('observer failed')
+  })
+  const later = vi.fn()
+  authority.subscribe(later)
+  authority.invalidate()
+  expect(authority.permits(ticket)).toBe(false)
+  expect(later).toHaveBeenCalledOnce()
 })

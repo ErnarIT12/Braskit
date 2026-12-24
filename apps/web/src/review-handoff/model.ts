@@ -35,7 +35,7 @@ export function selectedReviewText(
   return validReviewHandoffText(text) ? { start, end, text } : null
 }
 
-type Accept = (text: string) => boolean
+type Accept = (text: string, permit: () => boolean) => boolean
 export type HandoffOffer = {
   confirm(text: string, sourceStillLive: () => boolean): boolean
 }
@@ -49,7 +49,11 @@ export function createReviewHandoff(projectId: string, client: object) {
   let active = true
   function invalidate() {
     revision = {}
-    for (const listener of listeners) listener()
+    for (const listener of Array.from(listeners)) {
+      try {
+        listener()
+      } catch {}
+    }
   }
   function matches(project: string | null, session: object) {
     return active && project === projectId && session === client
@@ -84,21 +88,40 @@ export function createReviewHandoff(projectId: string, client: object) {
       if (!matches(project, session) || targets.size !== 1) return null
       const target = targets.values().next().value
       const lease = revision
-      const accept = target?.()
-      if (!accept || revision !== lease) return null
+      let accept: Accept | null | undefined
+      try {
+        accept = target?.()
+      } catch {
+        return null
+      }
+      if (!accept || !active || revision !== lease) return null
       let unused = true
       return {
         confirm(text, sourceStillLive) {
           if (!unused) return false
           unused = false
-          if (
-            revision !== lease ||
-            !validReviewHandoffText(text) ||
-            !sourceStillLive() ||
-            revision !== lease
-          )
+          let revoked = false
+          const permit = () => {
+            try {
+              if (
+                !revoked &&
+                active &&
+                revision === lease &&
+                sourceStillLive() &&
+                active &&
+                revision === lease
+              )
+                return true
+            } catch {}
+            revoked = true
             return false
-          return accept(text)
+          }
+          if (!validReviewHandoffText(text) || !permit()) return false
+          try {
+            return accept(text, permit)
+          } catch {
+            return false
+          }
         },
       }
     },
@@ -132,7 +155,11 @@ export function createHandoffAuthority(current: () => Owner | null) {
     },
     invalidate() {
       revision = {}
-      for (const listener of listeners) listener()
+      for (const listener of Array.from(listeners)) {
+        try {
+          listener()
+        } catch {}
+      }
     },
     subscribe(listener: () => void) {
       listeners.add(listener)
