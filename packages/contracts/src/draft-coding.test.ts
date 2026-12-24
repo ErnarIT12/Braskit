@@ -8,6 +8,8 @@ import {
   advanceDraftCoding,
   cancelDraftCoding,
   getDraftCodingAvailability,
+  getDraftCodingStatus,
+  DraftCodingStatus,
   startDraftCoding,
 } from './draft-coding.ts'
 import { ProviderId } from './providers.ts'
@@ -96,4 +98,40 @@ test('selected and proposed text are exact visible bounded literals rather than 
       newText: 'same',
     }).success,
   ).toBe(false)
+})
+
+test('status is a strict non-replayed scoped snapshot without identifiers or content', () => {
+  expect(getDraftCodingStatus.name).toBe('draftCoding.status')
+  expect(getDraftCodingStatus.scope).toBe('read')
+  expect(getDraftCodingStatus.replay).toBe(false)
+  expect(getDraftCodingStatus.params.parse({ projectId })).toEqual({ projectId })
+  for (const params of [
+    {},
+    { projectId: 'wrong' },
+    { projectId, runId },
+    { projectId, owner: 'user' },
+  ]) {
+    expect(getDraftCodingStatus.params.safeParse(params).success).toBe(false)
+  }
+  for (const status of [
+    { kind: 'none' },
+    { kind: 'unavailable' },
+    { kind: 'active', phase: 'begin' },
+    { kind: 'active', phase: 'awaiting' },
+    { kind: 'active', phase: 'propose' },
+    { kind: 'draining' },
+  ])
+    expect(DraftCodingStatus.parse(status)).toEqual(status)
+  for (const status of [
+    { kind: 'active' },
+    { kind: 'active', phase: 'completed' },
+    { kind: 'active', phase: 'begin', runId },
+    { kind: 'active', phase: 'awaiting', approvedText: 'private' },
+    { kind: 'active', phase: 'propose', cost: 0 },
+    { kind: 'draining', projectId },
+    { kind: 'none', provider: 'some-provider' },
+    { kind: 'unavailable', path: '/private' },
+    { kind: 'history', results: [] },
+  ])
+    expect(getDraftCodingStatus.result.safeParse(status).success).toBe(false)
 })
