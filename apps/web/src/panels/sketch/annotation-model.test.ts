@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
   annotationSizeFits,
   annotationPoint,
@@ -10,6 +10,16 @@ import {
   MAX_ANNOTATION_MARKS,
   paintAnnotation,
 } from './annotation-model.ts'
+afterEach(() => vi.restoreAllMocks())
+const annotationSurfaces = new WeakSet<Element>()
+beforeEach(() => {
+  const computed = window.getComputedStyle.bind(window)
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) =>
+    annotationSurfaces.has(element)
+      ? (element as HTMLCanvasElement).style
+      : computed(element, pseudo),
+  )
+})
 const size = { width: 64, height: 32 }
 const rect = { left: 100, top: 50, width: 128, height: 64 }
 const rectangle = annotationMark('rectangle', { x: 8, y: 5 }, { x: 30, y: 20 }, size)!
@@ -59,6 +69,8 @@ function surfaces() {
   const composed = document.createElement('canvas')
   composed.style.setProperty('--bk-color-annotation-outline', 'black')
   composed.style.setProperty('--bk-color-annotation-ink', 'white')
+  // Resolve the explicit inline tokens for detached synthetic canvas fixtures.
+  annotationSurfaces.add(composed)
   const strokes: { width: number; color: string }[] = []
   const ctx = {
     canvas: composed,
