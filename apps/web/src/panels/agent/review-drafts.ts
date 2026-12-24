@@ -37,8 +37,9 @@ export function useReviewDrafts({
   // Every ordinary draft mutation and the handoff use the same synchronous compare-and-set state.
   const setDrafts = useCallback(
     (update: (old: Drafts) => Drafts) => {
-      const next = update(current.current)
-      if (next === current.current) return
+      const before = current.current
+      const next = update(before)
+      if (current.current !== before || next === before) return
       current.current = next
       setView(next)
       retire()
@@ -75,27 +76,68 @@ export function useReviewDrafts({
     if (!handoff || !projectId || !markers) return
     const key = projectId
     const marker = markers
-    function ready() {
+    function localReady() {
       return (
         eligible &&
         liveRevision.current === revision &&
         !busy.current &&
-        sessions.getState().status === 'ready' &&
         input.current?.isConnected === true &&
+        input.current.ownerDocument === window.document &&
         !input.current.disabled &&
         input.current.value === '' &&
         (current.current[key] ?? '') === ''
       )
     }
+    function ready() {
+      return localReady() && sessions.getState().status === 'ready' && localReady()
+    }
     return handoff.bind(key, client, () => {
       const ticket = ready() ? authority.capture() : null
-      if (!ticket) return null
-      return (text) => {
-        if (!ready() || !authority.permits(ticket)) return false
-        // A project switch in the same batch must already see this unsent draft.
-        held.current ??= marker.hold()
-        setDrafts((old) => ({ ...old, [key]: text }))
-        return true
+      if (!ticket || !ready() || input.current !== ticket.root) return null
+      return (text, permit) => {
+        const before = current.current
+        if (
+          !ready() ||
+          !authority.permits(ticket) ||
+          !ready() ||
+          current.current !== before ||
+          input.current !== ticket.root
+        )
+          return false
+        // Reserve the synchronous unsent-draft hold before the final external probe.
+        // A refused copy releases only its own reservation.
+        const reservation = held.current === null ? marker.hold() : null
+        let consumed = false
+        try {
+          if (
+            !localReady() ||
+            current.current !== before ||
+            input.current !== ticket.root ||
+            !permit()
+          )
+            return false
+          let copied = false
+          setDrafts((old) => {
+            // Only pure local refs remain after the final source permit.
+            if (
+              old !== before ||
+              liveRevision.current !== revision ||
+              (old[key] ?? '') !== '' ||
+              input.current !== ticket.root ||
+              busy.current
+            )
+              return old
+            if (reservation && held.current === null) {
+              held.current = reservation
+              consumed = true
+            }
+            copied = true
+            return { ...old, [key]: text }
+          })
+          return copied
+        } finally {
+          if (!consumed) reservation?.()
+        }
       }
     })
   }, [
