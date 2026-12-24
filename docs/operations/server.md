@@ -151,10 +151,10 @@ fixture uses synthetic responses rather than a live paid request.
 After configuring the separate Draft Coding API provider, set
 `BRASKIT_DRAFT_CODING_PARALLEL_ENABLE=1` before launch to opt in to comparing two
 independent proposals for one approved local draft fragment. This does not start any
-requests by itself. The server uses two distinct instances of the same explicitly
+requests by itself. The server normally uses two distinct instances of the same explicitly
 configured API adapter, with independent transport cleanup and one-use continuation
-tickets. It admits either a single coding run or one pair, not both; it cannot admit
-new coding work while a previous raw transport is still settling or uncertain.
+tickets. It admits either a single coding run or one pair, not both; it cannot reuse
+a pair while its previous raw transport is still settling or uncertain.
 
 Each task is separately approved. The pair's two initial requests send only their
 respective instructions; each explicit Continue sends the same approved range with
@@ -162,6 +162,26 @@ only that worker's continuation context. At most four API requests may be charge
 No shell, arbitrary tools, source-file write, automatic application or retry is
 provided. Per-worker measured usage is reported when valid, not subscription quota or
 price. Tests use synthetic Responses, not a live paid account.
+
+### Optional pairs across two projects
+
+With both existing Draft Coding and parallel flags enabled, also set
+`BRASKIT_DRAFT_CODING_CROSS_PROJECT_ENABLE=1` before launch to configure at most two
+independent pairs, each for a distinct registered project. The default remains one
+pair. The server initializes a fixed pool of four separate pair transports, not a
+provider factory per project. Solo coding remains mutually exclusive with all pairs.
+A settling or uncertain transport retains its physical slot; local cancellation may
+not prevent charges.
+
+In the Shared workbench, open Runs, explicitly check capability and prepare a pair
+for each chosen project using separately pasted literal text and two distinct
+instructions. Approve each worker and start each pair explicitly; Continue remains a
+separate action per worker. With two pairs, up to four initial and four continuation
+requests may be billed. The configured group cap is not free capacity, a spending
+limit or a subscription quota. No file access, application of proposals, automatic
+dispatch, retry, persistence or background continuation is provided. Leaving the
+Shared Runs scope retires its cards. Verify the environment before using live API
+billing; tests use only local synthetic providers.
 
 ## Staged worktree review
 
