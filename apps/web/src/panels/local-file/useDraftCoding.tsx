@@ -2,6 +2,7 @@ import {
   DRAFT_CODING_MAX_INSTRUCTION_UNITS,
   DraftCodingInstruction,
   DraftCodingStartInput,
+  type DraftCodingStageUsage,
   DraftCodingText,
   advanceDraftCoding,
   cancelDraftCoding,
@@ -19,6 +20,8 @@ import {
   type ReplacementOffer,
 } from '../../review-handoff/replacement-broker.ts'
 import { useHandoffScope } from '../../review-handoff/scope.ts'
+import { DraftCodingProposalPreview, DraftCodingTextPreview } from './DraftCodingTextPreview.tsx'
+import { DraftCodingUsage, measuredCodingStage, probeCodingUsage } from './DraftCodingUsage.tsx'
 import type { PrivateReplacementTarget } from './useReplacementTarget.tsx'
 
 type OpenConnection = Extract<ConnectionState, { status: 'open' }>
@@ -43,6 +46,9 @@ type Card = {
   acknowledged: boolean
   runId: string | null
   offer: ReplacementOffer | null
+  reportUsage: boolean
+  firstUsage: DraftCodingStageUsage | null
+  secondUsage: DraftCodingStageUsage | null
 }
 const sequences = new WeakMap<OpenConnection, number>()
 const wrap = 'h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere'
@@ -201,6 +207,9 @@ export function useDraftCoding(props: {
       acknowledged: false,
       runId: null,
       offer: null,
+      reportUsage: false,
+      firstUsage: null,
+      secondUsage: null,
     }
     publish(item)
     setNotice(null)
@@ -213,7 +222,10 @@ export function useDraftCoding(props: {
         stop('unavailable')
         return
       }
-      publish({ ...item, phase: result.data.configured ? 'ready' : 'notConfigured' })
+      if (!stillCurrent(item)) return
+      const reportUsage = result.data.configured && (await probeCodingUsage(client))
+      if (!stillCurrent(item)) return
+      publish({ ...item, reportUsage, phase: result.data.configured ? 'ready' : 'notConfigured' })
     } catch {
       if (stillCurrent(item)) stop('unavailable')
     }
@@ -236,6 +248,7 @@ export function useDraftCoding(props: {
       acknowledged: true,
       instruction: item.instruction,
       approvedText: item.target.selection.text,
+      ...(item.reportUsage ? { reportUsage: true } : {}),
     })
     if (!input.success) {
       stop('unavailable')
@@ -252,11 +265,15 @@ export function useDraftCoding(props: {
       const response = await client.rpc.call(startDraftCoding, input.data)
       if (!stillCurrent(pending)) return
       const result = startDraftCoding.result.safeParse(response)
-      if (!result.success || result.data.runId !== pending.runId) {
+      if (!result.success || result.data.runId !== pending.runId || !approved(pending)) {
         stop('uncertain')
         return
       }
-      publish({ ...pending, phase: 'awaiting' })
+      publish({
+        ...pending,
+        phase: 'awaiting',
+        firstUsage: measuredCodingStage(pending.reportUsage, result.data.usage),
+      })
     } catch {
       if (stillCurrent(pending)) stop('uncertain')
     }
@@ -295,7 +312,12 @@ export function useDraftCoding(props: {
         return
       }
       // Ordinary Review cannot reach this private preview.
-      const proposal: Card = { ...pending, phase: 'proposal', offer: null }
+      const proposal: Card = {
+        ...pending,
+        phase: 'proposal',
+        offer: null,
+        secondUsage: measuredCodingStage(pending.reportUsage, result.data.usage),
+      }
       held.current = proposal
       const offer = proposal.broker.offer(
         projectId,
@@ -365,21 +387,11 @@ export function useDraftCoding(props: {
           >
             <h2 className="font-semibold">{t(`${labels}.group`)}</h2>
             <p className="text-muted">{t(`${labels}.disclosure`)}</p>
-            <pre
-              role="region"
-              tabIndex={0}
-              aria-label={t(`${labels}.selected`)}
-              className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-(--bk-radius) border border-border p-2 font-mono text-sm"
-            >
-              {card.target.selection.text}
-            </pre>
-            <details>
-              <summary>{t(`${labels}.escaped`)}</summary>
-              <pre className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere font-mono text-sm">
-                {JSON.stringify(card.target.selection.text)}
-              </pre>
-            </details>
+            <DraftCodingTextPreview kind="selected" text={card.target.selection.text} />
             <p role="status">{t(`${labels}.${card.phase}`)}</p>
+            {card.firstUsage && (
+              <DraftCodingUsage first={card.firstUsage} second={card.secondUsage} />
+            )}
             {card.phase !== 'checking' && card.phase !== 'notConfigured' && (
               <>
                 <label className="grid min-w-0 gap-1">
@@ -420,33 +432,7 @@ export function useDraftCoding(props: {
               </>
             )}
             {card.phase === 'proposal' && card.offer && (
-              <>
-                <p className="wrap-anywhere">
-                  {t(`${labels}.target`, { name: card.offer.preview.name })}
-                </p>
-                {(['old', 'next'] as const).map((kind) => {
-                  const text =
-                    kind === 'old' ? card.offer!.preview.oldText : card.offer!.preview.newText
-                  return (
-                    <div key={kind} className="min-w-0">
-                      <pre
-                        role="region"
-                        tabIndex={0}
-                        aria-label={t(`${labels}.${kind}`)}
-                        className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-(--bk-radius) border border-border p-2 font-mono text-sm"
-                      >
-                        {text}
-                      </pre>
-                      <details>
-                        <summary>{t(`${labels}.escaped`)}</summary>
-                        <pre className="max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere font-mono text-sm">
-                          {JSON.stringify(text)}
-                        </pre>
-                      </details>
-                    </div>
-                  )
-                })}
-              </>
+              <DraftCodingProposalPreview {...card.offer.preview} />
             )}
             <div className="flex flex-wrap gap-2">
               {card.phase === 'ready' && (
