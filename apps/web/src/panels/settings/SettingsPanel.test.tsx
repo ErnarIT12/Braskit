@@ -75,3 +75,17 @@ test('the system choice follows the languages of the browser', async () => {
   await waitFor(() => expect(i18n.language).toBe('ru'))
   expect(settings.getState().language).toBeNull()
 })
+
+test('shared settings displays real app input limits but requires a project for measured usage navigation', () => {
+  renderSettings()
+  expect(screen.getByRole('region', { name: 'Usage & app limits' })).toBeTruthy()
+  for (const count of ['100,000', '8,000', '1,000', '2,000'])
+    expect(screen.getByText(count + ' UTF-16 units')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Open Review chat' })).toHaveProperty('disabled', true)
+  expect(screen.getByRole('button', { name: 'Open local file' })).toHaveProperty('disabled', true)
+  expect(
+    screen.getByText(
+      'API spending and remaining quota are unknown. No ChatGPT subscription is connected.',
+    ),
+  ).toBeTruthy()
+})

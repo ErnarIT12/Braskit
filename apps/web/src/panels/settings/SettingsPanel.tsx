@@ -5,6 +5,7 @@ import { Connections } from './Connections.tsx'
 import { Language } from './Language.tsx'
 import { Layouts } from './Layouts.tsx'
 import { Shortcuts } from './Shortcuts.tsx'
+import { UsageLimits } from './UsageLimits.tsx'
 
 export function SettingsPanel({ api }: { api: PanelHostApi }): ReactElement {
   return (
@@ -13,6 +14,7 @@ export function SettingsPanel({ api }: { api: PanelHostApi }): ReactElement {
       data-testid="panel-settings"
     >
       <Connections location={api.windowLocation} visibility={api.panelVisibility} />
+      <UsageLimits host={api} />
       <Appearance />
       <Language />
       <Shortcuts />
