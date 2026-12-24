@@ -129,6 +129,18 @@ export async function exerciseLinuxWorkspaceFoundation(
   try {
     await openLocal('main')
     await empty()
+    await local.getByRole('button', { name: 'New text draft', exact: true }).click()
+    await expect(
+      local.getByText('New text draft · not a file on disk', { exact: true }),
+    ).toBeVisible()
+    await expect(draft).toHaveValue('')
+    await local.getByRole('button', { name: 'Compare with empty draft', exact: true }).click()
+    await expect(local.getByText('The new draft is empty.', { exact: true })).toBeVisible()
+    await draft.fill('local unsaved text')
+    await local.getByRole('button', { name: 'Clear draft text', exact: true }).click()
+    await expect(draft).toHaveValue('')
+    await local.getByRole('button', { name: 'Close draft', exact: true }).click()
+    await empty()
     const chooser = page.waitForEvent('filechooser')
     await local.getByLabel('Browse selected files', { exact: true }).click()
     await (await chooser).setFiles([...paths])
