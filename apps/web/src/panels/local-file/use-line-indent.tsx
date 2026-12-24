@@ -17,34 +17,29 @@ import { ProjectSwitchContext } from '../../project-switch/use-project-switch.ts
 import { ReviewHandoffContext } from '../../review-handoff/scope.ts'
 import { textareaDisplayValue } from '../../review-handoff/model.ts'
 import { sameDraftRange, type DraftRange } from './draft-position.ts'
-import { invokePositionAction } from './draft-position-native.ts'
+import {
+  focusTextareaSurface,
+  readTextareaSurface,
+  sameDraftSurface,
+  selectTextareaSurface,
+  type DraftDirection,
+} from './draft-surface.ts'
 import { indentDraftLines, type IndentMode } from './line-indent.ts'
 
 type Draft = { id: number; original: string; draft: string }
 type Lease = { scope: object; epoch: object; file: Draft; id: number }
-type Direction = 'forward' | 'backward' | 'none'
 type Restore = {
   epoch: object
   expected: Draft
   element: HTMLTextAreaElement
   trigger: HTMLButtonElement
   range: DraftRange
-  direction: Direction
+  direction: DraftDirection
   beforeDisplay: string
   beforeRange: DraftRange
-  beforeDirection: Direction
+  beforeDirection: DraftDirection
 }
 type Feedback = 'unchanged' | 'draftLimit' | 'draftInvalid' | 'draftLineBreaks' | 'unavailable'
-const rangeOf = (element: HTMLTextAreaElement) => ({
-  start: element.selectionStart,
-  end: element.selectionEnd,
-})
-const directionOf = (element: HTMLTextAreaElement): Direction =>
-  element.selectionDirection === 'forward'
-    ? 'forward'
-    : element.selectionDirection === 'backward'
-      ? 'backward'
-      : 'none'
 const wrap = 'h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere'
 
 /** One local edit transaction, then optionally restore its exact selection after the parent commits. */
@@ -246,12 +241,15 @@ export function useLineIndent({
     // A newer explicit selection while the old displayed text is still present
     // supersedes the queued local restoration. React's committed value change is not an old selection.
     try {
-      if (
-        item.element.value === item.beforeDisplay &&
-        (!sameDraftRange(rangeOf(item.element), item.beforeRange) ||
-          directionOf(item.element) !== item.beforeDirection)
-      )
-        pending.current = null
+      if (item.element.value === item.beforeDisplay) {
+        const reading = readTextareaSurface(item.element, item.beforeDisplay)
+        if (
+          !reading ||
+          !sameDraftRange(reading.range, item.beforeRange) ||
+          reading.direction !== item.beforeDirection
+        )
+          pending.current = null
+      }
     } catch {
       pending.current = null
     }
@@ -270,15 +268,22 @@ export function useLineIndent({
     if (attempt.current || composing.current || !available) return
     const element = permits(lease, trigger)
     if (!element) return
-    const range = rangeOf(element),
-      direction = directionOf(element),
-      display = element.value
-    const exactSelection = () =>
-      permits(lease, trigger) === element &&
-      element.value === display &&
-      sameDraftRange(rangeOf(element), range) &&
-      directionOf(element) === direction &&
-      live.current === lease
+    const reading = readTextareaSurface(element, textareaDisplayValue(file.draft))
+    if (!reading) {
+      if (permits(lease, trigger) === element && live.current === lease) setFeedback('draftInvalid')
+      return
+    }
+    const { range, direction, display } = reading
+    const exactSelection = () => {
+      if (permits(lease, trigger) !== element) return false
+      const current = readTextareaSurface(element, display)
+      return (
+        current !== null &&
+        sameDraftSurface(reading, current) &&
+        draftRef.current === element &&
+        live.current === lease
+      )
+    }
     const result = indentDraftLines(file.original, file.draft, display, range, mode)
     if (!exactSelection()) return
     if (result.kind !== 'ready') {
@@ -343,6 +348,7 @@ export function useLineIndent({
     restoration.current = token
     const element = item.element,
       trigger = item.trigger
+    const display = textareaDisplayValue(item.expected.draft)
     function focusOwned() {
       const focused = document.activeElement
       return (
@@ -359,25 +365,19 @@ export function useLineIndent({
       restoration.current === token
     const focused = () => permit() && document.activeElement === element
     try {
-      if (!invokePositionAction(element, () => element.focus, permit)) return
-      if (
-        !invokePositionAction(
-          element,
-          () => element.setSelectionRange,
-          focused,
-          item.range.start,
-          item.range.end,
-          item.direction,
+      if (!focusTextareaSurface(element, display, permit)) return
+      if (!selectTextareaSurface(element, display, item.range, focused, item.direction)) return
+      if (focused()) {
+        const reading = readTextareaSurface(element, display)
+        if (
+          reading &&
+          sameDraftRange(reading.range, item.range) &&
+          draftRef.current === element &&
+          document.activeElement === element &&
+          restoration.current === token
         )
-      )
-        return
-      if (
-        focused() &&
-        sameDraftRange(rangeOf(element), item.range) &&
-        document.activeElement === element &&
-        restoration.current === token
-      )
-        selectionChanged()
+          selectionChanged()
+      }
     } finally {
       if (restoration.current === token) restoration.current = null
     }

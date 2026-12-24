@@ -10,7 +10,6 @@ import {
   useState,
   type RefObject,
 } from 'react'
-import { useTranslation } from 'react-i18next'
 import { useConnection, useSession, useWorkbenchProject } from '../../providers.tsx'
 import { ProjectSwitchContext } from '../../project-switch/use-project-switch.ts'
 import { registration } from '../../project-switch/authority.ts'
@@ -25,14 +24,16 @@ import {
 } from './draft-position.ts'
 import { DraftPositionControls } from './DraftPositionControls.tsx'
 import { invokePositionAction } from './draft-position-native.ts'
+import {
+  focusTextareaSurface,
+  matchesTextareaRange,
+  readTextareaSurface,
+  selectTextareaSurface,
+} from './draft-surface.ts'
 type Lease = { owner: object; id: number }
 type Ticket = { lease: Lease; element: HTMLTextAreaElement; range: DraftRange }
 type Form = { ticket: Ticket; line: string; column: string; invalid: boolean }
 type Position = { lease: Lease; range: DraftRange; start: DraftPosition; end: DraftPosition }
-const rangeOf = (element: HTMLTextAreaElement): DraftRange => ({
-  start: element.selectionStart,
-  end: element.selectionEnd,
-})
 /** Local selection navigation only. Never edits, submits or obtains another file. */
 export function useDraftPosition({
   file,
@@ -55,7 +56,6 @@ export function useDraftPosition({
   retireSelection(): void
   selectionChanged(): void
 }) {
-  const { t } = useTranslation()
   const client = useSession(),
     connection = useConnection(),
     project = useWorkbenchProject()
@@ -217,13 +217,18 @@ export function useDraftPosition({
   function retire(grant = lease) {
     if (live.current === grant && grant.owner === owner) renew()
   }
+  const readDraft = (element: HTMLTextAreaElement) =>
+    readTextareaSurface(element, textareaDisplayValue(file.draft))
+  const matchesRange = (element: HTMLTextAreaElement, range: DraftRange) =>
+    matchesTextareaRange(element, textareaDisplayValue(file.draft), range) &&
+    draftRef.current === element
   function exact(ticket: Ticket, control?: HTMLElement) {
     try {
       const element = permits(ticket.lease, control)
       return (
         element !== null &&
         element === ticket.element &&
-        sameDraftRange(rangeOf(element), ticket.range) &&
+        matchesRange(element, ticket.range) &&
         live.current === ticket.lease
       )
     } catch {
@@ -240,15 +245,19 @@ export function useDraftPosition({
       }
       const element = permits(lease)
       if (element && document.activeElement === element && document.hasFocus()) {
-        const range = rangeOf(element)
-        const start = draftPositionAt(element.value, range.start)
-        const end = draftPositionAt(element.value, range.end)
+        const reading = readDraft(element)
+        if (!reading) {
+          if (live.current === lease) setPosition(null)
+          return
+        }
+        const { range, display } = reading
+        const start = draftPositionAt(display, range.start)
+        const end = draftPositionAt(display, range.end)
         if (
           start &&
           end &&
-          range.start <= range.end &&
           permits(lease) === element &&
-          sameDraftRange(rangeOf(element), range) &&
+          matchesRange(element, range) &&
           document.activeElement === element &&
           document.hasFocus() &&
           live.current === lease
@@ -264,7 +273,6 @@ export function useDraftPosition({
     } catch {}
     if (live.current === lease) setPosition(null)
   }
-  // Run only on actual events/commits; no periodic status work.
   useEffect(() => {
     refresh()
     document.addEventListener('selectionchange', refresh)
@@ -297,15 +305,16 @@ export function useDraftPosition({
     }
     const element = permits(lease, control)
     if (!element) return false
-    const range = rangeOf(element)
-    const start = draftPositionAt(element.value, range.start),
-      end = draftPositionAt(element.value, range.end)
+    const reading = readDraft(element)
+    if (!reading) return false
+    const { range, display } = reading
+    const start = draftPositionAt(display, range.start),
+      end = draftPositionAt(display, range.end)
     if (
       !start ||
       !end ||
-      range.start > range.end ||
       permits(lease, control) !== element ||
-      !sameDraftRange(range, rangeOf(element)) ||
+      !matchesRange(element, range) ||
       live.current !== lease
     )
       return false
@@ -368,10 +377,8 @@ export function useDraftPosition({
     held.current = null
     setForm(null)
     if (allowed)
-      invokePositionAction(
-        ticket.element,
-        () => ticket.element.focus,
-        () => exact(ticket, ticket.element),
+      focusTextareaSurface(ticket.element, textareaDisplayValue(file.draft), () =>
+        exact(ticket, ticket.element),
       )
     retire(ticket.lease)
     return true
@@ -397,7 +404,12 @@ export function useDraftPosition({
       if (held.current === item) retire(ticket.lease)
       return
     }
-    const offset = draftOffsetAt(element.value, item.line, item.column)
+    const reading = readDraft(element)
+    if (!reading) {
+      if (held.current === item) retire(ticket.lease)
+      return
+    }
+    const offset = draftOffsetAt(reading.display, item.line, item.column)
     if (
       !exact(ticket, control) ||
       !inputs() ||
@@ -417,13 +429,13 @@ export function useDraftPosition({
     try {
       if (ticket.range.start !== offset || ticket.range.end !== offset) retireSelection()
       const allowed = () => exact(ticket, element)
-      if (!invokePositionAction(element, () => element.focus, allowed)) return
+      if (!focusTextareaSurface(element, reading.display, allowed)) return
       const focused = () => allowed() && document.activeElement === element
-      if (!invokePositionAction(element, () => element.setSelectionRange, focused, offset, offset))
+      if (!selectTextareaSurface(element, reading.display, { start: offset, end: offset }, focused))
         return
       if (
         permits(ticket.lease, element) === element &&
-        sameDraftRange(rangeOf(element), { start: offset, end: offset }) &&
+        matchesRange(element, { start: offset, end: offset }) &&
         document.activeElement === element &&
         live.current === ticket.lease
       )
@@ -449,17 +461,6 @@ export function useDraftPosition({
     live.current === lease &&
     !findOpen &&
     route?.available !== false
-  const status =
-    shown === null
-      ? t('panel.localFile.position.inactive')
-      : shown.range.start === shown.range.end
-        ? t('panel.localFile.position.caret', shown.start)
-        : t('panel.localFile.position.selection', {
-            startLine: shown.start.line,
-            startColumn: shown.start.column,
-            endLine: shown.end.line,
-            endColumn: shown.end.column,
-          })
   return {
     open,
     cancel,
@@ -469,7 +470,7 @@ export function useDraftPosition({
     content: (
       <DraftPositionControls
         leaseId={lease.id}
-        status={status}
+        position={shown}
         canGo={canGo}
         form={
           currentForm
