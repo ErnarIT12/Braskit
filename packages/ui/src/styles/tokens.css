@@ -15,6 +15,9 @@
   --bk-color-warn: #f8c67d;
   --bk-color-error: #ff9292;
   --bk-color-focus: #8ab0ff;
+  /* The exported annotation raster keeps the same contrast in either app theme. */
+  --bk-color-annotation-outline: #111827;
+  --bk-color-annotation-ink: #ffffff;
 }
 
 [data-theme='light'] {
@@ -32,6 +35,8 @@
   --bk-color-warn: #885800;
   --bk-color-error: #b42318;
   --bk-color-focus: #2457c5;
+  --bk-color-annotation-outline: #111827;
+  --bk-color-annotation-ink: #ffffff;
 }
 
 :root,

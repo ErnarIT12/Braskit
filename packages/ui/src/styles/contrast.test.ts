@@ -63,6 +63,8 @@ function rgb(theme: Map<string, string>, name: string): Rgb {
 const TOKENS = [
   'accent',
   'accent-fg',
+  'annotation-outline',
+  'annotation-ink',
   'bg',
   'border',
   'border-strong',
@@ -78,6 +80,7 @@ const TOKENS = [
 
 // Text needs 4.5:1; status marks, outlines and control borders need 3:1.
 const PAIRS: [foreground: string, background: string, minimum: number][] = [
+  ['annotation-ink', 'annotation-outline', 4.5],
   ['fg', 'bg', 4.5],
   ['fg', 'surface', 4.5],
   ['muted', 'bg', 4.5],
@@ -115,4 +118,9 @@ describe.each(['dark', 'light'])('%s theme', (name) => {
   test.each(PAIRS)('%s on %s reaches %s:1', (foreground, background, minimum) => {
     expect(contrast(rgb(theme, foreground), rgb(theme, background))).toBeGreaterThanOrEqual(minimum)
   })
+})
+
+test('annotation export ink and outline remain identical across themes', () => {
+  for (const token of ['annotation-outline', 'annotation-ink'])
+    expect(readTheme('dark').get(token)).toBe(readTheme('light').get(token))
 })
