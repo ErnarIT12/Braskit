@@ -38,6 +38,9 @@ import { agentDelivery, recoverPendingDeliveries } from './agents/delivery.ts'
 import { reviewBatchMethods } from './agents/review-batch.ts'
 import { reviewBatchHistoryMethod } from './agents/review-batch-history.ts'
 import type { AgentProvider } from './agents/provider.ts'
+import type { DraftCodingProvider } from './agents/draft-coding-provider.ts'
+import { createDraftCodingRuns } from './agents/draft-coding-runs.ts'
+import { draftCodingMethods } from './agents/draft-coding-rpc.ts'
 import { createAgentPreviews } from './agents/preview.ts'
 import { createReviewUsage } from './agents/review-usage.ts'
 import {
@@ -59,24 +62,43 @@ const systemTimers: Timers = {
 }
 
 function toConnection(socket: WebSocket): RpcConnection {
+  let ended = false
+  let registered = () => {}
+  const retire = () => {
+    if (ended) return
+    ended = true
+    registered()
+  }
+  socket.on('close', retire)
+  socket.on('error', retire)
   return {
     send: (text) => socket.send(text),
     bufferedAmount: () => socket.bufferedAmount,
-    close: (code, reason) => socket.close(code, reason),
+    isOpen: () => !ended && socket.readyState === socket.OPEN,
+    close: (code, reason) => {
+      retire()
+      socket.close(code, reason)
+    },
     onMessage(listener) {
       socket.on('message', (data, isBinary) => {
         // Frames already on their way when the connection started closing are not served.
-        if (socket.readyState !== socket.OPEN) return
-        if (isBinary) socket.close(WS_CLOSE_BAD_MESSAGE, 'Binary frames are not supported')
-        else listener(data.toString())
+        if (ended || socket.readyState !== socket.OPEN) return
+        if (isBinary) {
+          retire()
+          socket.close(WS_CLOSE_BAD_MESSAGE, 'Binary frames are not supported')
+        } else listener(data.toString())
       })
     },
-    onClose: (listener) => void socket.on('close', listener),
+    onClose(listener) {
+      registered = listener
+      if (ended) listener()
+    },
   }
 }
 
 export type StartServerOptions = {
   agentProvider?: AgentProvider
+  draftCodingProvider?: DraftCodingProvider
   allowedOrigins?: string[]
   home: string
   token?: string
@@ -148,6 +170,13 @@ async function serve(
     timers: systemTimers,
     isCommitted: () => !state.db.isTransaction,
   })
+  const codingRuns = createDraftCodingRuns({
+    provider: options.draftCodingProvider,
+    storage,
+    clock,
+    timers: systemTimers,
+    isCommitted: () => !state.db.isTransaction,
+  })
   const worker = createEffectWorker({
     core,
     storage,
@@ -170,6 +199,7 @@ async function serve(
     methods: [
       ...projectMethods(core),
       ...agentMethods(core, storage, options.agentProvider),
+      ...draftCodingMethods(codingRuns),
       ...reviewBatchMethods(core, storage, options.agentProvider),
       reviewBatchHistoryMethod(state.db, storage),
       reviewUsageMethod(reviewUsage),
@@ -190,6 +220,7 @@ async function serve(
   })
   // Isolated listeners: a client that cannot be served must not keep the queue
   // from seeing the new work.
+  const stopCodingRuns = core.onCommit(codingRuns.committed)
   core.onCommit(({ position, ops }) => rpc.publish({ position, ops }))
   core.onCommit(({ ops }) => previews.committed(ops))
   const stopReviewUsage = core.onCommit(reviewUsage.committed)
@@ -238,6 +269,8 @@ async function serve(
   })
 
   async function shutdown() {
+    codingRuns.close()
+    stopCodingRuns()
     reviewUsage.close()
     stopReviewUsage()
     // Every step runs, and the first failure is the one reported.
