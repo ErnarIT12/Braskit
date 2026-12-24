@@ -158,16 +158,26 @@ export function registerPackagedDraftCodingSmoke(launch: Launch) {
           .check()
         await expect(run).toBeEnabled()
         expect(fixture.observedCalls).toEqual([])
+        if (mode === 'cancel') {
+          await runs.getByRole('button', { name: 'Follow run', exact: true }).click()
+          await expect(
+            runs.getByRole('button', { name: 'Stop following', exact: true }),
+          ).toBeVisible()
+          await expect.poll(() => relay.codingStatusReads).toBeGreaterThanOrEqual(2)
+          await expect(runStatus).toContainText('No active run is reported')
+          expect(fixture.observedCalls).toEqual([])
+        }
         await run.click()
         const advance = card.getByRole('button', { name: 'Continue to proposal', exact: true })
         await expect(advance).toBeVisible()
         await expect.poll(() => fixture!.observedCalls).toEqual([{ call: 1, stage: 'read' }])
         expect(relay.codingStarts).toBe(1)
         expect(relay.codingAdvances).toBe(0)
-        await refresh.click()
+        if (mode === 'complete') await refresh.click()
         await expect(runStatus).toContainText('waiting for your Continue action')
         await expect(runs.locator('[aria-current="step"]')).toHaveText('Your confirmation')
-        expect(relay.codingStatusReads).toBe(2)
+        if (mode === 'complete') expect(relay.codingStatusReads).toBe(2)
+        else expect(relay.codingStatusReads).toBeGreaterThanOrEqual(3)
         expect(await runs.textContent()).not.toContain('Replace only the selected expression')
         expect(await runs.textContent()).not.toContain('<old>')
         expect(await runs.textContent()).not.toContain('source.txt')
@@ -233,10 +243,22 @@ export function registerPackagedDraftCodingSmoke(launch: Launch) {
           ])
         }
         await expect(card).toHaveCount(0)
-        await refresh.click()
+        if (mode === 'complete') await refresh.click()
         await expect(runStatus).toContainText('No active run is reported')
         await expect(runs.locator('[aria-current="step"]')).toHaveCount(0)
-        expect(relay.codingStatusReads).toBe(3)
+        if (mode === 'complete') expect(relay.codingStatusReads).toBe(3)
+        else {
+          await runs.getByRole('button', { name: 'Stop following', exact: true }).click()
+          await expect(runStatus).toContainText('Following stopped')
+          // Allow a request already dispatched at Stop to reach the fixture, then
+          // observe two full polling intervals with no further reads.
+          await new Promise((resolve) => setTimeout(resolve, 200))
+          const stoppedReads = relay.codingStatusReads
+          await new Promise((resolve) => setTimeout(resolve, 2_100))
+          expect(relay.codingStatusReads).toBe(stoppedReads)
+          expect(relay.codingCancels).toBe(1)
+          expect(relay.codingAdvances).toBe(0)
+        }
         expect(fixture.observedCalls).toEqual(
           mode === 'complete'
             ? [
