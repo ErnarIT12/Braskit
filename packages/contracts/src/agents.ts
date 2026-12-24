@@ -360,13 +360,16 @@ export const getReviewAvailability = defineMethod({
 })
 // A read, not a command: it changes nothing and has no event.
 export const MAX_REVIEW_USAGE_LEASE_MS = 300_000
+export const MAX_REVIEW_USAGE_RETAINED_SESSIONS = 32
 export const ReviewUsageScope = z.strictObject({
   projectId: ProjectId,
   sessionId: AgentSessionId,
   turnId: TurnId,
 })
 export type ReviewUsageScope = z.infer<typeof ReviewUsageScope>
-const measuredTokenCount = z.int().min(0).max(10_000_000)
+// Defensive report bounds, not model or account quotas.
+const maxMeasuredTokens = 10_000_000
+const measuredTokenCount = z.int().min(0).max(maxMeasuredTokens)
 export const ReviewTokenUsage = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('unavailable') }),
   z.strictObject({
@@ -384,6 +387,31 @@ export const getReviewTokenUsage = defineMethod({
   replay: false,
   params: ReviewUsageScope,
   result: ReviewTokenUsage,
+})
+
+const projectMeasuredTokenCount = z
+  .int()
+  .min(0)
+  .max(maxMeasuredTokens * MAX_REVIEW_USAGE_RETAINED_SESSIONS)
+export const ProjectReviewTokenUsage = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('unavailable') }),
+  z.strictObject({
+    kind: z.literal('reported'),
+    contributingSessions: z.int().min(1).max(MAX_REVIEW_USAGE_RETAINED_SESSIONS),
+    inputTokens: projectMeasuredTokenCount,
+    outputTokens: projectMeasuredTokenCount,
+    validForMs: z.int().min(1).max(MAX_REVIEW_USAGE_LEASE_MS),
+  }),
+])
+export type ProjectReviewTokenUsage = z.infer<typeof ProjectReviewTokenUsage>
+
+// Only the local, retained measurement snapshot for one explicit project.
+export const getProjectReviewTokenUsage = defineMethod({
+  name: 'agent.reviewUsage.project',
+  scope: 'read',
+  replay: false,
+  params: z.strictObject({ projectId: ProjectId }),
+  result: ProjectReviewTokenUsage,
 })
 
 export const listAgentHistory = defineMethod({
