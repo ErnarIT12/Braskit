@@ -164,6 +164,7 @@ export function useOpenDraftSearch<T extends SearchableDraft>(props: {
         className={wrap}
         onClick={(event) => {
           if (held.current !== null || !live(event.currentTarget)) return
+          props.retireSelection()
           publish({ owner: props.owner, query: '', invalid: false })
         }}
       >
@@ -187,6 +188,7 @@ export function useOpenDraftSearch<T extends SearchableDraft>(props: {
             autoCapitalize="off"
             onChange={(event) => {
               if (held.current !== shown || !live(event.currentTarget)) return
+              props.retireSelection()
               const value = event.currentTarget.value
               publish(
                 validLiteral(value)
@@ -204,6 +206,7 @@ export function useOpenDraftSearch<T extends SearchableDraft>(props: {
                 return
               event.preventDefault()
               event.stopPropagation()
+              props.retireSelection()
               clear()
               props.draftRef.current?.focus()
             }}
@@ -253,6 +256,7 @@ export function useOpenDraftSearch<T extends SearchableDraft>(props: {
             className={wrap}
             onClick={(event) => {
               if (held.current !== shown || !live(event.currentTarget)) return
+              props.retireSelection()
               clear()
               props.draftRef.current?.focus()
             }}

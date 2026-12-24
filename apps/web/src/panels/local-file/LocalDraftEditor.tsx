@@ -52,6 +52,7 @@ export function LocalDraftEditor({
   location,
   sourceLive,
   edit,
+  retireReplacement,
   selectionChanged,
 }: {
   file: Draft
@@ -60,6 +61,7 @@ export function LocalDraftEditor({
   location: PanelWindowLocation | undefined
   sourceLive(): boolean
   edit(text: string): void
+  retireReplacement(): void
   selectionChanged(): void
 }) {
   const { t } = useTranslation()
@@ -127,6 +129,7 @@ export function LocalDraftEditor({
 
   function open(control: HTMLElement) {
     if (!live(control)) return
+    retireReplacement()
     if (view.open) queryRef.current?.focus()
     else publish({ ...resetView(), open: true })
   }
@@ -134,12 +137,14 @@ export function LocalDraftEditor({
   function close(control: HTMLElement) {
     const element = live(control)
     if (!element) return
+    retireReplacement()
     publish(resetView())
     element.focus()
   }
 
   function changeLiteral(control: HTMLInputElement, key: 'query' | 'replacement') {
     if (!live(control)) return
+    retireReplacement()
     const value = control.value
     if (!validLiteral(value)) {
       publish({ ...view, chosen: null, feedback: 'invalid' })
@@ -168,6 +173,7 @@ export function LocalDraftEditor({
   function navigate(direction: 1 | -1, control: HTMLElement) {
     const element = live(control)
     if (!element || !view.open) return
+    retireReplacement()
     if (!literalInputsMatch()) {
       publish({ ...view, chosen: null, feedback: 'select' })
       return
@@ -197,6 +203,7 @@ export function LocalDraftEditor({
   function replace(control: HTMLElement) {
     const element = live(control)
     if (!element || !view.open) return
+    retireReplacement()
     if (
       !literalInputsMatch() ||
       !chosen ||
@@ -378,6 +385,23 @@ export function LocalDraftEditor({
           if (current?.chosen || current?.feedback)
             publish({ ...current, chosen: null, feedback: null })
           edit(event.target.value)
+        }}
+        onPointerDown={retireReplacement}
+        onKeyDown={(event) => {
+          if (
+            [
+              'ArrowLeft',
+              'ArrowRight',
+              'ArrowUp',
+              'ArrowDown',
+              'Home',
+              'End',
+              'PageUp',
+              'PageDown',
+            ].includes(event.key) ||
+            ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a')
+          )
+            retireReplacement()
         }}
         onSelect={(event) => onSelect(event.currentTarget)}
         rows={10}
