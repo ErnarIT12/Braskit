@@ -30,9 +30,7 @@ import {
   type Query,
   type View,
 } from './shortlist.ts'
-
 type Attempt = { owner: object; requestId: string }
-
 function GitHubPanel({ api }: { api: PanelHostApi }) {
   const { t } = useTranslation()
   const desktop = useBridge()
@@ -89,7 +87,6 @@ function GitHubPanel({ api }: { api: PanelHostApi }) {
     </section>
   )
 }
-
 function GitHubBrowser(props: {
   bridge: GitHubBridge
   scope: object
@@ -126,7 +123,6 @@ function GitHubBrowser(props: {
   const repositoryInput = useRef<HTMLInputElement>(null)
   const current = view?.owner === scope ? view : null
   const loading = current !== null && current.result === null
-
   const forget = useCallback(
     (clearPermission = false) => {
       if (!shortlist.isActive()) return
@@ -144,7 +140,6 @@ function GitHubBrowser(props: {
     },
     [bridge, shortlist, renewLease],
   )
-
   useLayoutEffect(() => {
     shortlist.activate()
     renewLease()
@@ -159,9 +154,7 @@ function GitHubBrowser(props: {
       }
     }
   }, [bridge, scope, shortlist, renewLease])
-
   useLayoutEffect(() => watchConnection(() => forget(true)), [forget, watchConnection])
-
   useLayoutEffect(() => {
     let live = true
     function update(outside: boolean) {
@@ -176,7 +169,6 @@ function GitHubBrowser(props: {
       dispose()
     }
   }, [forget, location])
-
   // Tab visibility changes retire movement gestures, but never extend/clear the shortlist's existing lifetime.
   useLayoutEffect(() => {
     let live = true
@@ -203,12 +195,10 @@ function GitHubBrowser(props: {
       window.removeEventListener('pageshow', pageUpdate)
     }
   }, [props.visibility, renewLease])
-
   function isLiveRender() {
     const live = () => liveLease.current === lease && lease.owner === scope && shortlist.isActive()
     return live() && isCurrent() && live()
   }
-
   function canEditQuery(source: HTMLElement) {
     const form = browser.current
     return (
@@ -219,7 +209,6 @@ function GitHubBrowser(props: {
       form.contains(source)
     )
   }
-
   function canUseMainControl(source: HTMLElement) {
     const form = browser.current
     return (
@@ -231,7 +220,6 @@ function GitHubBrowser(props: {
       form.ownerDocument === window.document
     )
   }
-
   function canPlanControl(source: HTMLElement, permitsMode: () => boolean) {
     return (
       panelVisible &&
@@ -474,6 +462,16 @@ function GitHubBrowser(props: {
         entries={selected}
         gestureKey={lease.generation}
         canPlan={panelVisible && pageVisible && props.permitsPlanning()}
+        reviewSource={{
+          location,
+          idle: !loading && !active.current,
+          permits: (origin, item, source, permitsMode) =>
+            !active.current &&
+            canPlanControl(source, permitsMode) &&
+            !active.current &&
+            shortlist.snapshot() === origin &&
+            origin.includes(item),
+        }}
         move={(origin, item, stage, source, permitsMode) =>
           canPlanControl(source, permitsMode) && shortlist.move(origin, item, stage)
         }
