@@ -2,6 +2,7 @@ import type { PanelWindowLocation } from '@braskit/workbench'
 import { useReviewSendOrigin } from '../../review-send-origin.ts'
 import { useCallback, useContext, useId, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
+import { DraftCodingConnection } from './DraftCodingConnection.tsx'
 import {
   ConnectionsShortcutContext,
   useReviewConfiguration,
@@ -33,7 +34,7 @@ export function Connections({
       </h2>
       <dl className="flex flex-wrap gap-x-3 gap-y-1">
         <dt>{t('panel.agent.provider')}</dt>
-        <dd role="status" className="text-muted">
+        <dd role="status" aria-label={t('panel.agent.provider')} className="text-muted">
           {t(`panel.settings.connections.state.${review}`)}
         </dd>
       </dl>
@@ -63,6 +64,7 @@ export function Connections({
         {t('panel.settings.connections.scope')}
       </p>
       <p className="text-sm text-muted">{t('panel.settings.connections.account')}</p>
+      <DraftCodingConnection location={location} />
     </section>
   )
 }
