@@ -18,6 +18,7 @@ export async function launchAgentFixture(home: string, mode: 'single' | 'paralle
       BRASKIT_REVIEW_MODEL: '',
       BRASKIT_DRAFT_CODING_ENABLE: '',
       BRASKIT_DRAFT_CODING_PARALLEL_ENABLE: '',
+      BRASKIT_DRAFT_CODING_CROSS_PROJECT_ENABLE: '',
       BRASKIT_DRAFT_CODING_API_KEY: '',
       BRASKIT_DRAFT_CODING_MODEL: '',
     },
@@ -150,6 +151,7 @@ async function routeFixture(
     parallelStarts: 0,
     parallelStatusReads: 0,
     codingOverviewReads: 0,
+    crossProjectCapacityReads: 0,
     parallelAdvances: 0,
     parallelCancels: 0,
   }
@@ -219,6 +221,8 @@ async function routeFixture(
         state.parallelStatusReads++
       if (data.type === 'call' && data.method === 'draftCoding.projectOverview')
         state.codingOverviewReads++
+      if (data.type === 'call' && data.method === 'draftCoding.parallelProjectCapacity')
+        state.crossProjectCapacityReads++
       if (data.type === 'call' && data.method === 'draftCoding.parallelStart')
         state.parallelStarts++
       if (data.type === 'call' && data.method === 'draftCoding.parallelAdvance')
@@ -329,9 +333,14 @@ export async function launchDraftCodingFixture(home: string) {
 }
 
 /** Two real, separately leased adapters with deliberately delayed synthetic HTTP responses. */
-export async function launchParallelCodingFixture(home: string) {
+export async function launchParallelCodingFixture(home: string, crossProject = false) {
   const entry = fileURLToPath(
-    new URL('../../apps/server/src/test-parallel-draft-coding-server.ts', import.meta.url),
+    new URL(
+      crossProject
+        ? '../../apps/server/src/test-cross-project-draft-coding-server.ts'
+        : '../../apps/server/src/test-parallel-draft-coding-server.ts',
+      import.meta.url,
+    ),
   )
   const marks: { slot: string; stage: string; call: number }[] = []
   let unexpectedSolo = 0
@@ -380,7 +389,7 @@ export async function launchParallelCodingFixture(home: string) {
     get unexpectedSolo() {
       return unexpectedSolo
     },
-    release(slot: 'a' | 'b', stage: 'read' | 'proposal') {
+    release(slot: 'a' | 'b' | 'c' | 'd', stage: 'read' | 'proposal') {
       if (!child.connected) throw Error('Parallel fixture not connected')
       child.send({ kind: 'release', slot, stage })
     },

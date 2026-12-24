@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication } from '@playwright/test'
 import { launchAgentFixture } from './agent-server.ts'
+import { registerPackagedCrossProjectPairsSmoke } from './packaged-cross-project-pairs.ts'
 import { registerPackagedParallelCodingSmoke } from './packaged-parallel-draft-coding.ts'
 import { registerPackagedDraftCodingSmoke } from './packaged-draft-coding.ts'
 import { registerPackagedFileCatalogSmoke } from './packaged-file-catalog.ts'
@@ -20,6 +21,7 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
   registerPackagedFileCatalogSmoke(launch)
   registerPackagedDraftCodingSmoke(launch)
   registerPackagedParallelCodingSmoke(launch)
+  registerPackagedCrossProjectPairsSmoke(launch)
   test('staged Windows runs a fixture review pair once after reconnect', async () => {
     const staged = process.env.BRASKIT_STAGED_WINDOWS
     test.skip(
