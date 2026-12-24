@@ -9,11 +9,17 @@ export type PanelWindowLocation = {
   isPoppedOut(): boolean
   onChange(listener: (poppedOut: boolean) => void): () => void
 }
+/** Separate from active focus group: two docked panels can both be visible. */
+export type PanelVisibility = {
+  isVisible(): boolean
+  onChange(listener: (visible: boolean) => void): () => void
+}
 export type PanelHostApi = {
   setTitle(title: string): void
   close(): void
   updateParams(params: unknown): void
   windowLocation?: PanelWindowLocation
+  panelVisibility?: PanelVisibility
 }
 export type PanelProps<P> = { params: P; panelId: string; api: PanelHostApi }
 export type PanelDef<P> = {
