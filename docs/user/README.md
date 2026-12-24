@@ -49,6 +49,10 @@ In a registered project, open **Local file** in the main window and select a non
 
 Check the literal proposed replacement before applying it to the in-memory draft. You can cancel without applying, or undo the explicit edit while the exact updated draft is still current. A stale selection, file, connection, project or panel location retires the run. No automatic retry, arbitrary tool execution, shell commands, source-file write, or background agent is involved. Download the draft as a separate copy if you want to keep it.
 
+## Inspect running coding work
+
+Open **Runs** next to the local draft. With a registered project and the same connection in the main window, choose **Refresh run status** to inspect the local server's reported phase for the current Draft Coding run. The snapshot expires after at most ten seconds; it is not live and does not send anything to the provider. A draining run means the local run has stopped while transport cleanup is pending, not that the upstream request was cancelled or refunded. No active run does not say whether the API is ready or whether a proposal was applied. Continue, apply, undo and cancel remain in **Local file**. No history, instructions, other projects or costs are shown. Review activity and GitHub tasks remain separate.
+
 ## Draw or mark a sample area
 
 Open **Sketch board** and choose **Freehand**, **Rectangle** or **Arrow**. Drag on the board with the pointer, or use arrow keys and Enter to start and finish a mark. Esc cancels an unfinished mark. Drawing tools do not annotate the PNG or sample selection preview. Strokes and undo history are kept in memory until the app closes.
