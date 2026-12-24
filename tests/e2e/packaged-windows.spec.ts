@@ -6,6 +6,7 @@ import { _electron, expect, test } from '@playwright/test'
 import type { WebContents } from 'electron'
 import { launchAgentFixture } from './agent-server.ts'
 import { exercisePackagedGitHub } from './packaged-github.ts'
+import { expectProjectHome, expectSharedHome } from './packaged-project-home.ts'
 import { registerPackagedReviewHandoffSmoke } from './packaged-review-handoff.ts'
 import { registerPackagedReviewBatchSmoke } from './packaged-review-batch.ts'
 import { registerPackagedSketchCropSmoke } from './packaged-sketch-crop.ts'
@@ -256,11 +257,15 @@ test('staged Windows desktop retains separate project workbenches without leakin
     const welcome = page.getByTestId('panel-welcome')
     const agent = page.getByTestId('panel-agent')
     const tab = (name: string) => page.locator('.dv-tab').filter({ hasText: name })
-    return { desktop, page, picker, welcome, agent, tab }
+    const expectHome = (name: string, other: string) => expectProjectHome(welcome, name, other)
+    const expectSharedWelcome = () => expectSharedHome(welcome)
+    return { desktop, page, picker, welcome, agent, tab, expectHome, expectSharedWelcome }
   }
 
   try {
-    const { desktop, page, picker, welcome, agent, tab } = await open()
+    const { desktop, page, picker, welcome, agent, tab, expectHome, expectSharedWelcome } =
+      await open()
+    await expectSharedWelcome()
     for (const name of [alpha, beta]) {
       const folder = join(fresh, name)
       await mkdir(folder)
@@ -289,10 +294,14 @@ test('staged Windows desktop retains separate project workbenches without leakin
     await openAlpha.press('Enter')
     await expect(picker.locator('option:checked')).toHaveText(alpha)
     await expect(projectRow(alpha).getByText('Current workbench', { exact: true })).toBeVisible()
-    await welcome.getByRole('button', { name: 'Open agent' }).click()
+    await expectHome(alpha, beta)
+    await expect(tab('Agent')).toHaveCount(0)
+    await welcome.getByRole('button', { name: 'Open agent', exact: true }).click()
     const agentProject = agent.getByRole('combobox', { name: 'Choose a project' })
     await expect(agentProject.locator('option:checked')).toContainText(alpha)
     await agent.getByRole('textbox').fill(draft)
+    await expect(agent.getByRole('button', { name: 'Send task', exact: true })).toBeDisabled()
+    await expect(agent.getByRole('combobox', { name: 'Session', exact: true })).toHaveValue('')
     await expect(tab('Agent')).toBeVisible()
     await expect(tab('Settings')).toHaveCount(0)
 
@@ -314,12 +323,16 @@ test('staged Windows desktop retains separate project workbenches without leakin
     await expect(warning.getByRole('button', { name: 'Stay here' })).toBeFocused()
     await warning.getByRole('button', { name: 'Discard and switch' }).click()
     await expect(tab('Agent')).toHaveCount(0)
-    const tools = page.getByRole('navigation', { name: 'Workbench tools' })
-    await tools.getByRole('button', { name: 'Settings' }).click()
+    await expectHome(beta, alpha)
+    await welcome.getByRole('button', { name: 'Open connection settings', exact: true }).click()
     await expect(tab('Settings')).toBeVisible()
-    await tools.getByRole('button', { name: 'Review chat' }).click()
+    await expect(page.getByRole('heading', { name: 'Connections', exact: true })).toBeFocused()
+    await tab('Welcome').click()
+    await expectHome(beta, alpha)
+    await welcome.getByRole('button', { name: 'Open agent', exact: true }).click()
     await expect(agentProject.locator('option:checked')).toContainText(beta)
     await expect(agent.getByRole('textbox')).toHaveValue('')
+    await expect(agent.getByRole('combobox', { name: 'Session', exact: true })).toHaveValue('')
     await expect(tab('Settings')).toBeVisible()
 
     await picker.selectOption({ label: alpha })
@@ -329,20 +342,30 @@ test('staged Windows desktop retains separate project workbenches without leakin
     await expect(tab('Settings')).toHaveCount(0)
     await expect(agentProject.locator('option:checked')).toContainText(alpha)
     await expect(agent.getByRole('textbox')).toHaveValue('')
+    await tab('Welcome').click()
+    await expectHome(alpha, beta)
+    await welcome.getByRole('button', { name: 'Open agent', exact: true }).click()
+    await expect(tab('Agent')).toHaveCount(1)
+    await expect(agent.getByRole('textbox')).toHaveValue('')
     await desktop.close()
     app = undefined
 
     const restored = await open()
     await expect(restored.picker).toHaveValue('')
     await expect(restored.welcome).toBeVisible()
+    await restored.expectSharedWelcome()
     await expect(restored.tab('Agent')).toHaveCount(0)
     await expect(restored.tab('Settings')).toHaveCount(0)
     await restored.picker.selectOption({ label: beta })
     await expect(restored.tab('Settings')).toBeVisible()
     await expect(restored.tab('Agent')).toBeVisible()
+    await restored.tab('Welcome').click()
+    await restored.expectHome(beta, alpha)
     await restored.picker.selectOption({ label: alpha })
     await expect(restored.tab('Agent')).toBeVisible()
     await expect(restored.tab('Settings')).toHaveCount(0)
+    await restored.tab('Welcome').click()
+    await restored.expectHome(alpha, beta)
   } finally {
     await app?.close().catch(() => {})
     await rm(fresh, { recursive: true, force: true, maxRetries: 10 })
