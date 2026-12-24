@@ -6,6 +6,7 @@ import {
   type Clock,
   type CollectionOp,
   type DraftCodingStartInput,
+  type DraftCodingStatus,
   type Timers,
 } from '@braskit/contracts'
 import type { ReadModel } from '@braskit/core'
@@ -31,6 +32,9 @@ type Run = {
   offClose: (() => void) | null
 }
 type History = { sequence: number; ids: Set<string> }
+// Keep only observation scope while an aborted raw operation drains; never its text,
+// ticket or run identifier. Revoking status visibility must not release the busy lease.
+type Busy = { owner: Owner; projectId: string; visible: boolean }
 
 function refused() {
   // Provider, project, connection and protocol failures are never logged or returned with raw data.
@@ -53,7 +57,7 @@ export function createDraftCodingRuns({
 }) {
   const history = new WeakMap<Owner, History>()
   let active: Run | null = null
-  let busy: object | null = null
+  let busy: Busy | null = null
   let closed = false
   let lastClock = -Infinity
 
@@ -182,7 +186,7 @@ export function createDraftCodingRuns({
     settle: (value: T) => U,
   ): Promise<U> {
     if (busy || !current(run, phase)) throw refused()
-    const operation = {}
+    const operation: Busy = { owner: run.owner, projectId: run.projectId, visible: true }
     busy = operation
     let onAbort = () => {}
     const aborted = new Promise<never>((_, reject) => {
@@ -302,8 +306,34 @@ export function createDraftCodingRuns({
     }
   }
 
+  function status(projectId: string, owner: Owner): DraftCodingStatus {
+    if (
+      closed ||
+      provider?.id !== DRAFT_CODING_PROVIDER_ID ||
+      !owner.isOpen() ||
+      !registered(projectId)
+    )
+      return { kind: 'unavailable' }
+
+    const run = active
+    // Wrong owner/project is indistinguishable from no visible run. In particular,
+    // do not even inspect its deadline or affect its authority.
+    // Enforce only the already-due deadline or invalid scope, exactly as any stage check does.
+    // A valid run is not advanced, cancelled or granted extra time by this read.
+    if (run?.owner === owner && run.projectId === projectId && current(run, run.phase))
+      return { kind: 'active', phase: run.phase }
+
+    // current() may have retired an expired run. Its raw transport can still be
+    // settling, but only the exact original registered scope may observe that.
+    const operation = busy
+    return operation?.owner === owner && operation.projectId === projectId && operation.visible
+      ? { kind: 'draining' }
+      : { kind: 'none' }
+  }
+
   return {
     configured: () => !closed && provider?.id === DRAFT_CODING_PROVIDER_ID,
+    status,
     start,
     advance,
     cancel(runId: string, owner: Owner) {
@@ -314,16 +344,18 @@ export function createDraftCodingRuns({
       return { cancelled: true }
     },
     committed({ ops }: { ops: readonly CollectionOp[] }) {
-      const run = active
-      if (
-        run &&
+      const changed = (projectId: string) =>
         ops.some(
           (op) =>
             op.collection === PROJECTS_COLLECTION &&
-            (op.op === 'remove' ? op.id : op.entity.id) === run.projectId,
+            (op.op === 'remove' ? op.id : op.entity.id) === projectId,
         )
-      )
-        retire(run)
+      // Even if the run was already cancelled, a changed/replaced registration
+      // can never regain the status of its old draining operation.
+      const operation = busy
+      if (operation && changed(operation.projectId)) operation.visible = false
+      const run = active
+      if (run && changed(run.projectId)) retire(run)
     },
     close() {
       closed = true
