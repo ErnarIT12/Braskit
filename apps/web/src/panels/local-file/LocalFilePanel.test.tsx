@@ -653,6 +653,7 @@ test('find and replace controls are localized and previous can be chosen by keyb
     'checked',
     true,
   )
+  expect(screen.getByRole('button', { name: strings.indent.duplicate })).toBeTruthy()
   const input = screen.getByRole('textbox', { name: strings.draft }) as HTMLTextAreaElement
   input.setSelectionRange(0, 0)
   fireEvent.keyDown(input, { key: '\u0430', code: 'KeyF', ctrlKey: true })
@@ -1348,6 +1349,184 @@ test('line indent/outdent acts on the exact selected lines and restores the nati
   await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
   expect(await blobs[1]!.text()).toBe(raw)
   expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('duplicate lines copies the exact touched block, restores backward selection and downloads preserved raw text', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  const raw = 'one\r\n  two\r\tthree\nlast'
+  const blobs: Blob[] = []
+  const { create } = stubDraftUrls()
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:duplicated-lines'
+  })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await user.upload(choose(), file('duplicate.txt', raw))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  act(() => {
+    input.focus()
+    input.setSelectionRange(1, 17, 'backward')
+    fireEvent.select(input)
+  })
+  await user.click(screen.getByRole('button', { name: 'Duplicate lines' }))
+  expect(draft()).toBe(input)
+  expect(input.value).toBe('one\n  two\n\tthree\none\n  two\n\tthree\nlast')
+  expect(document.activeElement).toBe(input)
+  expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([
+    18,
+    34,
+    'backward',
+  ])
+  expect(h.markers.current()).not.toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[0]!.text()).toBe('one\r\n  two\r\tthree\none\n  two\n\tthree\nlast')
+  await user.click(screen.getByRole('button', { name: 'Reset draft' }))
+  expect(input.value).toBe('one\n  two\n\tthree\nlast')
+  expect(h.markers.current()).toBeNull()
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('duplicate refuses a mixed raw break fusion without dirtying or re-encoding the draft', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  const raw = 'x\r\rY\nZ'
+  const blobs: Blob[] = []
+  const { create } = stubDraftUrls()
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:refused-duplicate'
+  })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await user.upload(choose(), file('mixed.txt', raw))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  act(() => {
+    input.focus()
+    input.setSelectionRange(2, 2)
+    fireEvent.select(input)
+  })
+  await user.click(screen.getByRole('button', { name: 'Duplicate lines' }))
+  expect(input.value).toBe('x\n\nY\nZ')
+  expect(
+    screen.getByText('This edit would combine distinct line breaks. Nothing changed.'),
+  ).toBeTruthy()
+  expect(h.markers.current()).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[0]!.text()).toBe(raw)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('a duplicate gesture cannot cross visibility ABA in a native selection accessor', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), file('duplicate-aba.txt', 'one\r\ntwo'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  act(() => {
+    input.focus()
+    input.setSelectionRange(0, 0)
+    fireEvent.select(input)
+  })
+  const old = screen.getByRole('button', { name: 'Duplicate lines' })
+  const own = Object.getOwnPropertyDescriptor(input, 'selectionStart')
+  const native =
+    own ?? Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'selectionStart')!
+  let read = false
+  Object.defineProperty(input, 'selectionStart', {
+    configurable: true,
+    enumerable: native.enumerable ?? false,
+    get() {
+      const offset = native.get!.call(input) as number
+      if (!read) {
+        read = true
+        h.show(false)
+        h.show(true)
+      }
+      return offset
+    },
+    set: native.set!,
+  })
+  try {
+    fireEvent.click(old)
+    expect(read).toBe(true)
+    expect(input.value).toBe('one\ntwo')
+    expect(h.markers.current()).toBeNull()
+  } finally {
+    if (own) Object.defineProperty(input, 'selectionStart', own)
+    else Reflect.deleteProperty(input, 'selectionStart')
+  }
+  expect(old.isConnected).toBe(false)
+  fireEvent.click(old)
+  expect(input.value).toBe('one\ntwo')
+  await user.click(screen.getByRole('button', { name: 'Duplicate lines' }))
+  expect(input.value).toBe('one\none\ntwo')
+  expect([input.selectionStart, input.selectionEnd]).toEqual([4, 4])
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('duplicate shares Find/IME retirement and does not overwrite a newer selection after commit', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), file('duplicate-scope.txt', 'ab\ncd'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.focus()
+  input.setSelectionRange(0, 0, 'none')
+  let old = screen.getByRole('button', { name: 'Duplicate lines' })
+  act(() => {
+    fireEvent.compositionStart(input)
+    fireEvent.click(old)
+  })
+  expect(input.value).toBe('ab\ncd')
+  expect(screen.getByRole('button', { name: 'Duplicate lines' })).toHaveProperty('disabled', true)
+  fireEvent.compositionEnd(input)
+  old = screen.getByRole('button', { name: 'Duplicate lines' })
+  act(() => {
+    fireEvent.click(screen.getByRole('button', { name: 'Find in draft' }))
+    fireEvent.click(old)
+  })
+  expect(input.value).toBe('ab\ncd')
+  expect(screen.getByRole('button', { name: 'Duplicate lines' })).toHaveProperty('disabled', true)
+  await user.keyboard('{Escape}')
+  input.focus()
+  input.setSelectionRange(0, 0, 'none')
+  const setter = vi.spyOn(input, 'setSelectionRange')
+  act(() => {
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate lines' }))
+    input.setSelectionRange(4, 5, 'forward')
+    fireEvent.select(input)
+    setter.mockClear()
+  })
+  expect(input.value).toBe('ab\nab\ncd')
+  expect(setter).not.toHaveBeenCalledWith(3, 3, 'none')
+  expect(h.markers.current()).not.toBeNull()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('duplicate creates the real dirty hold before a same-batch project switch', async () => {
+  const h = setup('en', true)
+  const user = userEvent.setup()
+  await user.upload(choose(), file('dirty-duplicate.txt', 'one\r\ntwo'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.focus()
+  input.setSelectionRange(0, 0)
+  const duplicate = screen.getByRole('button', { name: 'Duplicate lines' })
+  const selector = screen.getByRole('combobox', { name: 'Workbench project' })
+  expect(h.markers.current()).toBeNull()
+  act(() => {
+    duplicate.click()
+    expect(h.markers.current()).not.toBeNull()
+    fireEvent.change(selector, { target: { value: beta } })
+  })
+  expect(h.chosen).not.toHaveBeenCalled()
+  expect(screen.getByRole('alertdialog')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Stay here' }))
+  expect(draft().value).toBe('one\none\ntwo')
   expect(h.dispatch).not.toHaveBeenCalled()
 })
 

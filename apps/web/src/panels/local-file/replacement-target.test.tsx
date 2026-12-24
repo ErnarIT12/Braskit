@@ -431,3 +431,19 @@ test.each(['find', 'search'] as const)(
     expect(h.dispatch).not.toHaveBeenCalled()
   },
 )
+
+test('duplicating selected logical lines retires the old replacement offer before editing', async () => {
+  const h = setup()
+  await h.open()
+  const element = await h.arm()
+  const offer = h.offer()
+  expect(offer?.permits()).toBe(true)
+  await h.user.click(screen.getByRole('button', { name: 'Duplicate lines' }))
+  expect(element.value).toBe('prefix\nold 😀\nold 😀\nsuffix\n')
+  expect([element.selectionStart, element.selectionEnd]).toEqual([14, 20])
+  expect(cancelButton()).toBeNull()
+  expect(offer?.confirm()).toBe(false)
+  expect(h.markers.current()).not.toBeNull()
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
