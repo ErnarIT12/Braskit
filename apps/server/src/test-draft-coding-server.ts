@@ -95,7 +95,11 @@ const request: typeof fetch = async (url, init) => {
     assert.equal((init.body as string).includes(approved), false)
     assert.equal((init.body as string).includes('untouched'), false)
     firstInput = body.input
-    return Response.json({ status: 'completed', output: [readCall] })
+    return Response.json({
+      status: 'completed',
+      output: [readCall],
+      usage: { input_tokens: 11, output_tokens: 2, total_tokens: 13 },
+    })
   }
   assert.equal(call, 2)
   assert.ok(firstInput)
@@ -117,7 +121,11 @@ const request: typeof fetch = async (url, init) => {
     { type: 'function_call_output', call_id: 'call_1', output: JSON.stringify({ text: approved }) },
   ])
   assert.equal((init.body as string).includes('untouched'), false)
-  return Response.json({ status: 'completed', output: [proposalCall] })
+  return Response.json({
+    status: 'completed',
+    output: [proposalCall],
+    usage: { input_tokens: 19, output_tokens: 4, total_tokens: 23 },
+  })
 }
 const provider = createOpenAIDraftCodingProvider(
   {

@@ -11,6 +11,7 @@ import {
   cancelDraftCoding,
   getDraftCodingAvailability,
   getDraftCodingStatus,
+  getDraftCodingUsageSupport,
   projectsTopic,
   renameProject,
   startDraftCoding,
@@ -104,6 +105,7 @@ test('default local server reports separate coding unavailable', { timeout: 30_0
   const { server } = await start()
   const { client } = await connect(server)
   expect(await client.call(getDraftCodingAvailability, {})).toEqual({ configured: false })
+  expect(await client.call(getDraftCodingUsageSupport, {})).toEqual({ supported: true })
   await expect(
     client.call(startDraftCoding, {
       projectId: randomUUID(),
@@ -124,8 +126,13 @@ test(
     const approvedText = 'SYNTHETIC_ONLY_SELECTION_ac21'
     const newText = 'SYNTHETIC_ONLY_PROPOSAL_e876'
     const ticket: DraftCodingReadTicket = Object.freeze({ kind: 'draft-coding-read-ticket' })
-    const begin = vi.fn(async () => ticket)
-    const propose = vi.fn(async () => ({ oldText: approvedText, newText }))
+    const readUsage = { kind: 'reported', inputTokens: 11, outputTokens: 2 } as const
+    const proposalUsage = { kind: 'reported', inputTokens: 19, outputTokens: 4 } as const
+    const begin = vi.fn(async () => ({ ticket, usage: readUsage }))
+    const propose = vi.fn(async () => ({
+      proposal: { oldText: approvedText, newText },
+      usage: proposalUsage,
+    }))
     const discard = vi.fn()
     const { server, folder, home } = await start({
       id: DRAFT_CODING_PROVIDER_ID,
@@ -136,6 +143,9 @@ test(
     const first = await connect(server),
       second = await connect(server)
     expect(await first.client.call(getDraftCodingAvailability, {})).toEqual({ configured: true })
+    expect(await first.client.call(getDraftCodingUsageSupport, {})).toEqual({ supported: true })
+    expect(begin).not.toHaveBeenCalled()
+    expect(propose).not.toHaveBeenCalled()
     const projectId = await registered(first.client, folder)
     const otherFolder = join(folder, 'second')
     await mkdir(otherFolder)
@@ -176,13 +186,19 @@ test(
     expect(await snapshot(first.client)).toEqual({ kind: 'none' })
     const completeId = randomUUID()
     expect(
-      await first.client.call(startDraftCoding, { ...input, runId: completeId, sequence: 2 }),
-    ).toEqual({ kind: 'read_requested', runId: completeId })
+      await first.client.call(startDraftCoding, {
+        ...input,
+        runId: completeId,
+        sequence: 2,
+        reportUsage: true,
+      }),
+    ).toEqual({ kind: 'read_requested', runId: completeId, usage: readUsage })
     expect(await first.client.call(advanceDraftCoding, { runId: completeId })).toEqual({
       kind: 'proposal',
       runId: completeId,
       oldText: approvedText,
       newText,
+      usage: proposalUsage,
     })
     expect(propose).toHaveBeenCalledTimes(1)
     expect(await snapshot(first.client)).toEqual({ kind: 'none' })
