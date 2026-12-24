@@ -11,6 +11,8 @@ See the [project README](../../README.md) for setup and platform coverage.
 
 Choosing a different **Workbench project** asks before discarding changed local file drafts or unsent Review work. **Stay here** keeps this workbench; **Discard and switch** opens the chosen one. A request already submitted may still finish. Clean workbenches switch directly. This protection applies to both the workbench selector and **Open workbench** in Projects, not closing a panel, losing its connection, removing the project or quitting Braskit. Saved reviews and project folders are not deleted.
 
+In **Settings → Usage & app limits**, see this client's actual input limits for Review, parallel Review and Draft Coding in UTF-16 units. These are not tokens, model context sizes or account quotas. **Open Review chat** opens the existing panel; expand **Review activity** and explicitly choose **Show recent project tokens** to check measured usage. **Open local file** opens the existing editor where the active coding card displays reported token counts. No token measurement or provider task is requested automatically. API spending and remaining quota are unknown, and no ChatGPT subscription is connected.
+
 ## Run a text review
 
 Open **Review chat** in the toolbar. The optional provider needs [server-side configuration](../operations/server.md#optional-openai-review). The **OpenAI Review** status at the bottom opens **Settings → Connections**. It reports server configuration, not account access or billing. Only explicitly submitted text goes to the OpenAI API; files and local paths are not sent automatically. Completed replies are saved to the local transcript.
