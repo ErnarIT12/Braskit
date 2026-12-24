@@ -780,4 +780,6 @@ test('names the reasons an agent command is rejected', () =>
     'turn_not_retryable',
     'mode_unsupported',
     'queue_not_paused',
+    'title_conflict',
+    'title_unchanged',
   ]))
