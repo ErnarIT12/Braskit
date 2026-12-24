@@ -25,6 +25,7 @@ import { failureKey } from './review-failure.ts'
 import { useReviewFailures } from './use-review-failures.ts'
 import { useReviewSendOrigin } from '../../review-send-origin.ts'
 import { ReviewActivity } from './ReviewActivity.tsx'
+import { pickerPairMounted, ReviewSessionHeader } from './ReviewSessionHeader.tsx'
 import { ReviewBatch } from './ReviewBatch.tsx'
 import { canOpenReviewSession, type ReviewSessionFilter } from './review-activity.ts'
 import { Transcript } from './Transcript.tsx'
@@ -354,49 +355,54 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
       />
     )
   }
+  const selectionCurrent = () =>
+    activeActivity.current === activityEpoch &&
+    workbenchProject === projectId &&
+    !pending &&
+    !sending.current &&
+    !batchHeld.current
+  const permitsCurrentSelection = () => {
+    const a = projectPicker.current,
+      b = sessionPicker.current,
+      root = panelRoot.current
+    return (
+      !!a &&
+      !!b &&
+      pickerPairMounted(root, a, b) &&
+      selectionCurrent() &&
+      a.value === projectId &&
+      b.value === sessionId &&
+      projectPicker.current === a &&
+      sessionPicker.current === b &&
+      panelRoot.current === root &&
+      pickerPairMounted(root, a, b) &&
+      selectionCurrent()
+    )
+  }
   return (
     <div ref={panelRoot} className="flex h-full min-h-0 flex-col text-sm" data-testid="panel-agent">
-      <header className="flex flex-wrap items-center gap-2 border-b border-border p-3">
-        <MessageSquareIcon className="size-4 text-accent" aria-hidden="true" />
-        <span className="font-mono font-medium">{t('panel.agent.provider')}</span>
-        <select
-          aria-label={t('panel.agent.project')}
-          className="min-w-0 flex-1 rounded-(--bk-radius) border border-border bg-surface p-1"
-          ref={projectPicker}
-          value={project ? projectId : ''}
-          disabled={
-            workbenchProject !== null || pending || batchEditing || projects.status !== 'ready'
-          }
-          onChange={(event) => overview.chooseProject(event.target.value)}
-        >
-          <option value="">{t('panel.agent.project')}</option>
-          {projects.ids.map((id) => {
-            const row = projects.byId[id]
-            return row && (workbenchProject === null || id === workbenchProject) ? (
-              <option key={id} value={id} disabled={row.inspection.status !== 'ok'}>
-                {row.name} · {row.path}
-              </option>
-            ) : null
-          })}
-        </select>
-        {project && (
-          <select
-            className="min-w-0 flex-1 rounded-(--bk-radius) border border-border bg-surface p-1"
-            aria-label={t('panel.agent.session')}
-            ref={sessionPicker}
-            value={sessionId}
-            disabled={pending || !linked}
-            onChange={(event) => chooseSession(event.target.value)}
-          >
-            <option value="">{t('panel.agent.new')}</option>
-            {choices.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.title || row.preview || row.id.slice(0, 8)}
-              </option>
-            ))}
-          </select>
-        )}
-      </header>
+      <ReviewSessionHeader
+        projects={projects}
+        project={project}
+        projectId={projectId}
+        workbenchProject={workbenchProject}
+        choices={choices}
+        current={current}
+        sessionId={sessionId}
+        pending={pending}
+        batchEditing={batchEditing}
+        linked={linked}
+        projectPicker={projectPicker}
+        sessionPicker={sessionPicker}
+        chooseProject={overview.chooseProject}
+        chooseSession={chooseSession}
+        sessionStore={sessionStore}
+        host={api}
+        selectionEpoch={activityEpoch}
+        selectionCurrent={selectionCurrent}
+        permitsRename={permitsCurrentSelection}
+      />
+
       {!(project && current) && showActivity(null)}
       {project && current ? (
         <Transcript
@@ -409,15 +415,7 @@ function AgentPanel({ api }: { api: PanelHostApi }) {
           retryLocked={retried[sessionId]}
           renderActivity={showActivity}
           replacementLocation={api.windowLocation}
-          replacementPermits={() =>
-            activeActivity.current === activityEpoch &&
-            workbenchProject === projectId &&
-            sessionPicker.current?.value === sessionId &&
-            projectPicker.current?.value === projectId &&
-            !pending &&
-            !sending.current &&
-            !batchHeld.current
-          }
+          replacementPermits={permitsCurrentSelection}
         />
       ) : (
         <div className="grid flex-1 place-content-center gap-2 overflow-auto p-5 text-muted">
