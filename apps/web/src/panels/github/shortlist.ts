@@ -8,11 +8,20 @@ import type {
 export const SHORTLIST_LIMIT = 10
 
 export type Query = Omit<GitHubReadRequest, 'requestId'>
-export type View = Readonly<{ owner: object; query: Query; result: GitHubReadResult | null }>
+export type View = Readonly<{
+  owner: object
+  query: Query
+  result: GitHubReadResult | null
+  pageRequestId?: string
+}>
 export const PLANNING_STAGES = ['todo', 'doing', 'done'] as const
 export type PlanningStage = (typeof PLANNING_STAGES)[number]
 export type ShortlistedTask = Readonly<
-  GitHubItem & { repository: string; list: GitHubList; stage: PlanningStage }
+  Pick<GitHubItem, 'number' | 'title' | 'state'> & {
+    repository: string
+    list: GitHubList
+    stage: PlanningStage
+  }
 >
 
 export function isPlanningStage(value: unknown): value is PlanningStage {
