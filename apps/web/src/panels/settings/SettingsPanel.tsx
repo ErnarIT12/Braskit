@@ -12,7 +12,7 @@ export function SettingsPanel({ api }: { api: PanelHostApi }): ReactElement {
       className="flex h-full flex-col gap-(--bk-space-6) overflow-auto p-(--bk-space-5)"
       data-testid="panel-settings"
     >
-      <Connections location={api.windowLocation} />
+      <Connections location={api.windowLocation} visibility={api.panelVisibility} />
       <Appearance />
       <Language />
       <Shortcuts />
