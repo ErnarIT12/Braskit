@@ -1,5 +1,9 @@
 import type { ClientSession } from '@braskit/client-core'
-import { getDraftCodingStatus, getReviewAvailability } from '@braskit/contracts'
+import {
+  getDraftCodingStatus,
+  getParallelDraftCodingStatus,
+  getReviewAvailability,
+} from '@braskit/contracts'
 import { createI18n } from '@braskit/i18n'
 import type { PanelVisibility, PanelWindowLocation } from '@braskit/workbench'
 import { render, screen } from '@testing-library/react'
@@ -19,6 +23,7 @@ export function setup(
   response: () => Promise<unknown>,
   initial: string | null = alpha,
   withVisibility = true,
+  parallelResponse: () => Promise<unknown> = async () => ({ kind: 'none' }),
 ) {
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
   const h = fakeProjectsSession([
@@ -26,11 +31,16 @@ export function setup(
     project(beta, 'Beta workspace'),
   ])
   const snapshots = vi.fn(response)
+  const parallelSnapshots = vi.fn(parallelResponse)
   const call = vi.fn((method: { name: string }, params: unknown) => {
     if (method.name === getReviewAvailability.name) return Promise.resolve({ configured: false })
     if (method.name === getDraftCodingStatus.name) {
       expect(params).toEqual({ projectId: alpha })
       return snapshots()
+    }
+    if (method.name === getParallelDraftCodingStatus.name) {
+      expect(params).toEqual({ projectId: alpha })
+      return parallelSnapshots()
     }
     throw new Error('Unexpected test RPC')
   })
@@ -90,6 +100,7 @@ export function setup(
     ...h,
     ...view,
     snapshots,
+    parallelSnapshots,
     call,
     client,
     broker,
