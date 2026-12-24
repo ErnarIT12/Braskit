@@ -126,6 +126,7 @@ export function setup(
     parallelSnapshots,
     overviewSnapshots,
     chosen,
+    markers,
     call,
     client,
     broker,

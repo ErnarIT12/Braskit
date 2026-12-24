@@ -26,6 +26,8 @@ import { useConnection, useSession, useWorkbenchProject } from '../../providers.
 import { ReviewHandoffContext } from '../../review-handoff/scope.ts'
 import { now, readGate, remaining, visible, type Clock } from './runs-read-gate.ts'
 import type { RunsViewMode } from './RunsStatusView.tsx'
+import { RunsWorkspaceSwitch } from './RunsWorkspaceSwitch.tsx'
+import { ProjectCodingStatus } from './ProjectCodingStatus.tsx'
 
 const PAGE_SIZE = CODING_PROJECT_OVERVIEW_LIMIT
 const labels = 'panel.runs.overview' as const
@@ -52,50 +54,6 @@ function registeredRows(rows: CollectionState<Project>) {
     const row = rows.byId[id]
     return row?.id === id ? [row] : []
   })
-}
-
-function ProjectCodingStatus({ row }: { row: CodingProjectOverviewRow | undefined }) {
-  const { t } = useTranslation()
-  if (!row || row.kind !== 'reported') {
-    return (
-      <p className="text-sm text-muted">
-        {t(row ? `${labels}.rowUnavailable` : `${labels}.unchecked`)}
-      </p>
-    )
-  }
-  const single = row.single
-  const parallel = row.parallel
-  const singleText =
-    single.kind === 'active'
-      ? t(`panel.runs.status.${single.phase}`)
-      : single.kind === 'none'
-        ? t(`${labels}.none`)
-        : t(`panel.runs.status.${single.kind}`)
-  return (
-    <dl className="grid min-w-0 gap-2 text-sm">
-      <div>
-        <dt className="font-medium">{t(`${labels}.single`)}</dt>
-        <dd className="wrap-anywhere">{singleText}</dd>
-      </div>
-      <div>
-        <dt className="font-medium">{t(`${labels}.parallel`)}</dt>
-        <dd className="wrap-anywhere">
-          {parallel.kind === 'active' ? (
-            <ul className="grid gap-1">
-              {parallel.workers.map((phase, index) => (
-                <li key={index === 0 ? 'a' : 'b'}>
-                  {t(index === 0 ? 'panel.runs.parallel.workerA' : 'panel.runs.parallel.workerB')}:{' '}
-                  {t(`panel.runs.parallel.phase.${phase}`)}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            t(parallel.kind === 'none' ? `${labels}.nonePair` : 'panel.runs.status.unavailable')
-          )}
-        </dd>
-      </div>
-    </dl>
-  )
 }
 
 // Solo and parallel share one server admission boundary. Even a structurally valid response
@@ -125,6 +83,9 @@ export function CodingProjectOverview({
   const context = useContext(ReviewHandoffContext)
   const handoff = context?.matches(projectId, client) ? context : null
   const route = useContext(ProjectSwitchContext)
+  const cancelFrom = route?.cancelFrom
+  const navPage = useRef(true),
+    navWindow = useRef(true)
   const store = client.collection(projectsTopic)
   const rows = useStore(store)
   const gate = readGate(client)
@@ -169,9 +130,11 @@ export function CodingProjectOverview({
   const clear = useCallback(() => {
     setEpoch(++liveEpoch.current)
     reset(null)
-  }, [reset])
+    if (root.current) cancelFrom?.(root.current)
+  }, [reset, cancelFrom])
 
   useLayoutEffect(() => {
+    const mountedRoot = root.current
     clear()
     function resetPage() {
       clear()
@@ -185,11 +148,27 @@ export function CodingProjectOverview({
     })
     const offDock = api.windowLocation?.onChange(clear)
     const offVisibility = api.panelVisibility?.onChange(clear)
+    const blur = () => {
+      navWindow.current = false
+      clear()
+    }
+    const focus = () => {
+      navWindow.current = true
+      clear()
+    }
+    const pageHide = () => {
+      navPage.current = false
+      clear()
+    }
+    const pageShow = () => {
+      navPage.current = true
+      clear()
+    }
     window.document.addEventListener('visibilitychange', clear)
-    window.addEventListener('blur', clear)
-    window.addEventListener('focus', clear)
-    window.addEventListener('pagehide', clear)
-    window.addEventListener('pageshow', clear)
+    window.addEventListener('blur', blur)
+    window.addEventListener('focus', focus)
+    window.addEventListener('pagehide', pageHide)
+    window.addEventListener('pageshow', pageShow)
     return () => {
       liveEpoch.current++
       offRows()
@@ -198,13 +177,24 @@ export function CodingProjectOverview({
       offDock?.()
       offVisibility?.()
       window.document.removeEventListener('visibilitychange', clear)
-      window.removeEventListener('blur', clear)
-      window.removeEventListener('focus', clear)
-      window.removeEventListener('pagehide', clear)
-      window.removeEventListener('pageshow', clear)
+      window.removeEventListener('blur', blur)
+      window.removeEventListener('focus', focus)
+      window.removeEventListener('pagehide', pageHide)
+      window.removeEventListener('pageshow', pageShow)
       retire()
+      if (mountedRoot) cancelFrom?.(mountedRoot)
     }
-  }, [store, client, projectId, handoff, api.windowLocation, api.panelVisibility, clear, retire])
+  }, [
+    store,
+    client,
+    projectId,
+    handoff,
+    api.windowLocation,
+    api.panelVisibility,
+    clear,
+    retire,
+    cancelFrom,
+  ])
 
   function scopePermits(request: Request) {
     const current = client.connection.getState()
@@ -254,6 +244,57 @@ export function CodingProjectOverview({
       ids: shown.map((project) => project.id),
     }
     return scopePermits(request) ? request : null
+  }
+  function openWorkspace(project: Project, source: HTMLButtonElement) {
+    const location = api.windowLocation
+    if (
+      !route ||
+      !route.available ||
+      route.client !== client ||
+      route.value !== (projectId ?? '') ||
+      !location ||
+      project.id === projectId ||
+      source.disabled ||
+      !shown.includes(project)
+    )
+      return
+    try {
+      const request = capture(source, source)
+      const row = source.closest('[data-runs-project-id]')
+      if (!request || !row || !request.projects.includes(project)) return
+      const exact = () =>
+        navPage.current &&
+        navWindow.current &&
+        root.current === request.root &&
+        source.isConnected &&
+        row.isConnected &&
+        source.ownerDocument === window.document &&
+        row.ownerDocument === window.document &&
+        request.root.contains(row) &&
+        row.contains(source) &&
+        source.closest('[data-runs-project-id]') === row &&
+        row.getAttribute('data-runs-project-id') === project.id &&
+        liveEpoch.current === request.epoch &&
+        livePage.current === request.page
+      const permits = () => {
+        try {
+          return (
+            exact() &&
+            scopePermits(request) &&
+            visible(source) &&
+            registration(store.getState(), project.id) === project &&
+            route.permitsScope() &&
+            exact()
+          )
+        } catch {
+          return false
+        }
+      }
+      if (!permits() || source.disabled || !exact()) return
+      route.requestRow(project, source, location, permits)
+    } catch {
+      /* Unavailable scope. Never select by another route. */
+    }
   }
   function changePage(offset: -1 | 1, source: HTMLButtonElement) {
     if (!capture(source, offset < 0 ? previous.current : next.current)) return
@@ -345,6 +386,9 @@ export function CodingProjectOverview({
     <section ref={root} aria-label={t(`${labels}.title`)} className="grid min-w-0 gap-3">
       <h3 className="font-semibold">{t(`${labels}.title`)}</h3>
       <p className="text-sm text-muted">{t(`${labels}.disclosure`)}</p>
+      {shown.length > 0 && route?.client === client && route.value === (projectId ?? '') && (
+        <p className="text-sm text-muted">{t(`${labels}.switchDisclosure`)}</p>
+      )}
       <p role="status" aria-label={t(`${labels}.statusLabel`)} className="text-sm wrap-anywhere">
         {t(`${labels}.status.${status}`)}
       </p>
@@ -361,6 +405,7 @@ export function CodingProjectOverview({
             {shown.map((project, index) => (
               <li
                 key={project.id}
+                data-runs-project-id={project.id}
                 className="grid min-w-0 gap-1 rounded-(--bk-radius) border border-border p-2"
               >
                 <h4 className="font-semibold wrap-anywhere" dir="auto">
@@ -369,6 +414,16 @@ export function CodingProjectOverview({
                 <ProjectCodingStatus
                   row={displayed?.kind === 'ready' ? displayed.rows[index] : undefined}
                 />
+                {route?.client === client && route.value === (projectId ?? '') && (
+                  <RunsWorkspaceSwitch
+                    key={`switch:${epoch}:${project.id}`}
+                    current={project.id === projectId}
+                    enabled={permitted && route.available && navPage.current && navWindow.current}
+                    number={page * PAGE_SIZE + index + 1}
+                    name={project.name}
+                    open={(source) => openWorkspace(project, source)}
+                  />
+                )}
               </li>
             ))}
           </ol>
