@@ -17,6 +17,7 @@ test('Runs is one real dock placed beside other tools, with explicit snapshot an
   let data: unknown = { kind: 'none' }
   const h = setup(async () => data)
   expect(h.snapshots).not.toHaveBeenCalled()
+  expect(screen.getByRole('combobox', { name: 'Run view' })).toHaveProperty('value', 'single')
   expect(status().textContent).toBe('Run status has not been checked.')
   expect(screen.getByText('Alpha workspace')).toBeTruthy()
   expect(screen.queryByText('Beta workspace')).toBeNull()
@@ -86,6 +87,13 @@ test.each(['project', 'registration', 'connection', 'dock'] as const)(
 
 test('shared workbench and read-only connection do not call the status endpoint', async () => {
   const shared = setup(async () => ({ kind: 'active', phase: 'begin' }), null)
+  const viewMode = screen.getByRole('combobox', { name: 'Run view' })
+  expect(viewMode).toHaveProperty('value', 'overview')
+  expect(screen.getByRole('status', { name: 'Across-project coding status' }).textContent).toBe(
+    'Project status has not been checked.',
+  )
+  expect(shared.overviewSnapshots).not.toHaveBeenCalled()
+  await shared.user.selectOptions(viewMode, 'single')
   expect(refresh()).toHaveProperty('disabled', true)
   expect(shared.snapshots).not.toHaveBeenCalled()
   shared.unmount()

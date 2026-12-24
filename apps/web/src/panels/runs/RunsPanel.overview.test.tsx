@@ -79,7 +79,8 @@ test('manual across-project snapshot shows own real stages, unavailable distinct
 
 test('shared workbench can explicitly check registered rows; missing visibility/read-write authority cannot', async () => {
   const h = fixture(undefined, null)
-  await enter()
+  expect(mode()).toHaveProperty('value', 'overview')
+  expect(h.overviewSnapshots).not.toHaveBeenCalled()
   await click(check())
   expect(h.overviewSnapshots).toHaveBeenCalledOnce()
   h.unmount()

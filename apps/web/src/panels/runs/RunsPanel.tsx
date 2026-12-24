@@ -38,9 +38,10 @@ function Runs({ api }: { api: PanelHostApi }) {
   const button = useRef<HTMLButtonElement>(null)
   const followButton = useRef<HTMLButtonElement>(null)
   const modePicker = useRef<HTMLSelectElement>(null)
-  const [mode, setMode] = useState<RunsViewMode>('single')
-  const liveMode = useRef<RunsViewMode>('single')
   const { handoff, authority, client, projectId } = useHandoffScope(api.windowLocation, root)
+  const initialMode: RunsViewMode = projectId === null ? 'overview' : 'single'
+  const [mode, setMode] = useState<RunsViewMode>(initialMode)
+  const liveMode = useRef<RunsViewMode>(initialMode)
   const connection = useConnection()
   const rows = useStore(client.collection(projectsTopic))
   const gate = readGate(client)
