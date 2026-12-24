@@ -1,5 +1,5 @@
 import type { ClientSession } from '@braskit/client-core'
-import { createI18n } from '@braskit/i18n'
+import { createI18n, resources } from '@braskit/i18n'
 import type { PanelVisibility, PanelWindowLocation } from '@braskit/workbench'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
@@ -15,10 +15,12 @@ import { ReviewHandoffContext } from '../../review-handoff/scope.ts'
 import { fakeProjectsSession, project } from '../projects/fake-session.ts'
 import { localFilePanel } from './LocalFilePanel.tsx'
 import { LOCAL_FILE_MAX_BYTES } from './read-text.ts'
+import { stubDraftUrls } from './download-test-urls.ts'
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 const alpha = '00000000-0000-4000-8000-000000000001'
 const beta = '00000000-0000-4000-8000-000000000002'
@@ -33,19 +35,23 @@ function pick(input: HTMLElement, ...files: File[]) {
   fireEvent.click(input)
   fireEvent.change(input, { target: { files } })
 }
-function setup(initial: string | null = alpha) {
+function setup(initial: string | null = alpha, language: 'en' | 'ru' = 'en') {
   const h = fakeProjectsSession([project(alpha, 'Alpha'), project(beta, 'Beta')])
   const call = vi.fn(async () => ({ configured: false }))
   const client = { ...h.session, rpc: { call } } as unknown as ClientSession
   const markers = createDraftMarkers()
-  const i18n = createI18n('en')
+  const i18n = createI18n(language)
   let outside = false
   let shown = true
   let visibilityProbe: (() => void) | undefined
+  let locationProbe: (() => void) | undefined
   const moves = new Set<(outside: boolean) => void>()
   const visibility = new Set<(visible: boolean) => void>()
   const location: PanelWindowLocation = {
-    isPoppedOut: () => outside,
+    isPoppedOut: () => {
+      locationProbe?.()
+      return outside
+    },
     onChange(callback) {
       moves.add(callback)
       return () => void moves.delete(callback)
@@ -108,6 +114,9 @@ function setup(initial: string | null = alpha) {
     call,
     user: userEvent.setup(),
     forceSameScopeRender: () => forceSameScopeRender(),
+    probeLocation(callback: () => void) {
+      locationProbe = callback
+    },
     probeVisibility(callback: () => void) {
       visibilityProbe = callback
     },
@@ -396,5 +405,394 @@ test.each([1, 3])(
     expect(reader).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'Open selected 1. scope.txt' })).toBeNull()
     expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  },
+)
+
+const createDraft = () => screen.getByRole('button', { name: 'New text draft' })
+const name = () => screen.getByTestId('local-file-name')
+
+test('new blank text draft has truthful empty baseline, dirty edits, and fixed copy download without source reads', async () => {
+  const h = setup()
+  const reader = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer')
+  const blobs: Blob[] = []
+  const { create } = stubDraftUrls()
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:untitled'
+  })
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await waitFor(() => expect(createDraft()).toHaveProperty('disabled', false))
+  await waitFor(() => expect(h.call).toHaveBeenCalledTimes(1))
+  await h.user.click(createDraft())
+  expect(name().textContent).toBe('untitled-1.txt')
+  expect(screen.getByText('New text draft · not a file on disk')).toBeTruthy()
+  expect(draft().value).toBe('')
+  expect(h.markers.current()).toBeNull()
+  await h.user.click(screen.getByRole('button', { name: 'Compare with empty draft' }))
+  expect(screen.getByText('The new draft is empty.')).toBeTruthy()
+  expect(screen.queryByText('No line changes. The original file was not changed.')).toBeNull()
+  fireEvent.change(draft(), { target: { value: 'temporary\n😀' } })
+  expect(h.markers.current()).not.toBeNull()
+  await h.user.click(screen.getByRole('button', { name: 'Compare with empty draft' }))
+  expect(screen.getByTestId('local-file-diff').textContent).toContain('+ temporary')
+  await h.user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[0]!.text()).toBe('temporary\n😀')
+  expect(download).toHaveBeenCalledOnce()
+  expect((download.mock.contexts[0] as HTMLAnchorElement).download).toBe('braskit-draft.txt')
+  await h.user.click(screen.getByRole('button', { name: 'Clear draft text' }))
+  expect(draft().value).toBe('')
+  expect(h.markers.current()).toBeNull()
+  await h.user.click(screen.getByRole('button', { name: 'Close draft' }))
+  expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  expect(reader).not.toHaveBeenCalled()
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('an untitled draft observes the actual workbench dirty guard and cannot survive discard/switch', async () => {
+  const h = setup()
+  await h.user.click(createDraft())
+  const first = draft()
+  first.focus()
+  fireEvent.change(first, { target: { value: 'only Alpha' } })
+  const picker = screen.getByRole('combobox', { name: 'Workbench project' })
+  await h.user.selectOptions(picker, beta)
+  await screen.findByRole('alertdialog')
+  await h.user.click(screen.getByRole('button', { name: 'Stay here' }))
+  expect(draft().value).toBe('only Alpha')
+  await h.user.selectOptions(picker, beta)
+  await h.user.click(await screen.findByRole('button', { name: 'Discard and switch' }))
+  expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  await h.user.selectOptions(screen.getByRole('combobox', { name: 'Workbench project' }), alpha)
+  expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('New is absent in Shared and localized in a real registered project', async () => {
+  const shared = setup(null)
+  expect(screen.queryByRole('button', { name: 'New text draft' })).toBeNull()
+  shared.unmount()
+  const ru = setup(alpha, 'ru')
+  const strings = resources.ru.translation.panel.localFile.untitled
+  await ru.user.click(screen.getByRole('button', { name: strings.create }))
+  expect(screen.getByText(strings.badge)).toBeTruthy()
+  await ru.user.click(screen.getByRole('button', { name: strings.compare }))
+  expect(screen.getByText(strings.empty)).toBeTruthy()
+})
+
+test('simultaneous clicks and a reentrant host callback can publish only one exact new draft', async () => {
+  const h = setup()
+  const old = createDraft()
+  let probed = false
+  h.probeVisibility(() => {
+    if (!probed) {
+      probed = true
+      old.click()
+    }
+  })
+  act(() => {
+    old.click()
+    old.click()
+  })
+  expect(probed).toBe(true)
+  expect(name().textContent).toBe('untitled-1.txt')
+  expect(screen.queryByRole('combobox', { name: 'Open drafts' })).toBeNull()
+  expect(old.isConnected).toBe(false)
+  await h.user.click(createDraft())
+  expect(name().textContent).toBe('untitled-2.txt')
+  expect(
+    screen.getByRole('combobox', { name: 'Open drafts' }).querySelectorAll('option'),
+  ).toHaveLength(2)
+})
+
+test('a retired pending publication rolls back before releasing the shared reservation; fresh creation is possible', async () => {
+  const h = setup()
+  const old = createDraft()
+  act(() => {
+    old.click()
+    h.show(false)
+    h.show(true)
+    old.click()
+  })
+  expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  expect(old.isConnected).toBe(false)
+  await h.user.click(createDraft())
+  expect(draft().value).toBe('')
+  expect(screen.queryByRole('combobox', { name: 'Open drafts' })).toBeNull()
+  expect(h.markers.current()).toBeNull()
+})
+
+test.each(['visibility', 'registration', 'connection', 'route'] as const)(
+  'an old New gesture cannot cross same-turn %s retirement',
+  async (event) => {
+    const h = setup()
+    const old = createDraft()
+    act(() => {
+      if (event === 'visibility') {
+        h.show(false)
+        h.show(true)
+      } else if (event === 'registration') {
+        h.confirm({ remove: [alpha] })
+        h.confirm({ upsert: [project(alpha, 'Alpha')] })
+      } else if (event === 'connection') {
+        const link = h.connection.getState()
+        h.connection.setState({ status: 'connecting', attempt: 1 }, true)
+        h.connection.setState(link, true)
+      } else
+        fireEvent.change(screen.getByRole('combobox', { name: 'Workbench project' }), {
+          target: { value: beta },
+        })
+      old.click()
+    })
+    expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+    expect(old.isConnected).toBe(false)
+    await h.user.click(createDraft())
+    expect(draft().value).toBe('')
+    expect(h.dispatch).not.toHaveBeenCalled()
+  },
+)
+
+test('a native host visibility accessor cannot authorize stale New and a pending new draft cannot steal a different focus', async () => {
+  const h = setup()
+  const old = createDraft()
+  let read = false
+  h.probeVisibility(() => {
+    if (!read) {
+      read = true
+      h.show(false)
+      h.show(true)
+    }
+  })
+  act(() => old.click())
+  expect(read).toBe(true)
+  expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  const next = createDraft(),
+    other = eager()
+  next.focus()
+  act(() => {
+    next.click()
+    other.focus()
+  })
+  expect(draft().value).toBe('')
+  expect(document.activeElement).toBe(other)
+})
+
+test('native picker reservations fence New in empty state and stale cancellation cannot release a new draft publication', async () => {
+  const h = setup()
+  const reader = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer')
+  fireEvent.click(eager())
+  fireEvent.click(createDraft())
+  expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  fireEvent(eager(), new Event('cancel'))
+  const input = browse()
+  fireEvent.click(input)
+  fireEvent.click(createDraft())
+  expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  fireEvent(input, new Event('cancel'))
+  const fresh = createDraft()
+  act(() => {
+    fresh.click()
+    fireEvent(eager(), new Event('cancel'))
+    fresh.click()
+  })
+  expect(draft().value).toBe('')
+  expect(screen.queryByRole('combobox', { name: 'Open drafts' })).toBeNull()
+  expect(reader).not.toHaveBeenCalled()
+})
+
+test('mix empty new drafts with a selected file, avoid name collisions and enforce six entries', async () => {
+  const h = setup()
+  const reader = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer')
+  const source = file('untitled-2.txt', 'original\r\ntext')
+  pick(eager(), source)
+  await waitFor(() => expect(draft().value).toBe('original\ntext'))
+  await h.user.click(createDraft())
+  expect(name().textContent).toBe('untitled-3.txt')
+  expect(reader).toHaveBeenCalledOnce()
+  const switcher = () => screen.getByRole('combobox', { name: 'Open drafts' })
+  await h.user.selectOptions(switcher(), '0')
+  expect(draft().value).toBe('original\ntext')
+  expect(screen.getByRole('button', { name: 'Reset draft' })).toBeTruthy()
+  await h.user.selectOptions(switcher(), '2')
+  for (let i = 0; i < 4; i++) await h.user.click(createDraft())
+  expect(switcher().querySelectorAll('option')).toHaveLength(6)
+  expect(createDraft()).toHaveProperty('disabled', true)
+  await h.user.click(screen.getByRole('button', { name: 'Close draft' }))
+  expect(switcher().querySelectorAll('option')).toHaveLength(5)
+  expect(createDraft()).toHaveProperty('disabled', false)
+  expect(reader).toHaveBeenCalledOnce()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('closing the only new draft leaves selected catalog handles unmodified and a pending reader blocks creation', async () => {
+  const h = setup()
+  pick(browse(), file('later.txt', 'selected not read'))
+  await h.user.click(createDraft())
+  await h.user.click(screen.getByRole('button', { name: 'Close draft' }))
+  expect(open(1, 'later.txt')).toBeTruthy()
+  expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  const pending = pauseReader()
+  await h.user.click(open(1, 'later.txt'))
+  expect(createDraft()).toHaveProperty('disabled', true)
+  fireEvent.click(createDraft())
+  expect(pending.reads).toHaveLength(1)
+  await h.user.click(screen.getByRole('button', { name: 'Clear all files' }))
+  expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  await h.user.click(createDraft())
+  expect(draft().value).toBe('')
+  act(() => pending.reads[0]?.())
+  expect(draft().value).toBe('')
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test('a final registration probe that commits a different real route retires the old New gesture', async () => {
+  const h = setup()
+  const old = createDraft()
+  const selector = screen.getByRole('combobox', { name: 'Workbench project' })
+  const getRows = h.store.getState
+  let visibilityChecked = false,
+    reads = 0,
+    switched = false
+  h.probeVisibility(() => {
+    visibilityChecked = true
+  })
+  const probe = vi.spyOn(h.store, 'getState').mockImplementation(() => {
+    const rows = getRows()
+    if (visibilityChecked && !switched && ++reads === 3) {
+      switched = true
+      fireEvent.change(selector, { target: { value: beta } })
+    }
+    return rows
+  })
+  try {
+    act(() => old.click())
+    expect(switched).toBe(true)
+    expect(selector).toHaveProperty('value', beta)
+    expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+  } finally {
+    probe.mockRestore()
+  }
+  expect(old.isConnected).toBe(false)
+  await h.user.click(createDraft())
+  expect(draft().value).toBe('')
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test.each(['eager', 'catalog'] as const)(
+  '%s read preflight blocks a reentrant New between preparation and reservation, without consuming its ID',
+  async (kind) => {
+    const h = setup()
+    const oldNew = createDraft()
+    const input = eager()
+    const selected = file('selected.txt', 'source')
+    let probed = 0,
+      attempted = false
+    const attempt = () => {
+      if (++probed === (kind === 'eager' ? 4 : 6)) {
+        attempted = true
+        oldNew.click()
+      }
+    }
+    const pending = pauseReader()
+    if (kind === 'eager') {
+      fireEvent.click(input)
+      h.probeLocation(attempt)
+      act(() => fireEvent.change(input, { target: { files: [selected] } }))
+    } else {
+      pick(browse(), selected)
+      h.probeVisibility(attempt)
+      act(() => open(1, 'selected.txt').click())
+    }
+    expect(attempted).toBe(true)
+    expect(pending.reads).toHaveLength(1)
+    expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+    await act(async () => pending.reads[0]?.())
+    expect(name().textContent).toBe('selected.txt')
+    // One imported ID, no duplicate or phantom untitled publication.
+    await h.user.click(createDraft())
+    expect(name().textContent).toBe('untitled-2.txt')
+    expect(
+      screen.getByRole('combobox', { name: 'Open drafts' }).querySelectorAll('option'),
+    ).toHaveLength(2)
+    expect(h.dispatch).not.toHaveBeenCalled()
+  },
+)
+
+test.each(['eager', 'catalog'] as const)(
+  'an accepted New reservation excludes a stale %s native action before commit',
+  (kind) => {
+    const h = setup()
+    const reader = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer')
+    const selected = file('selected.txt', 'must not be read')
+    if (kind === 'catalog') pick(browse(), selected)
+    const oldNew = createDraft(),
+      oldEager = eager()
+    const oldRow = kind === 'catalog' ? open(1, 'selected.txt') : null
+    act(() => {
+      oldNew.click()
+      if (oldRow) oldRow.click()
+      else {
+        fireEvent.click(oldEager)
+        fireEvent.change(oldEager, { target: { files: [selected] } })
+      }
+    })
+    expect(name().textContent).toBe('untitled-1.txt')
+    expect(draft().value).toBe('')
+    expect(reader).not.toHaveBeenCalled()
+  },
+)
+
+test('catalog picker host probe that already grants New cannot overwrite its token with a stale chooser', () => {
+  const h = setup()
+  const oldNew = createDraft(),
+    input = browse()
+  let attempted = false
+  h.probeLocation(() => {
+    if (!attempted) {
+      attempted = true
+      oldNew.click()
+    }
+  })
+  act(() => {
+    fireEvent.click(input)
+    fireEvent.change(input, { target: { files: [file('ignored.txt', 'not granted')] } })
+  })
+  expect(attempted).toBe(true)
+  expect(name().textContent).toBe('untitled-1.txt')
+  expect(screen.queryByRole('button', { name: 'Open selected 1. ignored.txt' })).toBeNull()
+})
+
+test.each(['disabled', 'hidden'] as const)(
+  'the final route probe that makes the old New button %s cannot publish a draft',
+  async (kind) => {
+    const h = setup()
+    const source = createDraft() as HTMLButtonElement
+    const getRows = h.store.getState
+    let visibilityChecked = false,
+      reads = 0,
+      changed = false
+    h.probeVisibility(() => {
+      visibilityChecked = true
+    })
+    const probe = vi.spyOn(h.store, 'getState').mockImplementation(() => {
+      const rows = getRows()
+      if (visibilityChecked && !changed && ++reads === 4) {
+        changed = true
+        if (kind === 'disabled') source.disabled = true
+        else source.hidden = true
+      }
+      return rows
+    })
+    try {
+      act(() => source.click())
+      expect(changed).toBe(true)
+      expect(screen.queryByRole('textbox', { name: 'Local draft' })).toBeNull()
+    } finally {
+      probe.mockRestore()
+      source.disabled = false
+      source.hidden = false
+    }
+    await h.user.click(createDraft())
+    expect(name().textContent).toBe('untitled-1.txt')
   },
 )

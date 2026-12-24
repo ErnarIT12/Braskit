@@ -1,14 +1,6 @@
 import { definePanel, type PanelHostApi } from '@braskit/workbench'
 import { FileTextIcon } from 'lucide-react'
-import {
-  useCallback,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-} from 'react'
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useConnection, useSession, useWorkbenchProject } from '../../providers.tsx'
@@ -18,12 +10,21 @@ import {
 } from '../agent/compare-review.ts'
 import { requestDraftDownload } from './download-draft.ts'
 import type { LocalFileBatch } from './read-text.ts'
-import { beginLocalFileImport } from './local-file-import.ts'
+import {
+  beginLocalFileImport,
+  prepareLocalImport,
+  releaseImportPreflight,
+  releaseImportPublication,
+  reserveCatalogPicker,
+  type ImportPublication,
+} from './local-file-import.ts'
 import { useSelectedFileCatalog } from './useSelectedFileCatalog.tsx'
 import { draftOpenBudget } from './selected-file-catalog.ts'
 import { useReviewHandoffPreview } from '../../review-handoff/preview.tsx'
 import { LocalDraftEditor } from './LocalDraftEditor.tsx'
 import { LocalFileActions, OpenFileSelector } from './LocalFileActions.tsx'
+import { LocalFilePicker } from './LocalFilePicker.tsx'
+import { useNewTextDraft } from './useNewTextDraft.tsx'
 import { DraftDiff } from './DraftDiff.tsx'
 import { mergeDisplayedEdit } from './displayed-edit.ts'
 import { useOpenDraftSearch } from './OpenDraftSearch.tsx'
@@ -42,6 +43,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
   const [state, setState] = useState<State | null>(null)
   const root = useRef<HTMLElement>(null)
   const active = useRef<LocalFileBatch | null>(null)
+  const publication = useRef<ImportPublication | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const draftRef = useRef<HTMLTextAreaElement>(null)
   const afterEditorCommit = useRef<(() => void) | null>(null)
@@ -67,7 +69,8 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     location,
     draftRef,
     source: !loading ? file : null,
-    sourceLive: () => file !== null && downloadable.current === file && !active.current,
+    sourceLive: () =>
+      file !== null && downloadable.current === file && !active.current && !picker.current,
   })
   const exactDraft = (expected: LocalFile) =>
     downloadable.current === expected && !loading && !active.current && !picker.current
@@ -124,10 +127,32 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
       retireHandoff()
     },
   })
+  function retireSource() {
+    invalidateSearchResults()
+    retireCoding()
+    retireReplacement()
+    retireHandoff()
+  }
+  const newDraft = useNewTextDraft({
+    owner,
+    view,
+    file,
+    root,
+    draftRef,
+    picker,
+    active,
+    downloadable,
+    nextFileId,
+    setState,
+    location,
+    visibility: api.panelVisibility,
+    retireSource,
+  })
   const { release: releasePendingEdit, hold: holdDraft } = useDraftGuard(state, view?.files)
   const cancel = useCallback(() => {
     const read = active.current
     active.current = null
+    publication.current = null
     read?.cancel()
   }, [])
   const finishCatalogPicker = useCallback((token: object) => {
@@ -135,25 +160,18 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     picker.current = null
     return true
   }, [])
-  function canUseCatalog() {
+  const exactCatalog = (token: object | null) =>
+    !loading &&
+    !active.current &&
+    picker.current === token &&
+    (file ? downloadable.current === file : downloadable.current === null)
+  function canUseCatalog(token: object | null = null) {
     return (
-      !loading &&
-      !active.current &&
-      !picker.current &&
-      (file ? downloadable.current === file : downloadable.current === null) &&
+      exactCatalog(token) &&
       location?.isPoppedOut() === false &&
-      connection === session.connection.getState()
+      connection === session.connection.getState() &&
+      exactCatalog(token)
     )
-  }
-  function beginCatalogPicker() {
-    if (!canUseCatalog()) return null
-    retireCoding()
-    retireReplacement()
-    retireHandoff()
-    if (!canUseCatalog()) return null
-    const token = {}
-    picker.current = token
-    return token
   }
   const catalog = useSelectedFileCatalog({
     owner,
@@ -164,12 +182,18 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     blocked: loading,
     budget: draftOpenBudget(view?.files),
     canUse: canUseCatalog,
-    beginPicker: beginCatalogPicker,
+    beginPicker: () =>
+      reserveCatalogPicker(picker, exactCatalog, canUseCatalog, () => {
+        retireCoding()
+        retireReplacement()
+        retireHandoff()
+      }),
     finishPicker: finishCatalogPicker,
     open: openCatalogFile,
   })
   const clearCatalog = catalog.clear
   const clear = useCallback(() => {
+    newDraft.retire()
     downloadable.current = null
     picker.current = null
     clearCatalog()
@@ -189,6 +213,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     retireReplacement,
     retireHandoff,
     releasePendingEdit,
+    newDraft.retire,
   ])
   useLayoutEffect(() => {
     clear()
@@ -208,18 +233,11 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     return dispose
   }, [location, clear])
   useLayoutEffect(() => {
-    const input = inputRef.current
-    if (!input) return
-    const resetPicker = () => {
-      if (picker.current === owner) picker.current = null
-    }
-    input.addEventListener('cancel', resetPicker)
-    return () => input.removeEventListener('cancel', resetPicker)
-  }, [available, owner])
-  useLayoutEffect(() => {
+    releaseImportPublication(publication, active, state)
     downloadable.current = loading ? null : file
     selectSearchHit()
     afterEditorCommit.current?.()
+    newDraft.afterCommit()
     return () => {
       downloadable.current = null
     }
@@ -231,57 +249,31 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     if (target !== null && target === fileId) draftRef.current?.focus()
   }, [fileId, owner])
   function prepareRead(guard: () => boolean) {
-    invalidateSearchResults()
-    retireCoding()
-    retireReplacement()
-    retireHandoff()
-    if (!guard()) return false
-    cancel()
-    downloadable.current = null
-    return true
+    return prepareLocalImport(retireSource, guard, cancel, downloadable)
   }
   function openCatalogFile(selected: File, permits: () => boolean) {
-    if (!canUseCatalog() || !permits()) return null
-    return beginLocalFileImport({
-      chosen: [selected],
-      owner,
-      previous: view,
-      active,
-      nextFileId,
-      setState,
-      permits,
-      prepare: () => prepareRead(() => canUseCatalog() && permits()),
-    })
-  }
-  function choose(event: ChangeEvent<HTMLInputElement>) {
-    const input = event.currentTarget
-    const chosen = input.files
-    const requested = picker.current
-    if (requested === owner) picker.current = null
-    const permits = () =>
-      input === inputRef.current &&
-      input.ownerDocument.defaultView === window &&
-      location?.isPoppedOut() === false &&
-      connection === session.connection.getState()
-    const draftLive = () =>
-      (file === null || loading || downloadable.current === file) && picker.current === null
-    if (!chosen?.length || requested !== owner || !permits() || !draftLive()) {
-      input.value = ''
-      return
+    if (!exactCatalog(null)) return null
+    const token = {},
+      preflight = { picker, token }
+    picker.current = token
+    try {
+      const ready = () => canUseCatalog(token) && permits() && exactCatalog(token)
+      if (!ready()) return null
+      return beginLocalFileImport({
+        chosen: [selected],
+        owner,
+        previous: view,
+        active,
+        nextFileId,
+        setState,
+        permits,
+        preflight,
+        publication,
+        prepare: () => prepareRead(ready),
+      })
+    } finally {
+      releaseImportPreflight(preflight)
     }
-    beginLocalFileImport({
-      chosen,
-      owner,
-      previous: view,
-      active,
-      nextFileId,
-      setState,
-      permits,
-      prepare: () => prepareRead(() => permits() && draftLive()),
-      resetInput: () => {
-        input.value = ''
-      },
-    })
   }
   function commitDraft(
     expected: LocalFile,
@@ -336,8 +328,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     if (
       !view ||
       !file ||
-      downloadable.current !== file ||
-      active.current ||
+      !exactDraft(file) ||
       !button.isConnected ||
       button.ownerDocument.defaultView !== window ||
       !location ||
@@ -349,15 +340,16 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
     else if (view.status === 'downloadFailed') setState({ ...view, status: 'idle' })
   }
   function closeFile(): void {
-    if (!view || !file || loading || downloadable.current !== file) return
-    invalidateSearchResults()
-    retireCoding()
-    retireReplacement()
-    retireHandoff()
+    if (!view || !file || !exactDraft(file)) return
+    retireSource()
+    if (!exactDraft(file)) return
     downloadable.current = null
     const files = view.files.filter((_, i) => i !== view.index)
     if (!files.length) {
-      clear()
+      if (file.untitled) {
+        clearSearch()
+        setState(null)
+      } else clear()
       inputRef.current?.focus()
       return
     }
@@ -383,27 +375,30 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
           <p id={infoId} className="text-muted">
             {t('panel.localFile.disclosure')}
           </p>
-          <div className="flex min-w-0 flex-col gap-1">
-            <label htmlFor={inputId}>{t('panel.localFile.choose')}</label>
-            <input
-              ref={inputRef}
-              id={inputId}
-              type="file"
-              multiple
-              onClick={(event) => {
-                if (picker.current && picker.current !== owner) {
-                  event.preventDefault()
-                  return
-                }
-                retireCoding()
-                retireReplacement()
-                picker.current = owner
-              }}
-              aria-describedby={infoId}
-              className="min-w-0 max-w-full"
-              onChange={choose}
-            />
-          </div>
+          <LocalFilePicker
+            inputId={inputId}
+            infoId={infoId}
+            inputRef={inputRef}
+            owner={owner}
+            picker={picker}
+            active={active}
+            publication={publication}
+            downloadable={downloadable}
+            nextFileId={nextFileId}
+            session={session}
+            connection={connection}
+            location={location}
+            view={view}
+            file={file}
+            loading={loading}
+            setState={setState}
+            prepareRead={prepareRead}
+            retire={() => {
+              retireCoding()
+              retireReplacement()
+            }}
+          />
+          {newDraft.content}
           {catalog.content}
           {loading && <p role="status">{t('panel.localFile.loading')}</p>}
           {view && view.status !== 'idle' && view.status !== 'loading' && (
@@ -419,11 +414,9 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                   files={view.files}
                   file={file}
                   choose={(next) => {
-                    if (downloadable.current === file && view.files[next] && view.index !== next) {
-                      invalidateSearchResults()
-                      retireCoding()
-                      retireReplacement()
-                      retireHandoff()
+                    if (exactDraft(file) && view.files[next] && view.index !== next) {
+                      retireSource()
+                      if (!exactDraft(file)) return
                       downloadable.current = null
                       setState({ ...view, index: next, diff: null, status: 'idle' })
                     }
@@ -434,6 +427,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
               <p data-testid="local-file-name" dir="auto">
                 {file.name}
               </p>
+              {file.untitled && <p className="text-muted">{t('panel.localFile.untitled.badge')}</p>}
               <LocalDraftEditor
                 key={file.id}
                 file={file}
@@ -466,7 +460,7 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
                 </>
               }
               compare={() => {
-                if (!file || downloadable.current !== file) return
+                if (!file || !exactDraft(file)) return
                 setState({ ...view, diff: diffText(file.original, file.draft), status: 'idle' })
               }}
               download={download}
@@ -482,7 +476,11 @@ function LocalFilePanel({ api }: { api: PanelHostApi }) {
           {replacement.feedback}
           {coding.content}
           {view?.diff && file && (
-            <DraftDiff lines={view.diff} rawChanged={file.original !== file.draft} />
+            <DraftDiff
+              lines={view.diff}
+              rawChanged={file.original !== file.draft}
+              untitled={file.untitled === true}
+            />
           )}
         </>
       ) : (

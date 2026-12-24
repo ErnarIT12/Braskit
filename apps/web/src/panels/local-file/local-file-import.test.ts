@@ -1,5 +1,11 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { beginLocalFileImport, type LocalImport } from './local-file-import.ts'
+import {
+  beginLocalFileImport,
+  releaseImportPublication,
+  reserveCatalogPicker,
+  type ImportPublication,
+  type LocalImport,
+} from './local-file-import.ts'
 import type { State } from './local-draft-state.ts'
 import type { LocalFileBatch } from './read-text.ts'
 
@@ -32,30 +38,41 @@ function readers() {
   return pending
 }
 
-function harness() {
+function harness(deferPublication = false) {
   const active = { current: null as LocalFileBatch | null }
   const nextFileId = { current: 0 }
   const owner = {}
+  const picker = { current: null as object | null }
+  const publication = { current: null as ImportPublication | null }
   let state: State | null = null
   function clear() {
     const previous = active.current
     active.current = null
+    picker.current = null
+    publication.current = null
     previous?.cancel()
     state = null
   }
   function start(chosen: File[], permits = () => true) {
+    if (picker.current) return null
+    const token = {}
+    picker.current = token
     return beginLocalFileImport({
       chosen,
       owner,
       previous: state,
       active,
       nextFileId,
+      preflight: { picker, token },
+      publication,
       setState(next) {
         state = typeof next === 'function' ? next(state) : next
+        if (!deferPublication) releaseImportPublication(publication, active, state)
       },
       prepare() {
         const previous = active.current
         active.current = null
+        publication.current = null
         previous?.cancel()
         return true
       },
@@ -64,6 +81,11 @@ function harness() {
   }
   return {
     active,
+    picker,
+    publication,
+    commit(next: State | null = state) {
+      releaseImportPublication(publication, active, next)
+    },
     start,
     clear,
     get state() {
@@ -191,4 +213,53 @@ test('publication cannot overwrite state which no longer equals its own pending 
   await task!.result
   expect(h.state).toBe(newer)
   expect(h.active.current).toBeNull()
+})
+
+test('the exact preflight survives host callbacks until an active read, and foreign picker ownership is never released', () => {
+  const pending = readers()
+  const h = harness()
+  const foreign = {}
+  let permits = 0
+  const start = h.start([file('selected.txt', 'private')], () => {
+    if (++permits === 2) h.picker.current = foreign
+    return true
+  })
+  expect(start).toBeNull()
+  expect(pending).toHaveLength(0)
+  expect(h.picker.current).toBe(foreign)
+  expect(h.active.current).toBeNull()
+  expect(h.state).toBeNull()
+  const picker = { current: null as object | null }
+  expect(
+    reserveCatalogPicker(
+      picker,
+      (token) => picker.current === token,
+      () => {
+        picker.current = foreign
+        return true
+      },
+      () => {},
+    ),
+  ).toBeNull()
+  expect(picker.current).toBe(foreign)
+})
+
+test('read completion reserves the exact accepted publication until an actual terminal commit', async () => {
+  const pending = readers()
+  const h = harness(true)
+  const task = h.start([file('selected.txt', 'read')])
+  const loading = h.state
+  const read = h.active.current
+  expect(read).not.toBeNull()
+  expect(h.picker.current).toBeNull()
+  pending[0]!.complete('read')
+  await task!.result
+  expect(h.state?.status).toBe('idle')
+  expect(h.active.current).toBe(read)
+  expect(h.publication.current?.next).toBe(h.state)
+  h.commit(loading)
+  expect(h.active.current).toBe(read)
+  h.commit()
+  expect(h.active.current).toBeNull()
+  expect(h.publication.current).toBeNull()
 })
