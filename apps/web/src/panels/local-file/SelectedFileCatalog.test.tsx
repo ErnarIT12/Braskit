@@ -578,7 +578,7 @@ test('a native host visibility accessor cannot authorize stale New and a pending
 })
 
 test('native picker reservations fence New in empty state and stale cancellation cannot release a new draft publication', async () => {
-  const h = setup()
+  setup()
   const reader = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer')
   fireEvent.click(eager())
   fireEvent.click(createDraft())
@@ -721,7 +721,7 @@ test.each(['eager', 'catalog'] as const)(
 test.each(['eager', 'catalog'] as const)(
   'an accepted New reservation excludes a stale %s native action before commit',
   (kind) => {
-    const h = setup()
+    setup()
     const reader = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer')
     const selected = file('selected.txt', 'must not be read')
     if (kind === 'catalog') pick(browse(), selected)
