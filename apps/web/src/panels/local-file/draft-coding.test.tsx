@@ -1,148 +1,42 @@
-import type { ClientSession } from '@braskit/client-core'
 import {
   advanceDraftCoding,
   cancelDraftCoding,
   getDraftCodingAvailability,
-  getReviewAvailability,
+  getDraftCodingUsageSupport,
   startDraftCoding,
 } from '@braskit/contracts'
-import { createI18n } from '@braskit/i18n'
-import type { PanelWindowLocation } from '@braskit/workbench'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { userEvent } from '@testing-library/user-event'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { DraftMarkersContext } from '../../project-switch/context.ts'
-import { createDraftMarkers } from '../../project-switch/drafts.ts'
-import { AppProviders, WorkbenchProjectContext } from '../../providers.tsx'
-import { createReviewHandoff, projectChoice } from '../../review-handoff/model.ts'
-import { ReviewHandoffContext } from '../../review-handoff/scope.ts'
-import { fakeProjectsSession, project } from '../projects/fake-session.ts'
+import { projectChoice } from '../../review-handoff/model.ts'
+import { project } from '../projects/fake-session.ts'
 import { stubDraftUrls } from './download-test-urls.ts'
-import { localFilePanel } from './LocalFilePanel.tsx'
-
-const alpha = '00000000-0000-4000-8000-000000000001'
-const beta = '00000000-0000-4000-8000-000000000002'
-const raw = 'prefix\r\nselected\nuntouched\r'
-const normalized = 'prefix\nselected\nuntouched\n'
-const changed = 'prefix\r\nupdated <b>\nuntouched\r'
-const displayedChanged = 'prefix\nupdated <b>\nuntouched\n'
-const task = 'Replace selected text safely.'
+import {
+  alpha,
+  beta,
+  raw,
+  normalized,
+  changed,
+  displayedChanged,
+  task,
+  draft,
+  openCoding,
+  run,
+  advance,
+  apply,
+  consent,
+  choose,
+  cancel,
+  instruction,
+  setup,
+  names,
+  tokens,
+} from './draft-coding-test-fixture.tsx'
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
-
-const draft = () => screen.getByRole('textbox', { name: 'Local draft' }) as HTMLTextAreaElement
-const openCoding = () => screen.getByRole('button', { name: 'Draft Coding (API)' })
-const run = () => screen.getByRole('button', { name: 'Run task' })
-const advance = () => screen.queryByRole('button', { name: 'Continue to proposal' })
-const apply = () => screen.queryByRole('button', { name: 'Apply coding proposal to local draft' })
-const consent = () =>
-  screen.getByRole('checkbox', { name: 'I approve both API requests and this exact selection.' })
-const choose = () => screen.getByLabelText('Choose local text files')
-const cancel = () => screen.getByRole('button', { name: 'Cancel coding run' })
-const instruction = () => screen.getByRole('textbox', { name: 'Coding instruction' })
-
-function setup(
-  options: {
-    configured?: boolean
-    start?: (runId: string) => Promise<unknown>
-    proposal?: (runId: string) => Promise<unknown>
-  } = {},
-) {
-  const fixture = fakeProjectsSession([project(alpha, 'Alpha'), project(beta, 'Beta')])
-  const marks: Array<{ name: string; params: unknown }> = []
-  const call = vi.fn(async (method: { name: string }, params: unknown) => {
-    if (method.name === getReviewAvailability.name) return { configured: false }
-    marks.push({ name: method.name, params })
-    if (method.name === getDraftCodingAvailability.name)
-      return { configured: options.configured ?? true }
-    const { runId } = params as { runId: string }
-    if (method.name === startDraftCoding.name)
-      return options.start ? options.start(runId) : { kind: 'read_requested', runId }
-    if (method.name === advanceDraftCoding.name)
-      return options.proposal
-        ? options.proposal(runId)
-        : {
-            kind: 'proposal',
-            runId,
-            oldText: 'selected',
-            newText: 'updated <b>',
-          }
-    if (method.name === cancelDraftCoding.name) return { cancelled: true }
-    throw Error('Unexpected test RPC')
-  })
-  const client = { ...fixture.session, rpc: { call } } as unknown as ClientSession
-  const broker = createReviewHandoff(alpha, client)
-  const markers = createDraftMarkers()
-  const i18n = createI18n('en')
-  const listeners = new Set<(outside: boolean) => void>()
-  let outside = false
-  const location: PanelWindowLocation = {
-    isPoppedOut: () => outside,
-    onChange(listener) {
-      listeners.add(listener)
-      return () => void listeners.delete(listener)
-    },
-  }
-  function move(next: boolean) {
-    outside = next
-    for (const listener of listeners) listener(next)
-  }
-  const Panel = localFilePanel.component
-  function tree(project: string, mount = 0) {
-    return (
-      <AppProviders i18n={i18n} session={client}>
-        <WorkbenchProjectContext value={project}>
-          <DraftMarkersContext value={markers}>
-            <ReviewHandoffContext value={broker}>
-              <Panel
-                key={mount}
-                params={{}}
-                panelId="local-file"
-                api={{ setTitle() {}, close() {}, updateParams() {}, windowLocation: location }}
-              />
-            </ReviewHandoffContext>
-          </DraftMarkersContext>
-        </WorkbenchProjectContext>
-      </AppProviders>
-    )
-  }
-  const view = render(tree(alpha))
-  const user = userEvent.setup()
-  async function open() {
-    await user.upload(choose(), new File([raw], 'fixture.txt'))
-    await screen.findByTestId('local-file-name')
-    const element = draft()
-    element.focus()
-    element.setSelectionRange(7, 15)
-    fireEvent.select(element)
-    await user.click(openCoding())
-  }
-  async function ready() {
-    await open()
-    await screen.findByRole('button', { name: 'Run task' })
-    await user.type(instruction(), task)
-    await user.click(consent())
-  }
-  return {
-    ...fixture,
-    ...view,
-    client,
-    broker,
-    markers,
-    call,
-    marks,
-    user,
-    open,
-    ready,
-    move,
-    tree,
-  }
-}
-const names = (h: ReturnType<typeof setup>) => h.marks.map((m) => m.name)
 
 test('explicitly approves two requests, then applies an isolated literal proposal and exact Undo locally', async () => {
   const h = setup()
@@ -159,8 +53,9 @@ test('explicitly approves two requests, then applies an isolated literal proposa
   expect(screen.getByRole('region', { name: 'Exact approved draft selection' }).textContent).toBe(
     'selected',
   )
-  expect(names(h)).toEqual([getDraftCodingAvailability.name])
+  expect(names(h)).toEqual([getDraftCodingAvailability.name, getDraftCodingUsageSupport.name])
   expect(run()).toHaveProperty('disabled', true)
+  expect(screen.queryByRole('region', { name: 'Measured API tokens' })).toBeNull()
   await h.user.type(instruction(), task)
   expect(run()).toHaveProperty('disabled', true)
   await h.user.click(consent())
@@ -168,8 +63,12 @@ test('explicitly approves two requests, then applies an isolated literal proposa
   expect(h.broker.replacement.offer(alpha, h.client, 'manual reply', () => true)).toBeNull()
   await h.user.click(run())
   await waitFor(() => expect(advance()).toBeTruthy())
-  expect(names(h)).toEqual([getDraftCodingAvailability.name, startDraftCoding.name])
-  const start = h.marks[1]!.params as { runId: string }
+  expect(names(h)).toEqual([
+    getDraftCodingAvailability.name,
+    getDraftCodingUsageSupport.name,
+    startDraftCoding.name,
+  ])
+  const start = h.marks[2]!.params as { runId: string }
   expect(start).toEqual({
     projectId: alpha,
     runId: expect.any(String),
@@ -177,17 +76,23 @@ test('explicitly approves two requests, then applies an isolated literal proposa
     acknowledged: true,
     instruction: task,
     approvedText: 'selected',
+    reportUsage: true,
   })
   expect(draft().value).toBe(normalized)
+  expect(tokens('Instruction request')).toEqual(['11', '2'])
+  expect(tokens('Proposal request')).toEqual(['Not completed yet', 'Not completed yet'])
+  expect(tokens('Both requests')).toEqual(['Unavailable', 'Unavailable'])
   await h.user.click(advance()!)
   await waitFor(() => expect(apply()).toBeTruthy())
-  expect(h.marks[2]).toEqual({ name: advanceDraftCoding.name, params: { runId: start.runId } })
+  expect(h.marks[3]).toEqual({ name: advanceDraftCoding.name, params: { runId: start.runId } })
   expect(screen.getByRole('region', { name: 'Selected draft text' }).textContent).toBe('selected')
   expect(screen.getByRole('region', { name: 'Proposed replacement text' }).textContent).toBe(
     'updated <b>',
   )
   expect(h.markers.current()).toBeNull()
   expect(draft().value).toBe(normalized)
+  expect(tokens('Proposal request')).toEqual(['19', '4'])
+  expect(tokens('Both requests')).toEqual(['30', '6'])
   act(() => {
     apply()!.click()
     expect(h.markers.current()).not.toBeNull()
@@ -195,8 +100,10 @@ test('explicitly approves two requests, then applies an isolated literal proposa
   expect(draft().value).toBe(displayedChanged)
   expect(h.container.querySelector('b')).toBeNull()
   expect(apply()).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Measured API tokens' })).toBeNull()
   expect(names(h)).toEqual([
     getDraftCodingAvailability.name,
+    getDraftCodingUsageSupport.name,
     startDraftCoding.name,
     advanceDraftCoding.name,
   ])
@@ -223,7 +130,7 @@ test('unconfigured provider never receives a task; editing an instruction revoke
   fireEvent.change(instruction(), { target: { value: 'Different instruction' } })
   expect(consent()).toHaveProperty('checked', false)
   expect(run()).toHaveProperty('disabled', true)
-  expect(names(h)).toEqual([getDraftCodingAvailability.name])
+  expect(names(h)).toEqual([getDraftCodingAvailability.name, getDraftCodingUsageSupport.name])
 })
 
 test('late stage one after local edit is ignored and canceled once on the same link', async () => {
@@ -236,15 +143,23 @@ test('late stage one after local edit is ignored and canceled once on the same l
   })
   await h.ready()
   await h.user.click(run())
-  const { runId } = h.marks[1]!.params as { runId: string }
+  const { runId } = h.marks[2]!.params as { runId: string }
   fireEvent.change(draft(), { target: { value: 'later draft' } })
-  expect(h.marks[2]).toEqual({ name: cancelDraftCoding.name, params: { runId } })
-  await act(async () => finish?.({ kind: 'read_requested', runId }))
+  expect(h.marks[3]).toEqual({ name: cancelDraftCoding.name, params: { runId } })
+  await act(async () =>
+    finish?.({
+      kind: 'read_requested',
+      runId,
+      usage: { kind: 'reported', inputTokens: 987, outputTokens: 1 },
+    }),
+  )
   expect(advance()).toBeNull()
   expect(apply()).toBeNull()
   expect(draft().value).toBe('later draft')
+  expect(screen.queryByRole('region', { name: 'Measured API tokens' })).toBeNull()
   expect(names(h)).toEqual([
     getDraftCodingAvailability.name,
+    getDraftCodingUsageSupport.name,
     startDraftCoding.name,
     cancelDraftCoding.name,
   ])
@@ -317,7 +232,7 @@ test('a different proposal target is never shown or applied and sequences surviv
   expect(apply()).toBeNull()
   expect(draft().value).toBe(normalized)
   expect(h.markers.current()).toBeNull()
-  const first = h.marks[1]!.params as { sequence: number; runId: string }
+  const first = h.marks[2]!.params as { sequence: number; runId: string }
   h.rerender(h.tree(alpha, 1))
   await h.ready()
   await h.user.click(run())
@@ -342,22 +257,30 @@ test('a late second-stage reply cannot create a proposal after explicit Cancel',
   await h.ready()
   await h.user.click(run())
   await waitFor(() => expect(advance()).toBeTruthy())
-  const { runId } = h.marks[1]!.params as { runId: string }
+  const { runId } = h.marks[2]!.params as { runId: string }
   await h.user.click(advance()!)
   expect(names(h)).toEqual([
     getDraftCodingAvailability.name,
+    getDraftCodingUsageSupport.name,
     startDraftCoding.name,
     advanceDraftCoding.name,
   ])
   await h.user.click(cancel())
   await act(async () =>
-    finish?.({ kind: 'proposal', runId, oldText: 'selected', newText: 'updated' }),
+    finish?.({
+      kind: 'proposal',
+      runId,
+      oldText: 'selected',
+      newText: 'updated',
+      usage: { kind: 'reported', inputTokens: 777, outputTokens: 2 },
+    }),
   )
   expect(apply()).toBeNull()
   expect(draft().value).toBe(normalized)
   expect(h.markers.current()).toBeNull()
-  expect(h.marks[3]).toEqual({ name: cancelDraftCoding.name, params: { runId } })
-  expect(h.marks).toHaveLength(4)
+  expect(screen.queryByRole('region', { name: 'Measured API tokens' })).toBeNull()
+  expect(h.marks[4]).toEqual({ name: cancelDraftCoding.name, params: { runId } })
+  expect(h.marks).toHaveLength(5)
 })
 
 test('read-only permission or selection beyond the limit prevents even availability RPC', async () => {
@@ -407,6 +330,7 @@ test('a completed preview is revoked by selection change without another provide
   expect(h.markers.current()).toBeNull()
   expect(names(h)).toEqual([
     getDraftCodingAvailability.name,
+    getDraftCodingUsageSupport.name,
     startDraftCoding.name,
     advanceDraftCoding.name,
   ])
