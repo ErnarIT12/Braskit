@@ -250,6 +250,24 @@
       "disclosure": "This is one bounded coding run, not a multi-agent task queue. It does not report API charges, cancellation upstream, or whether a draft edit was applied. Continue, apply and undo stay in Local file."
     },
     "localFile": {
+      "catalog": {
+        "title": "Selected files",
+        "browse": "Browse selected files",
+        "disclosure": "Choose up to 32 local files. Only their names and sizes are listed; open one explicitly to read it into a draft. These files are not a verified project directory. Nothing is written back or sent to a provider.",
+        "remaining_one": "{{count}} file selected",
+        "remaining_other": "{{count}} files selected",
+        "empty": "No selected files left.",
+        "files": "Selected files to open",
+        "bytes": "{{size}} bytes",
+        "open": "Open selected {{number}}. {{name}}",
+        "close": "Close catalog",
+        "tooLarge": "Too large for a draft",
+        "draftLimit": "Draft limit reached",
+        "limit": "Select at most 32 files. Nothing was added.",
+        "invalid": "The selection could not be listed. Nothing was added.",
+        "unavailable": "The selected file could not be opened here.",
+        "scopeUnavailable": "Browse files in a visible, connected main workbench."
+      },
       "parallel": {
         "open": "Compare two coding proposals",
         "title": "Compare two coding proposals",
