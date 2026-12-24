@@ -5,6 +5,7 @@ import {
   defineMethod,
   defineTopic,
   getProjectReviewTokenUsage,
+  renameReviewSession,
   readStagedWorktreeDiff,
   type RpcClientMessage,
 } from '@braskit/contracts'
@@ -545,3 +546,42 @@ test('a failed non-replaying send never retries or logs transport details', asyn
   expect(h.logger.warn).not.toHaveBeenCalled()
   expect(h.timers()).toBe(0)
 })
+
+test.each(['detach', 'replace'] as const)(
+  'an explicit Review rename never replays across link %s',
+  async (kind) => {
+    const h = setup()
+    const params = {
+      projectId: '00000000-0000-4000-8000-000000000001',
+      sessionId: '00000000-0000-4000-8000-000000000002',
+      expectedTitle: null,
+      expectedTitleRevision: 0,
+      title: 'Name',
+    }
+    await expect(h.client.call(renameReviewSession, params)).rejects.toMatchObject({
+      code: 'unavailable',
+    })
+    h.attach()
+    expect(h.messages).toEqual([])
+    const old = h.client.call(renameReviewSession, params)
+    const first = h.messages[0]!
+    if (kind === 'detach') h.client.detach()
+    h.attach()
+    await expect(old).rejects.toMatchObject({ code: 'unavailable' })
+    expect(h.messages).toEqual([first])
+    expect(h.timers()).toBe(0)
+    const current = h.client.call(renameReviewSession, params)
+    const next = h.messages[1]!
+    expect(next.id).not.toBe(first.id)
+    const value = {
+      projectId: params.projectId,
+      sessionId: params.sessionId,
+      title: params.title,
+      position: 10,
+    }
+    h.receive({ type: 'result', id: first.id, ok: true, value: { ...value, position: 9 } })
+    h.receive({ type: 'result', id: next.id, ok: true, value })
+    await expect(current).resolves.toEqual(value)
+    expect(h.timers()).toBe(0)
+  },
+)
