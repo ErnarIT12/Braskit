@@ -1,4 +1,4 @@
-import type { PanelWindowLocation } from '@braskit/workbench'
+import type { PanelWindowLocation, PanelVisibility } from '@braskit/workbench'
 import { useReviewSendOrigin } from '../../review-send-origin.ts'
 import { useCallback, useContext, useId, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -11,7 +11,11 @@ import {
 
 export function Connections({
   location,
-}: { location?: PanelWindowLocation | undefined } = {}): ReactElement {
+  visibility,
+}: {
+  location?: PanelWindowLocation | undefined
+  visibility?: PanelVisibility | undefined
+} = {}): ReactElement {
   const { t } = useTranslation()
   const review = useReviewConfiguration()
   const { control, snapshot } = useReviewSending()
@@ -64,7 +68,7 @@ export function Connections({
         {t('panel.settings.connections.scope')}
       </p>
       <p className="text-sm text-muted">{t('panel.settings.connections.account')}</p>
-      <DraftCodingConnection location={location} />
+      <DraftCodingConnection location={location} visibility={visibility} />
     </section>
   )
 }
