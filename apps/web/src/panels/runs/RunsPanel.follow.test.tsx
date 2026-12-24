@@ -10,8 +10,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const follow = () => screen.getByRole('button', { name: 'Follow run', exact: true })
-const stop = () => screen.getByRole('button', { name: 'Stop following', exact: true })
+const follow = () => screen.getByRole('button', { name: /^Follow run$/ })
+const stop = () => screen.getByRole('button', { name: /^Stop following$/ })
 async function click(control: HTMLElement) {
   await act(async () => control.click())
 }
