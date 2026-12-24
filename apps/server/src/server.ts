@@ -37,6 +37,7 @@ import { createSqliteStorage } from './storage/sqlite-storage.ts'
 import { agentDelivery, recoverPendingDeliveries } from './agents/delivery.ts'
 import { reviewBatchMethods } from './agents/review-batch.ts'
 import { reviewBatchHistoryMethod } from './agents/review-batch-history.ts'
+import { reviewSessionRenameMethod } from './agents/review-session-rename.ts'
 import type { AgentProvider } from './agents/provider.ts'
 import type { DraftCodingProvider } from './agents/draft-coding-provider.ts'
 import { createDraftCodingRuns } from './agents/draft-coding-runs.ts'
@@ -227,6 +228,7 @@ async function serve(
     methods: [
       ...projectMethods(core),
       ...agentMethods(core, storage, options.agentProvider),
+      reviewSessionRenameMethod(core, () => !state.db.isTransaction),
       ...draftCodingMethods(codingRuns),
       ...parallelDraftCodingMethods(parallelRuns),
       codingOverview.method,
