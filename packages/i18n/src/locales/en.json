@@ -437,6 +437,17 @@
       "modified": "edited",
       "closeActive": "Close current file",
       "clearAll": "Clear all files",
+      "namedCopy": {
+        "open": "Download draft copy as…",
+        "title": "Download named draft copy",
+        "filename": "Suggested filename",
+        "help": "A UTF-8 text copy, not an in-place save. Choose a different destination; do not replace a source. The browser or save dialog may change the filename.",
+        "invalid": "Use a different portable filename with a supported text or code extension.",
+        "confirm": "Request download",
+        "cancel": "Cancel",
+        "requested": "Download requested. Check the save dialog or downloads.",
+        "failed": "Could not request the download. Check downloads before trying again."
+      },
       "untitled": {
         "create": "New text draft",
         "hint": "Create a temporary text draft. No file on disk is created.",
