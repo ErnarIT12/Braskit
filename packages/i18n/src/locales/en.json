@@ -201,6 +201,18 @@
     },
     "localFile": {
       "coding": {
+        "usage": {
+          "title": "Measured API tokens",
+          "stage": "Request",
+          "input": "Input",
+          "output": "Output",
+          "first": "Instruction request",
+          "second": "Proposal request",
+          "total": "Both requests",
+          "pending": "Not completed yet",
+          "unavailable": "Unavailable",
+          "disclosure": "Reported input includes repeated context when sent again. These counts are not charges, subscription usage or remaining limits."
+        },
         "open": "Draft Coding (API)",
         "group": "Draft Coding (API)",
         "selected": "Exact approved draft selection",
