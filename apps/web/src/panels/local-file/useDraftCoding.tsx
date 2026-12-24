@@ -23,6 +23,7 @@ import { DraftCodingProposalPreview, DraftCodingTextPreview } from './DraftCodin
 import { DraftCodingUsage, measuredCodingStage, probeCodingUsage } from './DraftCodingUsage.tsx'
 import {
   nextCodingSequence,
+  reserveCodingRunId,
   writableCodingConnection as writable,
   type CodingPanelProps,
   type OpenCodingConnection,
@@ -239,7 +240,7 @@ export function useDraftCoding(props: CodingPanelProps) {
       approvedText: item.target.selection.text,
       ...(item.reportUsage ? { reportUsage: true } : {}),
     })
-    if (!input.success) {
+    if (!input.success || !reserveCodingRunId(item.connection, input.data.runId)) {
       stop('unavailable')
       return
     }
