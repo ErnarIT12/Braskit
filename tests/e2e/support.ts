@@ -33,6 +33,7 @@ export function launchDesktop(home: string, userData: string): Promise<ElectronA
       BRASKIT_REVIEW_MODEL: '',
       BRASKIT_DRAFT_CODING_ENABLE: '',
       BRASKIT_DRAFT_CODING_PARALLEL_ENABLE: '',
+      BRASKIT_DRAFT_CODING_CROSS_PROJECT_ENABLE: '',
       BRASKIT_DRAFT_CODING_API_KEY: '',
       BRASKIT_DRAFT_CODING_MODEL: '',
     },
