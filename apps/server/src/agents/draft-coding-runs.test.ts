@@ -1,141 +1,35 @@
 import {
   DRAFT_CODING_PROVIDER_ID,
   PROJECTS_COLLECTION,
-  Project,
   getDraftCodingStatus,
-  type Timers,
+  getDraftCodingUsageSupport,
   type Scope,
 } from '@braskit/contracts'
 import type { RpcConnectionLifetime } from '@braskit/rpc'
 import { expect, test, vi } from 'vitest'
-import type { DraftCodingProvider, DraftCodingReadTicket } from './draft-coding-provider.ts'
+import type {
+  DraftCodingBeginResult,
+  DraftCodingProposalResult,
+  DraftCodingReadTicket,
+} from './draft-coding-provider.ts'
 import { draftCodingMethods } from './draft-coding-rpc.ts'
+import { DRAFT_CODING_CONFIRM_MS, DRAFT_CODING_STAGE_MS } from './draft-coding-runs.ts'
 import {
-  createDraftCodingRuns,
-  DRAFT_CODING_CONFIRM_MS,
-  DRAFT_CODING_STAGE_MS,
-} from './draft-coding-runs.ts'
-
-const projectId = '00000000-0000-4000-8000-000000000001'
-const otherProject = '00000000-0000-4000-8000-000000000002'
-const runId = '00000000-0000-4000-8000-000000000003'
-const secondId = '00000000-0000-4000-8000-000000000004'
-const time = '2026-01-01T00:00:00.000Z'
-const ticket: DraftCodingReadTicket = Object.freeze({ kind: 'draft-coding-read-ticket' })
-
-function owner() {
-  let alive = true
-  const listeners = new Set<() => void>()
-  const connection: RpcConnectionLifetime = {
-    isOpen: () => alive,
-    onClose(listener) {
-      if (!alive) {
-        listener()
-        return () => {}
-      }
-      listeners.add(listener)
-      return () => void listeners.delete(listener)
-    },
-  }
-  return {
-    connection,
-    close() {
-      alive = false
-      const snapshot = Array.from(listeners)
-      for (const listener of snapshot) listener()
-      listeners.clear()
-    },
-  }
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  let reject!: (reason: unknown) => void
-  const promise = new Promise<T>((ok, no) => {
-    resolve = ok
-    reject = no
-  })
-  return { promise, resolve, reject }
-}
-function fixture(provider?: DraftCodingProvider | null) {
-  let now = 100
-  let committed = true
-  const rows = new Map<string, Project>(
-    [projectId, otherProject].map((id) => [
-      id,
-      Project.parse({
-        id,
-        name: 'Synthetic',
-        path: '/synthetic',
-        pathKey: '/synthetic',
-        addedAt: time,
-        updatedAt: time,
-        inspection: { status: 'ok', isGitRepo: false, inspectedAt: time },
-      }),
-    ]),
-  )
-  const handles = new Map<object, { at: number; callback: () => void }>()
-  const timers: Timers = {
-    setTimeout(callback, ms) {
-      const handle = {}
-      handles.set(handle, { at: now + ms, callback })
-      return handle
-    },
-    clearTimeout(handle) {
-      handles.delete(handle as object)
-    },
-  }
-  const begin = vi.fn(async () => ticket)
-  const propose = vi.fn(async () => ({ oldText: 'old', newText: 'new' }))
-  const discard = vi.fn()
-  const adapter: DraftCodingProvider = { id: DRAFT_CODING_PROVIDER_ID, begin, propose, discard }
-  const storage = {
-    get: vi.fn((collection: string, id: string) =>
-      collection === PROJECTS_COLLECTION ? (rows.get(id) ?? null) : null,
-    ),
-  }
-  const runs = createDraftCodingRuns({
-    provider: provider === null ? undefined : (provider ?? adapter),
-    storage,
-    clock: { now: () => now },
-    timers,
-    isCommitted: () => committed,
-  })
-  const link = owner()
-  return {
-    runs,
-    begin,
-    propose,
-    discard,
-    storage,
-    rows,
-    link,
-    handles,
-    now: (value: number) => {
-      now = value
-    },
-    commit: (value: boolean) => {
-      committed = value
-    },
-    advanceTime(ms: number) {
-      now += ms
-      for (const [key, task] of Array.from(handles)) {
-        if (task.at > now) continue
-        handles.delete(key)
-        task.callback()
-      }
-    },
-  }
-}
-const input = {
   projectId,
+  otherProject,
   runId,
-  sequence: 1,
-  acknowledged: true as const,
-  instruction: 'Replace this',
-  approvedText: 'old',
-}
-const rejected = { code: 'rejected' }
+  secondId,
+  ticket,
+  readUsage,
+  proposalUsage,
+  readResult,
+  proposalResult,
+  owner,
+  deferred,
+  fixture,
+  input,
+  rejected,
+} from './draft-coding-runs-test-fixture.ts'
 
 test('explicit start then advance performs exactly two stages on a single owner; no replay', async () => {
   const f = fixture()
@@ -187,12 +81,12 @@ test('busy start consumes sequence/UUID, wrong or uninspected project never invo
 })
 
 test('cancel pending read resolves locally, ignores late result and blocks provider until it settles', async () => {
-  const read = deferred<DraftCodingReadTicket>()
+  const read = deferred<DraftCodingBeginResult>()
   const begin = vi.fn(() => read.promise)
-  const propose = vi.fn(async () => ({ oldText: 'old', newText: 'new' }))
+  const propose = vi.fn(async () => proposalResult())
   const discard = vi.fn()
   const f = fixture({ id: DRAFT_CODING_PROVIDER_ID, begin, propose, discard })
-  const pending = f.runs.start(input, f.link.connection)
+  const pending = f.runs.start({ ...input, reportUsage: true }, f.link.connection)
   const rejectedStart = expect(pending).rejects.toMatchObject(rejected)
   await Promise.resolve()
   expect(begin).toHaveBeenCalledOnce()
@@ -201,7 +95,7 @@ test('cancel pending read resolves locally, ignores late result and blocks provi
   await expect(
     f.runs.start({ ...input, runId: secondId, sequence: 2 }, f.link.connection),
   ).rejects.toMatchObject(rejected)
-  read.resolve(ticket)
+  read.resolve(readResult)
   await Promise.resolve()
   await Promise.resolve()
   expect(discard).toHaveBeenCalledExactlyOnceWith(ticket)
@@ -234,11 +128,11 @@ test('confirmation expiry, project mutation and disconnect revoke the run before
 })
 
 test('proposal deadline or mismatched old text returns no proposal, no repeated calls', async () => {
-  const response = deferred<{ oldText: string; newText: string }>()
+  const response = deferred<DraftCodingProposalResult>()
   const propose = vi.fn(() => response.promise)
   const f = fixture({
     id: DRAFT_CODING_PROVIDER_ID,
-    begin: async () => ticket,
+    begin: async () => readResult,
     propose,
     discard: vi.fn(),
   })
@@ -250,12 +144,12 @@ test('proposal deadline or mismatched old text returns no proposal, no repeated 
   await expect(f.runs.advance(runId, f.link.connection)).rejects.toMatchObject(rejected)
   f.advanceTime(DRAFT_CODING_STAGE_MS)
   await rejectedProposal
-  response.resolve({ oldText: 'wrong', newText: 'new' })
+  response.resolve(proposalResult('wrong'))
   expect(f.runs.cancel(runId, f.link.connection)).toEqual({ cancelled: false })
   const wrong = fixture({
     id: DRAFT_CODING_PROVIDER_ID,
-    begin: async () => ticket,
-    propose: async () => ({ oldText: 'wrong', newText: 'new' }),
+    begin: async () => readResult,
+    propose: async () => proposalResult('wrong'),
     discard: vi.fn(),
   })
   await wrong.runs.start(input, wrong.link.connection)
@@ -263,8 +157,8 @@ test('proposal deadline or mismatched old text returns no proposal, no repeated 
 })
 
 test('status reports actual stages only for the same registered project and exact connection, without changing valid runs', async () => {
-  const read = deferred<DraftCodingReadTicket>()
-  const response = deferred<{ oldText: string; newText: string }>()
+  const read = deferred<DraftCodingBeginResult>()
+  const response = deferred<DraftCodingProposalResult>()
   const begin = vi.fn(() => read.promise)
   const propose = vi.fn(() => response.promise)
   const discard = vi.fn()
@@ -285,7 +179,7 @@ test('status reports actual stages only for the same registered project and exac
   expect(begin).toHaveBeenCalledOnce()
   expect(propose).not.toHaveBeenCalled()
   expect(discard).not.toHaveBeenCalled()
-  read.resolve(ticket)
+  read.resolve(readResult)
   await pending
   const confirmationTimer = Array.from(f.handles.entries())
   expect(status()).toEqual({ kind: 'active', phase: 'awaiting' })
@@ -298,7 +192,7 @@ test('status reports actual stages only for the same registered project and exac
   expect(status()).toEqual({ kind: 'active', phase: 'propose' })
   expect(f.runs.status(projectId, b)).toEqual(absent)
   expect(propose).toHaveBeenCalledOnce()
-  response.resolve({ oldText: 'old', newText: 'new' })
+  response.resolve(proposalResult())
   await advancing
   expect(status()).toEqual(absent)
   expect(discard).toHaveBeenCalledWith(ticket)
@@ -307,7 +201,7 @@ test('status reports actual stages only for the same registered project and exac
 })
 
 test('only the original scope may see cancelled draining transport, and project registration mutation permanently hides it', async () => {
-  const read = deferred<DraftCodingReadTicket>()
+  const read = deferred<DraftCodingBeginResult>()
   const begin = vi.fn(() => read.promise)
   const f = fixture({ id: DRAFT_CODING_PROVIDER_ID, begin, propose: vi.fn(), discard: vi.fn() })
   const a = f.link.connection
@@ -337,7 +231,7 @@ test('only the original scope may see cancelled draining transport, and project 
     rejected,
   )
   expect(begin).toHaveBeenCalledOnce()
-  read.resolve(ticket)
+  read.resolve(readResult)
   await new Promise<void>((resolve) => setImmediate(resolve))
   expect(f.runs.status(projectId, a)).toEqual({ kind: 'none' })
 })
@@ -359,7 +253,7 @@ test('a visible snapshot never extends confirmation and deadline retirement cann
 })
 
 test('a snapshot of an expired pending stage exposes draining, not an active run', async () => {
-  const read = deferred<DraftCodingReadTicket>()
+  const read = deferred<DraftCodingBeginResult>()
   const f = fixture({
     id: DRAFT_CODING_PROVIDER_ID,
     begin: () => read.promise,
@@ -377,7 +271,7 @@ test('a snapshot of an expired pending stage exposes draining, not an active run
   expect(f.runs.status(projectId, a)).toEqual({ kind: 'draining' })
   expect(f.handles.size).toBe(0)
   await rejectedStart
-  read.resolve(ticket)
+  read.resolve(readResult)
   await new Promise<void>((resolve) => setImmediate(resolve))
   expect(f.runs.status(projectId, a)).toEqual({ kind: 'none' })
 })
@@ -421,3 +315,150 @@ test('status requires a configured available server, committed registration and 
   f.runs.close()
   expect(f.runs.status(projectId, owner().connection)).toEqual({ kind: 'unavailable' })
 })
+
+test('the explicit free usage capability and opt-in report exactly two separate stages; legacy wire shape remains unchanged', async () => {
+  const f = fixture()
+  const a = f.link.connection
+  const usageSupport = draftCodingMethods(f.runs).find(
+    (entry) => entry.name === getDraftCodingUsageSupport.name,
+  )!
+  expect(usageSupport.scope).toBe('read')
+  expect(
+    await usageSupport.invoke(
+      {},
+      {
+        connection: a,
+        session: { id: 'readonly', scopes: ['read'] },
+      },
+    ),
+  ).toEqual({ supported: true })
+  expect(f.begin).not.toHaveBeenCalled()
+  expect(f.propose).not.toHaveBeenCalled()
+
+  expect(await f.runs.start({ ...input, reportUsage: true }, a)).toEqual({
+    kind: 'read_requested',
+    runId,
+    usage: readUsage,
+  })
+  expect(f.propose).not.toHaveBeenCalled()
+  expect(f.runs.status(projectId, a)).toEqual({ kind: 'active', phase: 'awaiting' })
+  await expect(f.runs.advance(runId, owner().connection)).rejects.toMatchObject(rejected)
+  expect(await f.runs.advance(runId, a)).toEqual({
+    kind: 'proposal',
+    runId,
+    oldText: 'old',
+    newText: 'new',
+    usage: proposalUsage,
+  })
+  expect(f.runs.status(projectId, a)).toEqual({ kind: 'none' })
+  expect(f.begin).toHaveBeenCalledTimes(1)
+  expect(f.propose).toHaveBeenCalledTimes(1)
+  expect(await f.runs.start({ ...input, runId: secondId, sequence: 2 }, a)).toEqual({
+    kind: 'read_requested',
+    runId: secondId,
+  })
+  expect(await f.runs.advance(secondId, a)).toEqual({
+    kind: 'proposal',
+    runId: secondId,
+    oldText: 'old',
+    newText: 'new',
+  })
+})
+
+test('registry independently rejects invalid or ambiguous measurement without rejecting a valid edit', async () => {
+  const badReport = { kind: 'reported', inputTokens: -1, outputTokens: 2 } as const
+  const f = fixture({
+    id: DRAFT_CODING_PROVIDER_ID,
+    begin: async () => ({ ticket, usage: badReport }),
+    propose: async () => ({
+      proposal: { oldText: 'old', newText: 'new' },
+      get usage() {
+        throw new Error('private invalid measurement')
+      },
+    }),
+    discard: vi.fn(),
+  })
+  const a = f.link.connection
+  expect(await f.runs.start({ ...input, reportUsage: true }, a)).toEqual({
+    kind: 'read_requested',
+    runId,
+    usage: { kind: 'unavailable' },
+  })
+  expect(await f.runs.advance(runId, a)).toEqual({
+    kind: 'proposal',
+    runId,
+    oldText: 'old',
+    newText: 'new',
+    usage: { kind: 'unavailable' },
+  })
+})
+
+test('a late or reentrant measurement cannot resurrect a cancelled read ticket or timer', async () => {
+  let revoke: () => void = () => {}
+  const discard = vi.fn()
+  const propose = vi.fn()
+  const f = fixture({
+    id: DRAFT_CODING_PROVIDER_ID,
+    begin: async () => ({
+      ticket,
+      get usage() {
+        revoke()
+        return readUsage
+      },
+    }),
+    propose,
+    discard,
+  })
+  const a = f.link.connection
+  revoke = () => {
+    f.runs.cancel(runId, a)
+  }
+  await expect(f.runs.start({ ...input, reportUsage: true }, a)).rejects.toMatchObject(rejected)
+  expect(f.handles.size).toBe(0)
+  expect(discard).toHaveBeenCalledExactlyOnceWith(ticket)
+  expect(propose).not.toHaveBeenCalled()
+  expect(f.runs.status(projectId, a)).toEqual({ kind: 'none' })
+})
+
+test.each(['throw', 'cancel'] as const)(
+  'an unreadable or reentrant returned ticket kind (%s) is discarded before assignment or measurement',
+  async (mode) => {
+    let revoke: () => void = () => {}
+    let kindReads = 0
+    const injected: DraftCodingReadTicket = Object.freeze({
+      get kind(): 'draft-coding-read-ticket' {
+        kindReads++
+        if (mode === 'throw') throw new Error('private malformed ticket')
+        revoke()
+        return 'draft-coding-read-ticket'
+      },
+    })
+    const discard = vi.fn()
+    const propose = vi.fn()
+    const report = vi.fn(() => readUsage)
+    const f = fixture({
+      id: DRAFT_CODING_PROVIDER_ID,
+      begin: async () => ({
+        ticket: injected,
+        get usage() {
+          return report()
+        },
+      }),
+      propose,
+      discard,
+    })
+    const a = f.link.connection
+    revoke = () => {
+      f.runs.cancel(runId, a)
+    }
+    await expect(f.runs.start({ ...input, reportUsage: true }, a)).rejects.toMatchObject(rejected)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(kindReads).toBe(1)
+    expect(discard).toHaveBeenCalledTimes(1)
+    expect(discard.mock.calls[0]?.[0]).toBe(injected)
+    expect(report).not.toHaveBeenCalled()
+    expect(propose).not.toHaveBeenCalled()
+    expect(f.handles.size).toBe(0)
+    expect(f.runs.status(projectId, a)).toEqual({ kind: 'none' })
+  },
+)

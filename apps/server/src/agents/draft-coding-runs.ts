@@ -1,6 +1,7 @@
 import {
   DRAFT_CODING_PROVIDER_ID,
   DraftCodingProposal,
+  DraftCodingStageUsage,
   PROJECTS_COLLECTION,
   Project,
   type Clock,
@@ -24,6 +25,7 @@ type Run = {
   projectId: string
   runId: string
   approvedText: string
+  reportUsage: boolean
   phase: Phase
   abort: AbortController
   ticket: DraftCodingReadTicket | null
@@ -35,6 +37,22 @@ type History = { sequence: number; ids: Set<string> }
 // Keep only observation scope while an aborted raw operation drains; never its text,
 // ticket or run identifier. Revoking status visibility must not release the busy lease.
 type Busy = { owner: Owner; projectId: string; visible: boolean }
+
+function measured(value: { usage: unknown }): DraftCodingStageUsage {
+  try {
+    const checked = DraftCodingStageUsage.safeParse(value.usage)
+    if (checked.success && checked.data.kind === 'reported') {
+      return {
+        kind: 'reported',
+        inputTokens: checked.data.inputTokens === 0 ? 0 : checked.data.inputTokens,
+        outputTokens: checked.data.outputTokens === 0 ? 0 : checked.data.outputTokens,
+      }
+    }
+  } catch {
+    // An unavailable measurement cannot affect an otherwise valid tool result.
+  }
+  return { kind: 'unavailable' }
+}
 
 function refused() {
   // Provider, project, connection and protocol failures are never logged or returned with raw data.
@@ -224,6 +242,7 @@ export function createDraftCodingRuns({
       projectId: input.projectId,
       runId: input.runId,
       approvedText: input.approvedText,
+      reportUsage: input.reportUsage === true,
       phase: 'begin',
       abort: new AbortController(),
       ticket: null,
@@ -236,7 +255,7 @@ export function createDraftCodingRuns({
       arm(run, 'begin', DRAFT_CODING_STAGE_MS)
       run.offClose = owner.onClose(() => retire(run))
       if (active !== run) throw refused()
-      await operate(
+      const usage = await operate(
         run,
         'begin',
         () =>
@@ -245,22 +264,34 @@ export function createDraftCodingRuns({
             approvedText: input.approvedText,
             signal: run.abort.signal,
           }),
-        (ticket) => {
+        (value) => {
+          const ticket = value?.ticket ?? null
           if (!current(run, 'begin')) {
             discard(ticket)
             throw refused()
           }
-          // Transfer the returned ticket into the run before the public RPC can settle.
-          if (!ticket || ticket.kind !== 'draft-coding-read-ticket') {
+          // An injected host ticket may throw or reenter while checking its kind.
+          // Keep it outside the run until its identity and current authority are proven.
+          let recognized = false
+          try {
+            recognized = ticket?.kind === 'draft-coding-read-ticket'
+          } catch {
+            // An unreadable ticket is invalid and must still be discarded.
+          }
+          if (!ticket || !recognized || !current(run, 'begin')) {
             discard(ticket)
             throw refused()
           }
           run.ticket = ticket
+          const usage = run.reportUsage ? measured(value) : undefined
+          // A host observer/getter cannot resurrect authority while measuring usage.
+          if (!current(run, 'begin') || run.ticket !== ticket) throw refused()
           arm(run, 'awaiting', DRAFT_CODING_CONFIRM_MS)
+          return usage
         },
       )
       if (!current(run, 'awaiting') || !run.ticket) throw refused()
-      return { kind: 'read_requested' as const, runId: run.runId }
+      return { kind: 'read_requested' as const, runId: run.runId, ...(usage ? { usage } : {}) }
     } catch {
       retire(run)
       throw refused()
@@ -286,20 +317,28 @@ export function createDraftCodingRuns({
     try {
       // Consume the next stage synchronously before invoking the provider.
       arm(run, 'propose', DRAFT_CODING_STAGE_MS)
-      const proposal = await operate(
+      const result = await operate(
         run,
         'propose',
         () => provider.propose({ ticket, signal: run.abort.signal }),
         (value) => {
           if (!current(run, 'propose')) throw refused()
-          const parsed = DraftCodingProposal.safeParse(value)
+          const parsed = DraftCodingProposal.safeParse(value?.proposal)
           if (!parsed.success || parsed.data.oldText !== run.approvedText) throw refused()
-          return parsed.data
+          return {
+            proposal: parsed.data,
+            usage: run.reportUsage ? measured(value) : undefined,
+          }
         },
       )
       if (!current(run, 'propose')) throw refused()
       retire(run)
-      return { kind: 'proposal' as const, runId, ...proposal }
+      return {
+        kind: 'proposal' as const,
+        runId,
+        ...result.proposal,
+        ...(result.usage ? { usage: result.usage } : {}),
+      }
     } catch {
       retire(run)
       throw refused()

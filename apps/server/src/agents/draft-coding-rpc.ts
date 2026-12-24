@@ -3,6 +3,7 @@ import {
   cancelDraftCoding,
   getDraftCodingAvailability,
   getDraftCodingStatus,
+  getDraftCodingUsageSupport,
   startDraftCoding,
 } from '@braskit/contracts'
 import { method, RpcFailure, type CallContext } from '@braskit/rpc'
@@ -21,6 +22,7 @@ function owner(ctx: CallContext) {
 export function draftCodingMethods(runs: ReturnType<typeof createDraftCodingRuns>) {
   return [
     method(getDraftCodingAvailability, () => ({ configured: runs.configured() })),
+    method(getDraftCodingUsageSupport, () => ({ supported: true as const })),
     method(getDraftCodingStatus, ({ projectId }, ctx) => runs.status(projectId, owner(ctx))),
     method(startDraftCoding, (input, ctx) => runs.start(input, owner(ctx))),
     method(advanceDraftCoding, ({ runId }, ctx) => runs.advance(runId, owner(ctx))),

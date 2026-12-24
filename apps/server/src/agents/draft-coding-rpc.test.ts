@@ -3,6 +3,7 @@ import {
   cancelDraftCoding,
   getDraftCodingAvailability,
   getDraftCodingStatus,
+  getDraftCodingUsageSupport,
   startDraftCoding,
   type RpcServerMessage,
   type Scope,
@@ -95,6 +96,11 @@ test('availability is read-scoped; every mutation requires both read and write s
         ? { ok: true, value: { configured: true } }
         : { ok: false, error: { code: 'forbidden' } },
     )
+    expect(await link.call(getDraftCodingUsageSupport.name, {})).toMatchObject(
+      scopes.includes('read')
+        ? { ok: true, value: { supported: true } }
+        : { ok: false, error: { code: 'forbidden' } },
+    )
     for (const [method, params] of [
       [getDraftCodingStatus.name, { projectId }],
       [startDraftCoding.name, input],
@@ -108,6 +114,7 @@ test('availability is read-scoped; every mutation requires both read and write s
     }
     link.close()
   }
+  expect(h.runs.configured).toHaveBeenCalledOnce()
   expect(h.runs.status).not.toHaveBeenCalled()
   expect(h.runs.start).not.toHaveBeenCalled()
   expect(h.runs.advance).not.toHaveBeenCalled()
@@ -131,6 +138,10 @@ test('invalid shapes never reach coding handlers; valid calls share only their e
       error: { code: 'bad_request' },
     })
   }
+  expect(await first.call(getDraftCodingUsageSupport.name, { projectId })).toMatchObject({
+    ok: false,
+    error: { code: 'bad_request' },
+  })
   expect(await first.call(getDraftCodingStatus.name, { projectId, runId })).toMatchObject({
     ok: false,
     error: { code: 'bad_request' },

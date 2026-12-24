@@ -40,9 +40,15 @@ const proposalCall = makeCall(
   JSON.stringify({ old_text: selected, new_text: next }),
   2,
 )
-const json = (output: unknown[]) => Response.json({ status: 'completed', output })
-const read = () => json([reasoning, readCall])
-const proposal = () => json([proposalCall])
+const json = (output: unknown[], usage?: unknown) =>
+  Response.json({ status: 'completed', output, ...(usage === undefined ? {} : { usage }) })
+const readUsage = { input_tokens: 11, output_tokens: 2, total_tokens: 13 }
+const proposalUsage = { input_tokens: 19, output_tokens: 4, total_tokens: 23 }
+const reportedRead = { kind: 'reported', inputTokens: 11, outputTokens: 2 }
+const reportedProposal = { kind: 'reported', inputTokens: 19, outputTokens: 4 }
+const unavailable = { kind: 'unavailable' }
+const read = () => json([reasoning, readCall], readUsage)
+const proposal = () => json([proposalCall], proposalUsage)
 
 test('requires explicit independent enabled settings and defaults to no provider', () => {
   const unavailable: typeof fetch = async () => assert.fail('must not send')
@@ -93,7 +99,8 @@ test('executes exactly two real adapter stages with no first-request fragment, e
   assert.ok(provider)
   assert.equal(provider.id, 'openai-draft-coding')
   assert.equal(bodies.length, 0)
-  const ticket = await provider.begin(begin())
+  const { ticket, usage } = await provider.begin(begin())
+  assert.deepEqual(usage, reportedRead)
   assert.equal(bodies.length, 1)
   assert.deepEqual(ticket, { kind: 'draft-coding-read-ticket' })
   assert.equal(Object.isFrozen(ticket), true)
@@ -113,7 +120,10 @@ test('executes exactly two real adapter stages with no first-request fragment, e
   assert.equal(JSON.stringify(first).includes('let xyz'), false)
   assert.deepEqual((first.input as unknown[])[1], { role: 'user', content: instruction })
 
-  assert.deepEqual(await provider.propose({ ticket, signal }), { oldText: selected, newText: next })
+  assert.deepEqual(await provider.propose({ ticket, signal }), {
+    proposal: { oldText: selected, newText: next },
+    usage: reportedProposal,
+  })
   assert.equal(bodies.length, 2)
   const second = bodies[1]!
   assert.deepEqual(second.tool_choice, { type: 'function', name: PROPOSE_EXACT_EDIT })
@@ -148,7 +158,7 @@ test('cannot substitute a forged, discarded, cross-provider or concurrently cons
   const second = createOpenAIDraftCodingProvider(env, async () =>
     assert.fail('foreign ticket sent'),
   )!
-  const ticket = await first.begin(begin())
+  const { ticket } = await first.begin(begin())
   const forged: DraftCodingReadTicket = { ...ticket }
   await assert.rejects(first.propose({ ticket: forged, signal }), failure)
   await assert.rejects(second.propose({ ticket, signal }), failure)
@@ -159,7 +169,7 @@ test('cannot substitute a forged, discarded, cross-provider or concurrently cons
   assert.equal(pair[0]?.status, 'fulfilled')
   assert.equal(pair[1]?.status, 'rejected')
   assert.equal(calls, 2)
-  const discarded = await first.begin(begin())
+  const { ticket: discarded } = await first.begin(begin())
   first.discard(discarded)
   first.discard(discarded)
   await assert.rejects(first.propose({ ticket: discarded, signal }), failure)
@@ -177,7 +187,7 @@ test('failed or unexpected read output cannot mint a continuation ticket', async
     let calls = 0
     const provider = createOpenAIDraftCodingProvider(env, async () => {
       calls++
-      return json(output)
+      return json(output, readUsage)
     })!
     await assert.rejects(provider.begin(begin()), failure)
     assert.equal(calls, 1)
@@ -210,9 +220,9 @@ test('only a different valid literal for the exact previously approved text can 
   ]) {
     let calls = 0
     const provider = createOpenAIDraftCodingProvider(env, async () =>
-      ++calls === 1 ? read() : json(output),
+      ++calls === 1 ? read() : json(output, proposalUsage),
     )!
-    const ticket = await provider.begin(begin())
+    const { ticket } = await provider.begin(begin())
     await assert.rejects(provider.propose({ ticket, signal }), failure)
     await assert.rejects(provider.propose({ ticket, signal }), failure)
     assert.equal(calls, 2)
@@ -233,7 +243,7 @@ test('invalid consent text or an already aborted signal never sends and cancelle
   ])
     await assert.rejects(provider.begin(input), failure)
   assert.equal(calls, 0)
-  const ticket = await provider.begin(begin())
+  const { ticket } = await provider.begin(begin())
   await assert.rejects(provider.propose({ ticket, signal: AbortSignal.abort() }), failure)
   await assert.rejects(provider.propose({ ticket, signal }), failure)
   assert.equal(calls, 1)
@@ -279,7 +289,7 @@ test('an aborted ignored fetch and late body cleanup keep transport leased until
   cleanup.resolve()
   await rejection
   assert.equal(settled, true)
-  const ticket = await provider.begin(begin())
+  const { ticket } = await provider.begin(begin())
   assert.equal(calls, 2)
   provider.discard(ticket)
 })
@@ -324,7 +334,7 @@ test('response body abort waits for cleanup and only then allows a fresh transpo
   assert.equal(calls, 1)
   cleanup.resolve()
   await rejected
-  const ticket = await provider.begin(begin())
+  const { ticket } = await provider.begin(begin())
   assert.equal(calls, 2)
   provider.discard(ticket)
 })
@@ -368,7 +378,58 @@ test('explicit direct synchronous metadata is preserved only on the exact permit
     assert.deepEqual(body.input[2], directRead)
     return json([directProposal])
   })!
-  const ticket = await provider.begin(begin())
-  assert.deepEqual(await provider.propose({ ticket, signal }), { oldText: selected, newText: next })
+  const { ticket } = await provider.begin(begin())
+  assert.deepEqual(await provider.propose({ ticket, signal }), {
+    proposal: { oldText: selected, newText: next },
+    usage: unavailable,
+  })
+  assert.equal(calls, 2)
+})
+
+test('missing or malformed stage measurements cannot discard a valid read or proposal; no extra provider calls', async () => {
+  for (const invalid of [
+    undefined,
+    null,
+    {},
+    { input_tokens: '11', output_tokens: 2 },
+    { input_tokens: -1, output_tokens: 2 },
+    { input_tokens: 11, output_tokens: 1.5 },
+    { input_tokens: 10_000_001, output_tokens: 0 },
+    { input_tokens: 11, output_tokens: 2, total_tokens: 12 },
+  ]) {
+    let calls = 0
+    const provider = createOpenAIDraftCodingProvider(env, async () =>
+      ++calls === 1 ? json([readCall], invalid) : json([proposalCall], invalid),
+    )!
+    const { ticket, usage } = await provider.begin(begin())
+    assert.deepEqual(usage, unavailable)
+    assert.deepEqual(await provider.propose({ ticket, signal }), {
+      proposal: { oldText: selected, newText: next },
+      usage: unavailable,
+    })
+    assert.equal(calls, 2)
+  }
+})
+
+test('a reported zero is distinct from unavailable, and breakdown counts are not added', async () => {
+  let calls = 0
+  const provider = createOpenAIDraftCodingProvider(env, async () =>
+    ++calls === 1
+      ? json([readCall], { input_tokens: 0, output_tokens: 0, total_tokens: 0 })
+      : json([proposalCall], {
+          input_tokens: 100,
+          output_tokens: 20,
+          total_tokens: 120,
+          input_tokens_details: { cached_tokens: 90 },
+          output_tokens_details: { reasoning_tokens: 18 },
+        }),
+  )!
+  const { ticket, usage } = await provider.begin(begin())
+  assert.deepEqual(usage, { kind: 'reported', inputTokens: 0, outputTokens: 0 })
+  assert.deepEqual((await provider.propose({ ticket, signal })).usage, {
+    kind: 'reported',
+    inputTokens: 100,
+    outputTokens: 20,
+  })
   assert.equal(calls, 2)
 })
