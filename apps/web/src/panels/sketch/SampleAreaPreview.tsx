@@ -11,6 +11,8 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SampleScreen } from './SampleScreen.tsx'
+import { RegionOutline } from './RegionOutline.tsx'
+import { usePreviewPngExport } from './use-preview-png-export.ts'
 import { CropPreview, type Crop } from './CropPreview.tsx'
 import { readLocalCrop, readLocalPng, type PngSize } from './local-png.ts'
 import { boardPoint, HEIGHT, WIDTH, type Point } from './model.ts'
@@ -38,29 +40,6 @@ const DIRECTIONS = new Map<string, Point>([
   ['ArrowUp', { x: 0, y: -1 }],
   ['ArrowDown', { x: 0, y: 1 }],
 ])
-
-function RegionOutline({ region, draft }: { region: SampleRegion; draft?: boolean }) {
-  return (
-    <g aria-hidden="true" pointerEvents="none">
-      <rect
-        {...region}
-        fill="none"
-        className="stroke-bg"
-        strokeWidth={5}
-        vectorEffect="non-scaling-stroke"
-      />
-      <rect
-        {...region}
-        data-testid={draft ? 'sample-region-draft' : 'sample-region-selected'}
-        fill="none"
-        className="stroke-accent"
-        strokeWidth={2}
-        strokeDasharray={draft ? '5 4' : undefined}
-        vectorEffect="non-scaling-stroke"
-      />
-    </g>
-  )
-}
 
 /** A disposable preview. Closing it never changes the board or saves the selection. */
 export function SampleAreaPreview({
@@ -91,6 +70,14 @@ export function SampleAreaPreview({
   const [anchor, setAnchor] = useState<Point | null>(null)
   const [selection, setSelection] = useState<SampleRegion | null>(null)
   const [tooSmall, setTooSmall] = useState(false)
+  const pngCopy = usePreviewPngExport({
+    crop,
+    source: source?.blob,
+    raster: cropRaster,
+    generation,
+    live,
+  })
+  const { retire: retireCopy, commit: commitCopy } = pngCopy
 
   useEffect(() => {
     canvas.current?.focus()
@@ -105,6 +92,7 @@ export function SampleAreaPreview({
     }
     fileInput?.addEventListener('cancel', cancelPicker)
     const wipe = () => {
+      retireCopy()
       generation.current++
       pickerGeneration.current = null
       if (full) {
@@ -122,7 +110,7 @@ export function SampleAreaPreview({
       wipe()
       if (scrub.current === wipe) scrub.current = null
     }
-  }, [scrub])
+  }, [scrub, retireCopy])
   useLayoutEffect(() => {
     if (!crop && restorePreviewFocus.current) {
       restorePreviewFocus.current = false
@@ -140,6 +128,7 @@ export function SampleAreaPreview({
   }
 
   function resetSource() {
+    retireCopy()
     generation.current++
     setSource(null)
     setImageStatus(null)
@@ -165,6 +154,7 @@ export function SampleAreaPreview({
       requested !== generation.current
     )
       return
+    retireCopy()
     const active = ++generation.current
     const isCurrent = () =>
       live() &&
@@ -224,6 +214,7 @@ export function SampleAreaPreview({
     const rect = sourceRect(selection, bounds, size)
     if (!rect) return
     const next: Crop = { rect, size, png: !!source, status: source ? 'loading' : 'ready' }
+    retireCopy()
     const active = ++generation.current
     pickerGeneration.current = null
     setCrop(next)
@@ -244,7 +235,9 @@ export function SampleAreaPreview({
         const ctx = surface.getContext('2d')
         if (!ctx) throw Error('No crop canvas')
         ctx.drawImage(result.bitmap, 0, 0)
-        setCrop({ ...next, status: 'ready' })
+        const ready: Crop = { ...next, status: 'ready' }
+        commitCopy({ crop: ready, source: source.blob, surface, generation: active })
+        setCrop(ready)
       } catch {
         setCrop({ ...next, status: 'invalid' })
       } finally {
@@ -254,6 +247,7 @@ export function SampleAreaPreview({
   }
 
   function backToSelection() {
+    retireCopy()
     generation.current++
     if (cropRaster.current) {
       cropRaster.current.width = 1
@@ -486,7 +480,7 @@ export function SampleAreaPreview({
                 : t('panel.sketch.sample.none')}
         </p>
       </section>
-      <CropPreview crop={crop} raster={cropRaster} back={backToSelection} />
+      <CropPreview crop={crop} raster={cropRaster} back={backToSelection} copy={pngCopy} />
     </>
   )
 }
