@@ -1,7 +1,7 @@
 import type { ClientSession } from '@braskit/client-core'
 import { createI18n, resources } from '@braskit/i18n'
 import type { PanelVisibility, PanelWindowLocation } from '@braskit/workbench'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -796,3 +796,241 @@ test.each(['disabled', 'hidden'] as const)(
     expect(name().textContent).toBe('untitled-1.txt')
   },
 )
+
+const namedCopy = () =>
+  screen.getByRole('button', { name: resources.en.translation.panel.localFile.namedCopy.open })
+const namedRegion = () =>
+  screen.getByRole('region', { name: resources.en.translation.panel.localFile.namedCopy.title })
+const namedInput = () =>
+  within(namedRegion()).getByRole('textbox', {
+    name: resources.en.translation.panel.localFile.namedCopy.filename,
+  }) as HTMLInputElement
+const namedConfirm = () =>
+  within(namedRegion()).getByRole('button', {
+    name: resources.en.translation.panel.localFile.namedCopy.confirm,
+  })
+const namedCancel = () =>
+  within(namedRegion()).getByRole('button', {
+    name: resources.en.translation.panel.localFile.namedCopy.cancel,
+  })
+async function openNamed(h: ReturnType<typeof setup>) {
+  await h.user.click(namedCopy())
+  expect(namedRegion()).toBeTruthy()
+}
+test('named copy is available only on the registered main workbench; preview, invalid names and cancel allocate nothing', async () => {
+  const shared = setup(null)
+  pick(eager(), file('shared.ts', 'text'))
+  await waitFor(() => expect(draft().value).toBe('text'))
+  expect(screen.getByRole('button', { name: 'Download draft copy (.txt)' })).toBeTruthy()
+  expect(
+    screen.queryByRole('button', { name: resources.en.translation.panel.localFile.namedCopy.open }),
+  ).toBeNull()
+  shared.unmount()
+  const h = setup()
+  const { create } = stubDraftUrls()
+  pick(eager(), file('example.ts', 'original'), file('example.copy.ts', 'other source'))
+  await waitFor(() => expect(draft().value).toBe('original'))
+  await openNamed(h)
+  expect(namedInput()).toHaveProperty('value', 'braskit-draft-copy.ts')
+  expect(create).not.toHaveBeenCalled()
+  for (const value of ['../bad.ts', 'CON.ts', 'example.ts', 'EXAMPLE.COPY.TS', 'bad.exe']) {
+    fireEvent.change(namedInput(), { target: { value } })
+    expect(namedConfirm()).toHaveProperty('disabled', true)
+    fireEvent.click(namedConfirm())
+  }
+  expect(create).not.toHaveBeenCalled()
+  await h.user.click(namedCancel())
+  expect(
+    screen.queryByRole('region', {
+      name: resources.en.translation.panel.localFile.namedCopy.title,
+    }),
+  ).toBeNull()
+  expect(create).not.toHaveBeenCalled()
+})
+test('confirmed named copy exports literal raw draft bytes with a suggested code extension, no edit or provider request', async () => {
+  const h = setup(),
+    blobs: Blob[] = []
+  const { create } = stubDraftUrls()
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:named-draft'
+  })
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  pick(eager(), file('example.ts', 'old\r\nlast'))
+  await waitFor(() => expect(draft().value).toBe('old\nlast'))
+  await waitFor(() => expect(h.call).toHaveBeenCalledTimes(1))
+  fireEvent.change(draft(), { target: { value: 'updated\nlast' } })
+  const dirty = h.markers.current()
+  await openNamed(h)
+  expect(namedInput()).toHaveProperty('value', 'example.copy.ts')
+  expect(create).not.toHaveBeenCalled()
+  fireEvent.change(namedInput(), { target: { value: 'my.copy.ts' } })
+  await h.user.click(namedConfirm())
+  expect(click).toHaveBeenCalledOnce()
+  expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('my.copy.ts')
+  expect(await blobs[0]!.text()).toBe('updated\r\nlast')
+  expect(draft().value).toBe('updated\nlast')
+  expect(h.markers.current()).toBe(dirty)
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+  expect(
+    screen.getByText(resources.en.translation.panel.localFile.namedCopy.requested),
+  ).toBeTruthy()
+})
+test('a new untitled draft may use its own internal suggested name and cancel without creating a file', async () => {
+  const h = setup(),
+    { create } = stubDraftUrls()
+  await h.user.click(createDraft())
+  await openNamed(h)
+  expect(namedInput().value).toBe(name().textContent)
+  await h.user.click(namedCancel())
+  expect(create).not.toHaveBeenCalled()
+  expect(h.markers.current()).toBeNull()
+})
+test.each([
+  'edit',
+  'replacement file',
+  'visibility',
+  'registration',
+  'connection',
+  'route',
+] as const)('an old named confirmation cannot cross same-turn %s retirement', async (event) => {
+  const h = setup(),
+    { create } = stubDraftUrls()
+  pick(eager(), file('first.ts', 'first'), file('second.ts', 'second'))
+  await waitFor(() => expect(draft().value).toBe('first'))
+  await openNamed(h)
+  const old = namedConfirm()
+  act(() => {
+    if (event === 'edit') fireEvent.change(draft(), { target: { value: 'changed' } })
+    else if (event === 'replacement file')
+      fireEvent.change(screen.getByRole('combobox', { name: 'Open files' }), {
+        target: { value: '1' },
+      })
+    else if (event === 'visibility') {
+      h.show(false)
+      h.show(true)
+    } else if (event === 'registration') {
+      h.confirm({ remove: [alpha] })
+      h.confirm({ upsert: [project(alpha, 'Alpha')] })
+    } else if (event === 'connection') {
+      const link = h.connection.getState()
+      h.connection.setState({ status: 'connecting', attempt: 1 }, true)
+      h.connection.setState(link, true)
+    } else
+      fireEvent.change(screen.getByRole('combobox', { name: 'Workbench project' }), {
+        target: { value: beta },
+      })
+    old.click()
+  })
+  expect(create).not.toHaveBeenCalled()
+})
+test('named URL host callback can neither reenter confirmation or fixed copy nor publish after visibility retirement', async () => {
+  const h = setup(),
+    { create, revoke } = stubDraftUrls()
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  pick(eager(), file('example.ts', 'original'))
+  await waitFor(() => expect(draft().value).toBe('original'))
+  await openNamed(h)
+  const first = namedConfirm()
+  const fixed = screen.getByRole('button', { name: 'Download draft copy (.txt)' })
+  create.mockImplementationOnce(() => {
+    fireEvent.click(first)
+    fixed.click()
+    h.show(false)
+    h.show(true)
+    fireEvent.click(fixed)
+    return 'blob:retired-named'
+  })
+  act(() => first.click())
+  expect(create).toHaveBeenCalledOnce()
+  expect(click).not.toHaveBeenCalled()
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:retired-named')
+  await openNamed(h)
+  const second = namedConfirm()
+  create.mockImplementationOnce(() => {
+    fireEvent.click(second)
+    fixed.click()
+    return 'blob:accepted-named'
+  })
+  await h.user.click(second)
+  expect(create).toHaveBeenCalledTimes(2)
+  expect(click).toHaveBeenCalledOnce()
+})
+test('native filename change in a URL callback cannot authorize a different live name', async () => {
+  const h = setup(),
+    { create, revoke } = stubDraftUrls()
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  pick(eager(), file('example.ts', 'original'))
+  await waitFor(() => expect(draft().value).toBe('original'))
+  await openNamed(h)
+  const input = namedInput(),
+    setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  create.mockImplementationOnce(() => {
+    Reflect.apply(setter, input, ['different.ts'])
+    return 'blob:changed-name'
+  })
+  await h.user.click(namedConfirm())
+  expect(create).toHaveBeenCalledOnce()
+  expect(click).not.toHaveBeenCalled()
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:changed-name')
+})
+
+test('changing the suggested filename retires an old confirmation and the current valid name works', async () => {
+  const h = setup(),
+    { create } = stubDraftUrls()
+  create.mockReturnValue('blob:named-change')
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  pick(eager(), file('example.ts', 'original'))
+  await waitFor(() => expect(draft().value).toBe('original'))
+  await openNamed(h)
+  const old = namedConfirm()
+  act(() => {
+    fireEvent.change(namedInput(), { target: { value: 'next.copy.ts' } })
+    old.click()
+  })
+  expect(create).not.toHaveBeenCalled()
+  await h.user.click(namedConfirm())
+  expect(create).toHaveBeenCalledOnce()
+  expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('next.copy.ts')
+})
+
+test('Russian named copy labels do not change the literal spelling', async () => {
+  const h = setup(alpha, 'ru'),
+    { create } = stubDraftUrls()
+  const labels = resources.ru.translation.panel.localFile.namedCopy
+  const input = screen.getByLabelText(resources.ru.translation.panel.localFile.choose)
+  pick(input, file('example.ts', 'original'))
+  await waitFor(() => expect(screen.getByTestId('local-file-name').textContent).toBe('example.ts'))
+  await h.user.click(screen.getByRole('button', { name: labels.open }))
+  const region = screen.getByRole('region', { name: labels.title })
+  expect(within(region).getByRole('textbox', { name: labels.filename })).toHaveProperty(
+    'value',
+    'example.copy.ts',
+  )
+  await h.user.click(within(region).getByRole('button', { name: labels.cancel }))
+  expect(create).not.toHaveBeenCalled()
+})
+
+test('fixed copy cannot acquire a second physical lease after same-turn visibility retirement', async () => {
+  const h = setup(),
+    { create, revoke } = stubDraftUrls()
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  pick(eager(), file('example.ts', 'original'))
+  await waitFor(() => expect(draft().value).toBe('original'))
+  const fixed = screen.getByRole('button', { name: 'Download draft copy (.txt)' })
+  create.mockImplementationOnce(() => {
+    h.show(false)
+    h.show(true)
+    fireEvent.click(fixed)
+    return 'blob:retired-fixed'
+  })
+  act(() => fixed.click())
+  expect(create).toHaveBeenCalledOnce()
+  expect(click).not.toHaveBeenCalled()
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:retired-fixed')
+  create.mockReturnValueOnce('blob:fresh-fixed')
+  await h.user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(create).toHaveBeenCalledTimes(2)
+  expect(click).toHaveBeenCalledOnce()
+})
