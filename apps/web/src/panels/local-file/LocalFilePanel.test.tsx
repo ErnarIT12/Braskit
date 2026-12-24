@@ -1300,3 +1300,158 @@ test('Go does not move the caret when focus remains on another control', async (
   expect(draft().value).toBe('abc\ndef')
   expect(h.markers.current()).toBeNull()
 })
+
+test('line indent/outdent acts on the exact selected lines and restores the native range and raw endings', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  const raw = 'one\r\n  two\r\tthree\nlast'
+  const blobs: Blob[] = []
+  const { create } = stubDraftUrls()
+  create.mockImplementation((blob) => {
+    blobs.push(blob as Blob)
+    return 'blob:indent'
+  })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  await user.upload(choose(), file('indent.txt', raw))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  act(() => {
+    input.focus()
+    input.setSelectionRange(1, 17, 'backward')
+    fireEvent.select(input)
+  })
+  await user.click(screen.getByRole('button', { name: 'Indent lines' }))
+  expect(input.value).toBe('  one\n    two\n  \tthree\nlast')
+  expect(document.activeElement).toBe(input)
+  expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([
+    3,
+    23,
+    'backward',
+  ])
+  expect(h.markers.current()).not.toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[0]!.text()).toBe('  one\r\n    two\r  \tthree\nlast')
+  await user.click(screen.getByRole('button', { name: 'Outdent lines' }))
+  expect(input.value).toBe('one\n  two\n\tthree\nlast')
+  expect(document.activeElement).toBe(input)
+  expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([
+    1,
+    17,
+    'backward',
+  ])
+  expect(h.markers.current()).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+  expect(await blobs[1]!.text()).toBe(raw)
+  expect(h.call).toHaveBeenCalledTimes(1)
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
+
+test.each([
+  ['plain\r\nnext', 'No indentation changed.'],
+  ['A\r  \nB', 'This edit would combine distinct line breaks. Nothing changed.'],
+] as const)(
+  'outdent refusal/no-op leaves exact raw draft unmodified (%#)',
+  async (raw, message) => {
+    const h = setup()
+    const user = userEvent.setup()
+    const { create } = stubDraftUrls()
+    const blobs: Blob[] = []
+    create.mockImplementation((blob) => {
+      blobs.push(blob as Blob)
+      return 'blob:unchanged-indent'
+    })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    await user.upload(choose(), file('unchanged.txt', raw))
+    await screen.findByTestId('local-file-name')
+    const input = draft()
+    const offset = raw.startsWith('A') ? 2 : 0
+    act(() => {
+      input.focus()
+      input.setSelectionRange(offset, offset)
+      fireEvent.select(input)
+    })
+    await user.click(screen.getByRole('button', { name: 'Outdent lines' }))
+    expect(screen.getByText(message)).toBeTruthy()
+    expect(h.markers.current()).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Download draft copy (.txt)' }))
+    expect(await blobs[0]!.text()).toBe(raw)
+    expect(h.call).toHaveBeenCalledTimes(1)
+    expect(h.dispatch).not.toHaveBeenCalled()
+  },
+)
+
+test('retired indent control cannot act through a same-turn panel visibility ABA', async () => {
+  const h = setup(),
+    user = userEvent.setup()
+  await user.upload(choose(), file('same.txt', 'one\r\ntwo'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  act(() => {
+    input.focus()
+    input.setSelectionRange(0, 0)
+    fireEvent.select(input)
+  })
+  const stale = screen.getByRole('button', { name: 'Indent lines' })
+  act(() => {
+    h.show(false)
+    h.show(true)
+    fireEvent.click(stale)
+  })
+  expect(input.value).toBe('one\ntwo')
+  expect(h.markers.current()).toBeNull()
+  expect(stale.isConnected).toBe(false)
+  fireEvent.click(stale)
+  expect(input.value).toBe('one\ntwo')
+  await user.click(screen.getByRole('button', { name: 'Indent lines' }))
+  expect(input.value).toBe('  one\ntwo')
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2])
+  expect(h.markers.current()).not.toBeNull()
+})
+
+test('opening Find immediately retires the old indent control before React commits', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), file('find-indent.txt', 'one\r\ntwo'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.focus()
+  input.setSelectionRange(0, 0)
+  const stale = screen.getByRole('button', { name: 'Indent lines' })
+  const find = screen.getByRole('button', { name: 'Find in draft' })
+  act(() => {
+    fireEvent.click(find)
+    fireEvent.click(stale)
+  })
+  expect(input.value).toBe('one\ntwo')
+  expect(h.markers.current()).toBeNull()
+  expect(stale.isConnected).toBe(false)
+  expect(screen.getByRole('button', { name: 'Indent lines' })).toHaveProperty('disabled', true)
+  fireEvent.click(stale)
+  expect(input.value).toBe('one\ntwo')
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Indent lines' }))
+  expect(input.value).toBe('  one\ntwo')
+})
+
+test('a newer selection before the indent commit supersedes the queued native restoration', async () => {
+  const h = setup()
+  const user = userEvent.setup()
+  await user.upload(choose(), file('selection.txt', 'ab\ncd'))
+  await screen.findByTestId('local-file-name')
+  const input = draft()
+  input.focus()
+  input.setSelectionRange(0, 0, 'none')
+  const indent = screen.getByRole('button', { name: 'Indent lines' })
+  const setter = vi.spyOn(input, 'setSelectionRange')
+  act(() => {
+    fireEvent.click(indent)
+    input.setSelectionRange(4, 5, 'forward')
+    fireEvent.select(input)
+    setter.mockClear()
+  })
+  expect(input.value).toBe('  ab\ncd')
+  expect(setter).not.toHaveBeenCalledWith(2, 2, 'none')
+  expect([input.selectionStart, input.selectionEnd]).not.toEqual([2, 2])
+  expect(h.markers.current()).not.toBeNull()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})

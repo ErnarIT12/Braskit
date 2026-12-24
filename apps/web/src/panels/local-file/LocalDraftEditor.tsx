@@ -24,7 +24,8 @@ import {
 } from './find-literal.ts'
 
 import { useDraftPosition } from './use-draft-position.tsx'
-type Draft = { id: number; draft: string }
+import { useLineIndent } from './use-line-indent.tsx'
+type Draft = { id: number; original: string; draft: string }
 type Chosen = { file: Draft; element: HTMLTextAreaElement; match: LiteralMatch }
 type View = {
   open: boolean
@@ -49,6 +50,7 @@ const selection = (element: HTMLTextAreaElement) => ({
 export function LocalDraftEditor({
   file,
   draftRef,
+  afterIndentCommit,
   draftId,
   location,
   visibility,
@@ -59,11 +61,12 @@ export function LocalDraftEditor({
 }: {
   file: Draft
   draftRef: RefObject<HTMLTextAreaElement | null>
+  afterIndentCommit: RefObject<(() => void) | null>
   draftId: string
   location: PanelWindowLocation | undefined
   visibility: PanelHostApi['panelVisibility']
   sourceLive(): boolean
-  edit(text: string, displayed?: boolean): void
+  edit(text: string, displayed?: boolean, permit?: () => boolean): Draft | null
   retireReplacement(): void
   selectionChanged(): void
 }) {
@@ -90,6 +93,23 @@ export function LocalDraftEditor({
     findOpen: view.open,
     retireSelection: retireReplacement,
     selectionChanged,
+  })
+  const indent = useLineIndent({
+    file,
+    root,
+    draftRef,
+    afterCommit: afterIndentCommit,
+    location,
+    visibility,
+    findOpen: view.open,
+    findClosed: () => held.current?.open === false,
+    sourceLive,
+    retirePosition: () => position.retire(),
+    edit,
+    selectionChanged: () => {
+      selectionChanged()
+      position.refresh()
+    },
   })
   useLayoutEffect(() => {
     const clear = () => publish(resetView())
@@ -143,6 +163,7 @@ export function LocalDraftEditor({
 
   function open(control: HTMLElement) {
     if (!live(control)) return
+    indent.retireFindTransition()
     position.retire()
     retireReplacement()
     if (view.open) queryRef.current?.focus()
@@ -152,6 +173,7 @@ export function LocalDraftEditor({
   function close(control: HTMLElement) {
     const element = live(control)
     if (!element) return
+    indent.retireFindTransition()
     retireReplacement()
     publish(resetView())
     element.focus()
@@ -419,14 +441,21 @@ export function LocalDraftEditor({
           )
             return
           const text = element.value
+          indent.noteGesture()
           position.retire()
           const current = held.current
           if (current?.chosen || current?.feedback)
             publish({ ...current, chosen: null, feedback: null })
           edit(text, true)
         }}
-        onPointerDown={retireReplacement}
+        onPointerDown={() => {
+          indent.noteGesture()
+          retireReplacement()
+        }}
+        onCompositionStart={() => indent.composition(true)}
+        onCompositionEnd={() => indent.composition(false)}
         onKeyDown={(event) => {
+          indent.noteGesture()
           if (
             [
               'ArrowLeft',
@@ -446,7 +475,10 @@ export function LocalDraftEditor({
         onBlur={position.blur}
         onKeyUp={position.refresh}
         onPointerUp={position.refresh}
-        onSelect={(event) => onSelect(event.currentTarget)}
+        onSelect={(event) => {
+          indent.noteSelection()
+          onSelect(event.currentTarget)
+        }}
         rows={10}
         spellCheck={false}
         autoComplete="off"
@@ -454,6 +486,7 @@ export function LocalDraftEditor({
         autoCapitalize="off"
         className="min-w-0 resize-y rounded-(--bk-radius) border border-border bg-bg p-2 font-mono text-fg"
       />
+      {indent.content}
       {position.content}
     </div>
   )
