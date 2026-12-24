@@ -2,11 +2,12 @@ import { Button } from '@braskit/ui'
 import type { RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DraftPositionInputs } from './DraftPositionInputs.tsx'
+import type { DraftPosition, DraftRange } from './draft-position.ts'
 const wrap = 'h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere'
 
 export function DraftPositionControls({
   leaseId,
-  status,
+  position,
   canGo,
   form,
   lineRef,
@@ -19,7 +20,7 @@ export function DraftPositionControls({
   compositionEnd,
 }: {
   leaseId: number
-  status: string
+  position: { range: DraftRange; start: DraftPosition; end: DraftPosition } | null
   canGo: boolean
   form: { id: number; line: string; column: string; invalid: boolean } | null
   lineRef: RefObject<HTMLInputElement | null>
@@ -32,6 +33,17 @@ export function DraftPositionControls({
   compositionEnd(): void
 }) {
   const { t } = useTranslation()
+  const status =
+    position === null
+      ? t('panel.localFile.position.inactive')
+      : position.range.start === position.range.end
+        ? t('panel.localFile.position.caret', position.start)
+        : t('panel.localFile.position.selection', {
+            startLine: position.start.line,
+            startColumn: position.start.column,
+            endLine: position.end.line,
+            endColumn: position.end.column,
+          })
   return (
     <div className="grid min-w-0 gap-1 border-t border-border pt-2 text-xs">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">

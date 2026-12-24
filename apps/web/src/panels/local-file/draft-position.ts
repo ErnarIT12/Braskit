@@ -70,3 +70,17 @@ export function draftOffsetAt(
 export function sameDraftRange(left: DraftRange, right: DraftRange) {
   return left.start === right.start && left.end === right.end
 }
+
+/** Exact native selection bounds in a normalized displayed draft. */
+export function validDraftRange(display: string, range: DraftRange): boolean {
+  return (
+    validDisplay(display) &&
+    Number.isSafeInteger(range.start) &&
+    Number.isSafeInteger(range.end) &&
+    range.start >= 0 &&
+    range.end >= range.start &&
+    range.end <= display.length &&
+    !splitsCharacter(display, range.start) &&
+    !splitsCharacter(display, range.end)
+  )
+}
