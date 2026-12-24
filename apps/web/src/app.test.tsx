@@ -106,7 +106,7 @@ test('workbench tools reach real panel types without relying on the Welcome tab'
   setup({ status: 'connecting', attempt: 1 })
   const nav = within(screen.getByRole('navigation', { name: 'Workbench tools' }))
   const user = userEvent.setup()
-  const home = nav.getByRole('button', { name: 'Home', exact: true })
+  const home = nav.getByRole('button', { name: 'Home' })
   await user.tab()
   expect(document.activeElement).toBe(home)
   await user.keyboard('{Enter}')
