@@ -3,25 +3,54 @@ import { join } from 'node:path'
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import type { WebContents } from 'electron'
 
+function readSelection(input: Locator) {
+  return input.evaluate((node) => {
+    const area = node as unknown as {
+      value: string
+      selectionStart: number
+      selectionEnd: number
+    }
+    return {
+      start: area.selectionStart,
+      end: area.selectionEnd,
+      text: area.value.slice(area.selectionStart, area.selectionEnd),
+    }
+  })
+}
+
 async function selectPrefix(input: Locator, text: string) {
-  const selection = () =>
-    input.evaluate((node) => {
-      const area = node as unknown as {
-        value: string
-        selectionStart: number
-        selectionEnd: number
-      }
-      return {
-        start: area.selectionStart,
-        end: area.selectionEnd,
-        text: area.value.slice(area.selectionStart, area.selectionEnd),
-      }
-    })
   await input.focus()
   await input.press('Control+Home')
-  await expect.poll(selection).toEqual({ start: 0, end: 0, text: '' })
+  await expect.poll(() => readSelection(input)).toEqual({ start: 0, end: 0, text: '' })
   for (let i = 0; i < text.length; i++) await input.press('Shift+ArrowRight')
-  await expect.poll(selection).toEqual({ start: 0, end: text.length, text })
+  await expect.poll(() => readSelection(input)).toEqual({ start: 0, end: text.length, text })
+}
+
+async function selectReadonlyPrefix(input: Locator, text: string) {
+  // Chromium's read-only caret did not move via the editor's Shift+Arrow sequence.
+  // Establish the real native selection, not a simulated offer or provider response.
+  await input.focus()
+  await expect(input).toBeFocused()
+  await input.evaluate((node, prefix) => {
+    const area = node as unknown as {
+      value: string
+      readOnly: boolean
+      setSelectionRange(start: number, end: number): void
+      ownerDocument: {
+        createEvent(type: string): {
+          initEvent(type: string, bubbles: boolean, cancelable: boolean): void
+        }
+      }
+      dispatchEvent(event: unknown): boolean
+    }
+    if (!area.readOnly || !area.value.startsWith(prefix))
+      throw Error('Expected the immutable fixture reply')
+    area.setSelectionRange(0, prefix.length)
+    const event = area.ownerDocument.createEvent('Event')
+    event.initEvent('select', true, false)
+    area.dispatchEvent(event)
+  }, text)
+  await expect.poll(() => readSelection(input)).toEqual({ start: 0, end: text.length, text })
 }
 
 /** The packaged renderer uses the actual completed reply from the existing synthetic fixture. */
@@ -124,7 +153,7 @@ export async function exercisePackagedReplyReplacement(options: {
   const trigger = agent.getByRole('button', { name: 'Preview local replacement', exact: true })
   const preview = page.getByRole('alertdialog', { name: 'Replace selected local draft text?' })
   async function openPreview() {
-    await selectPrefix(reply, next)
+    await selectReadonlyPrefix(reply, next)
     await trigger.click()
     await expect(preview).toBeVisible()
     await expect(preview.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
