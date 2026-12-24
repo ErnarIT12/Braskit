@@ -406,7 +406,7 @@ export function useLineIndent({
     composition,
     content: (
       <div
-        key={lease.id}
+        key={'indent-lease:' + lease.id}
         role="group"
         aria-label={t('panel.localFile.indent.group')}
         className="grid min-w-0 gap-1"
