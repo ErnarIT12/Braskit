@@ -781,3 +781,27 @@ test('localized confirmation and paused Review preserve a separate explicit Send
   expect(h.dispatch).not.toHaveBeenCalled()
   expect(screen.getByText(ru.localFile.handoff.copied)).toBeTruthy()
 })
+
+test('target edit during final readiness probe never overwrites the user draft', async () => {
+  const h = setup()
+  await upload()
+  select()
+  const draft = reviewDraft()
+  fireEvent.click(prepare())
+  const get = h.sessions.getState
+  let probes = 0
+  let reentered = false
+  vi.spyOn(h.sessions, 'getState').mockImplementation(() => {
+    const rows = get()
+    if (++probes === 2) {
+      reentered = true
+      fireEvent.change(draft, { target: { value: 'Keep this user draft' } })
+    }
+    return rows
+  })
+  fireEvent.click(confirm())
+  expect(reentered).toBe(true)
+  expect(reviewDraft().value).toBe('Keep this user draft')
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(h.dispatch).not.toHaveBeenCalled()
+})
