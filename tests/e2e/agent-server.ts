@@ -124,6 +124,7 @@ async function routeFixture(
 ) {
   const state = {
     originalCalls: 0,
+    agentSendCalls: 0,
     duplicateAccepted: 0,
     lostReplies: 0,
     welcomes: 0,
@@ -172,6 +173,13 @@ async function routeFixture(
         return
       }
       forward(raw)
+      if (
+        data.type === 'call' &&
+        (data.method === 'agent.session.create' ||
+          data.method === 'agent.message.send' ||
+          data.method === 'agent.turn.retry')
+      )
+        state.agentSendCalls++
       if (data.type === 'call' && data.method === 'agent.reviewBatch.list') state.historyReads++
       if (data.type === 'call' && data.method === 'agent.reviewUsage.project')
         state.projectUsageReads++

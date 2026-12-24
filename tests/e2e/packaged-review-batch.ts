@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication } from '@playwright/test'
 import { launchAgentFixture } from './agent-server.ts'
+import { exercisePackagedReplyReplacement } from './packaged-reply-replacement.ts'
 import { CONNECTED } from './support.ts'
 
 type LaunchPackaged = (
@@ -20,7 +21,7 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
       'The Windows staging job provides the package',
     )
     if (!staged) throw Error('Expected a staged Windows package')
-    test.setTimeout(90_000)
+    test.setTimeout(120_000)
     const fresh = await mkdtemp(join(tmpdir(), 'braskit-packaged-review-pair-'))
     const alpha = 'Alpha Review'
     const beta = 'Beta Review'
@@ -158,6 +159,10 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
       const transcript = agent.getByRole('log')
       await expect(transcript.getByText(successfulText, { exact: true })).toBeVisible()
       await expect(transcript.getByText(answer, { exact: true })).toBeVisible()
+      const successfulSessionId = await agent
+        .getByRole('combobox', { name: 'Session', exact: true })
+        .inputValue()
+      expect(successfulSessionId).not.toBe('')
 
       if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
       await failure.getByRole('button', { name: /Open Review [12] transcript/ }).click()
@@ -225,7 +230,24 @@ export function registerPackagedReviewBatchSmoke(launch: LaunchPackaged) {
       expect(relay.projectUsageReads).toBe(2)
       expect(relay.originalCalls).toBe(1)
       expect(fixture.observedCalls).toHaveLength(2)
+      const baselineSendCalls = relay.agentSendCalls
+      await exercisePackagedReplyReplacement({
+        app,
+        page,
+        folder: fresh,
+        projectName: alpha,
+        sessionId: successfulSessionId,
+        answer,
+        noNewSends() {
+          expect(relay.agentSendCalls).toBe(baselineSendCalls)
+          expect(relay.originalCalls).toBe(1)
+          expect(fixture!.observedCalls).toHaveLength(2)
+        },
+      })
       await pick(beta)
+      const reviewActivity = agent.getByRole('button', { name: 'Review activity', exact: true })
+      if ((await reviewActivity.getAttribute('aria-expanded')) !== 'true')
+        await reviewActivity.click()
       if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
       const betaDraft = group.getByRole('textbox', { name: 'Review 1' })
       await expect(betaDraft).toHaveValue('')
