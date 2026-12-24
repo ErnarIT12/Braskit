@@ -128,6 +128,7 @@ async function routeFixture(
     lostReplies: 0,
     welcomes: 0,
     historyReads: 0,
+    projectUsageReads: 0,
   }
   const duplicateId = 1_000_000_000
   await page.routeWebSocket(packagedSocket, (renderer) => {
@@ -172,6 +173,8 @@ async function routeFixture(
       }
       forward(raw)
       if (data.type === 'call' && data.method === 'agent.reviewBatch.list') state.historyReads++
+      if (data.type === 'call' && data.method === 'agent.reviewUsage.project')
+        state.projectUsageReads++
       if (data.type === 'call' && data.method === 'agent.reviewBatch.start') {
         state.originalCalls++
         if (state.originalCalls === 1 && typeof data.id === 'number') {
