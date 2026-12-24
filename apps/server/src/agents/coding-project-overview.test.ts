@@ -310,3 +310,52 @@ test('owner closed during the last committed-state probe cannot receive a report
   expect(await invoke()).toEqual({ rows: [unknown(alpha)] })
   expect(open).toBe(false)
 })
+
+test('two configured distinct parallel project rows are actual reported states, never a third or mixed solo', async () => {
+  const owner: RpcConnectionLifetime = { isOpen: () => true, onClose: () => () => {} }
+  let epoch = {}
+  let solo = false
+  let mutate = false
+  const active = { kind: 'active', workers: ['begin', 'awaiting'] } as const
+  const parallel = {
+    status: (): ParallelDraftCodingStatus => {
+      if (mutate) epoch = {}
+      return { kind: 'active', workers: ['begin', 'awaiting'] }
+    },
+  }
+  const single = {
+    status: (id: string): DraftCodingStatus =>
+      solo && id === alpha ? { kind: 'active', phase: 'awaiting' } : none,
+  }
+  const create = (maxPairGroups: 1 | 2) =>
+    createCodingProjectOverview({
+      storage: { get: (_collection: string, id: string) => project(id) },
+      single,
+      parallel,
+      isCommitted: () => true,
+      maxPairGroups,
+      activityRevision: () => epoch,
+    })
+  const invoke = (o: ReturnType<typeof create>, ids: string[]) =>
+    o.method.invoke(
+      { projectIds: ids },
+      { connection: owner, session: { id: 'same-session-id', scopes: ['read', 'write'] } },
+    )
+  const two = create(2),
+    one = create(1)
+  expect(await invoke(two, [alpha, beta])).toEqual({
+    rows: [
+      reported(alpha, none, { kind: active.kind, workers: [...active.workers] }),
+      reported(beta, none, { kind: active.kind, workers: [...active.workers] }),
+    ],
+  })
+  expect(await invoke(one, [alpha, beta])).toEqual({ rows: [unknown(alpha), unknown(beta)] })
+  expect(await invoke(two, [alpha, beta, missing])).toEqual({
+    rows: [unknown(alpha), unknown(beta), unknown(missing)],
+  })
+  solo = true
+  expect(await invoke(two, [alpha, beta])).toEqual({ rows: [unknown(alpha), unknown(beta)] })
+  solo = false
+  mutate = true
+  expect(await invoke(two, [alpha, beta])).toEqual({ rows: [unknown(alpha), unknown(beta)] })
+})

@@ -12,11 +12,15 @@ import {
 } from '@braskit/contracts'
 import type { ReadModel } from '@braskit/core'
 import { RpcFailure, type RpcConnectionLifetime } from '@braskit/rpc'
+import {
+  createCodingAdmissionHistory,
+  type CodingAdmissionHistory,
+} from './coding-admission-history.ts'
 import type { DraftCodingProvider, DraftCodingReadTicket } from './draft-coding-provider.ts'
 
 export const DRAFT_CODING_STAGE_MS = 24_000
 export const DRAFT_CODING_CONFIRM_MS = 60_000
-export const DRAFT_CODING_CONNECTION_LIMIT = 256
+export { DRAFT_CODING_CONNECTION_LIMIT } from './coding-admission-history.ts'
 
 type Owner = RpcConnectionLifetime
 type Phase = 'begin' | 'awaiting' | 'propose'
@@ -33,7 +37,6 @@ type Run = {
   timer: { revision: object; handle: unknown } | null
   offClose: (() => void) | null
 }
-type History = { sequence: number; ids: Set<string> }
 // Keep only observation scope while an aborted raw operation drains; never its text,
 // ticket or run identifier. Revoking status visibility must not release the busy lease.
 type Busy = { owner: Owner; projectId: string; visible: boolean }
@@ -70,6 +73,7 @@ export function createDraftCodingRuns({
   timers,
   isCommitted,
   allowStart,
+  admissionHistory = createCodingAdmissionHistory(),
 }: {
   provider: DraftCodingProvider | undefined
   storage: Pick<ReadModel, 'get'>
@@ -77,8 +81,8 @@ export function createDraftCodingRuns({
   timers: Timers
   isCommitted(): boolean
   allowStart?: () => boolean
+  admissionHistory?: CodingAdmissionHistory
 }) {
-  const history = new WeakMap<Owner, History>()
   let active: Run | null = null
   let busy: Busy | null = null
   let admitting: Admission | null = null
@@ -220,17 +224,7 @@ export function createDraftCodingRuns({
   }
 
   function consume(owner: Owner, input: DraftCodingStartInput) {
-    let record = history.get(owner)
-    if (!record) {
-      record = { sequence: 0, ids: new Set() }
-      history.set(owner, record)
-    }
-    if (input.sequence <= record.sequence) throw refused()
-    // Consume even rejected or busy attempts; no duplicate start can cause another provider call.
-    record.sequence = input.sequence
-    if (record.ids.size >= DRAFT_CODING_CONNECTION_LIMIT || record.ids.has(input.runId))
-      throw refused()
-    record.ids.add(input.runId)
+    if (!admissionHistory.consume(owner, input.sequence, input.runId)) throw refused()
   }
 
   /** Cancellation returns promptly, but a provider that ignores abort cannot permit a new run. */
