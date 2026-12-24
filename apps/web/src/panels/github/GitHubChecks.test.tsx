@@ -269,7 +269,7 @@ test.each(['hide', 'query', 'connection', 'dock', 'clear', 'pagehide', 'blur', '
         h.move(true)
         h.move(false)
       } else if (event === 'project') h.rerender(h.tree(beta))
-      else if (event === 'clear') screen.getByRole('button', { name: 'Clear', exact: true }).click()
+      else if (event === 'clear') screen.getByRole('button', { name: 'Clear' }).click()
       else if (event === 'pagehide') {
         window.dispatchEvent(new Event('pagehide'))
         window.dispatchEvent(new Event('pageshow'))
