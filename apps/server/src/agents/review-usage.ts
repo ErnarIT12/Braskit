@@ -4,6 +4,7 @@ import {
   AgentSession,
   ItemId,
   MAX_REVIEW_USAGE_LEASE_MS,
+  MAX_REVIEW_USAGE_RETAINED_SESSIONS,
   MessageId,
   PROJECTS_COLLECTION,
   Project,
@@ -16,7 +17,7 @@ import { readReviewTokenReport, type ReviewTokenReport } from './review-token-re
 export const REVIEW_USAGE_LIMITS = {
   pendingCount: 16,
   pendingMs: 10_000,
-  retainedCount: 32,
+  retainedCount: MAX_REVIEW_USAGE_RETAINED_SESSIONS,
   retainedMs: MAX_REVIEW_USAGE_LEASE_MS,
 } as const
 
@@ -297,8 +298,33 @@ export function createReviewUsage(deps: {
     })
   }
 
+  function readProject(projectId: string) {
+    return guarded((now) => {
+      let contributingSessions = 0
+      let inputTokens = 0
+      let outputTokens = 0
+      let validForMs: number = REVIEW_USAGE_LIMITS.retainedMs
+      // Retained is keyed by session ID: at most one latest proven successful turn per session.
+      for (const [id, value] of retained) {
+        if (value.projectId !== projectId) continue
+        const remaining = Math.floor(value.expires - now)
+        if (id !== value.sessionId || remaining < 1 || !retainedFor(value)) {
+          retained.delete(id)
+          continue
+        }
+        contributingSessions++
+        inputTokens += value.report.inputTokens
+        outputTokens += value.report.outputTokens
+        validForMs = Math.min(validForMs, remaining)
+      }
+      if (!contributingSessions) return
+      return { contributingSessions, inputTokens, outputTokens, validForMs }
+    })
+  }
+
   return {
     read,
+    readProject,
     stage(attempt: Attempt, candidate: ReviewTokenReport): void {
       guarded((now) => {
         const report = measuredReviewReport(candidate)
