@@ -167,6 +167,34 @@
       "openButton": "Open transcript"
     },
     "localFile": {
+      "coding": {
+        "open": "Draft Coding (API)",
+        "group": "Draft Coding (API)",
+        "selected": "Exact approved draft selection",
+        "disclosure": "Two separate OpenAI API requests may incur charges; no ChatGPT plan is connected. The local server temporarily holds your instruction and approved selection. Run sends the instruction. Continue sends only the approved draft fragment, with the original instruction and provider continuation context, to propose a replacement. Do not include secrets. No other drafts, paths or terminal access are sent.",
+        "instruction": "Coding instruction",
+        "consent": "I approve both API requests and this exact selection.",
+        "run": "Run task",
+        "advance": "Continue to proposal",
+        "cancel": "Cancel coding run",
+        "close": "Close coding",
+        "checking": "Checking Draft Coding configuration…",
+        "ready": "Server configuration is present. API access is not verified.",
+        "unavailable": "Draft Coding is unavailable. Select valid text in the current registered draft and connect a write-capable main window.",
+        "starting": "First API request in progress…",
+        "awaiting": "The agent requested the approved selection. Continue only if you still approve sending it. Confirmation expires after 60 seconds.",
+        "advancing": "Second API request in progress…",
+        "uncertain": "Coding stopped or could not be verified. A request may already have incurred a charge. Nothing is retried automatically.",
+        "cancelled": "Coding stopped locally. A request may already have incurred a charge.",
+        "notConfigured": "Draft Coding is not configured on this server.",
+        "proposal": "Review the local proposal",
+        "target": "Target: {{name}}",
+        "old": "Selected draft text",
+        "next": "Proposed replacement text",
+        "apply": "Apply coding proposal to local draft",
+        "applied": "Coding proposal applied to the local draft only.",
+        "escaped": "Show escaped text (line breaks and tabs)"
+      },
       "replacement": {
         "choose": "Choose replacement target",
         "cancel": "Cancel replacement target",
@@ -537,6 +565,18 @@
       "removeHint": "The project is only removed from Braskit. The folder stays on disk."
     },
     "settings": {
+      "draftCoding": {
+        "title": "Draft Coding (API)",
+        "description": "Separate, explicitly enabled server configuration. Uses the API and may be billed separately. No ChatGPT plan is connected, and remaining quota or spending is unknown. The check does not contact a provider. Start a task only from an explicitly selected local draft.",
+        "check": "Check Draft Coding setup",
+        "state": {
+          "unknown": "Configuration not checked",
+          "checking": "Checking server configuration…",
+          "configured": "Configured on the server; API access not verified",
+          "notConfigured": "Not configured on this server",
+          "unavailable": "Configuration status unavailable"
+        }
+      },
       "title": "Settings",
       "connections": {
         "title": "Connections",
