@@ -13,6 +13,7 @@ import { measuredCodingStage } from './DraftCodingUsage.tsx'
 import {
   insideCodingPanel,
   nextCodingSequence,
+  reserveCodingRunId,
   writableCodingConnection,
   type CodingPanelProps,
 } from './draft-coding-common.ts'
@@ -221,7 +222,7 @@ export function useParallelDraftCoding(props: CodingPanelProps) {
         acknowledged: true,
       })),
     })
-    if (!input.success) {
+    if (!input.success || !reserveCodingRunId(grant.connection, input.data.groupId)) {
       stop('unavailable')
       return
     }

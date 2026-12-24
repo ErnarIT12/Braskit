@@ -20,6 +20,20 @@ export function nextCodingSequence(connection: OpenCodingConnection): number {
   return sequence
 }
 
+// Public solo and paired run IDs share one namespace on the exact connection.
+// Reserve before publishing any control capable of canceling the ID, even if start fails.
+const namedRuns = new WeakMap<OpenCodingConnection, Set<string>>()
+export function reserveCodingRunId(connection: OpenCodingConnection, id: string): boolean {
+  let seen = namedRuns.get(connection)
+  if (!seen) {
+    seen = new Set()
+    namedRuns.set(connection, seen)
+  }
+  if (seen.size >= 256 || seen.has(id)) return false
+  seen.add(id)
+  return true
+}
+
 export function writableCodingConnection(
   connection: ConnectionState,
 ): connection is OpenCodingConnection {

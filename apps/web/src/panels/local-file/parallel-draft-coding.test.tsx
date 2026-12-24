@@ -18,6 +18,7 @@ import { createReviewHandoff, projectChoice } from '../../review-handoff/model.t
 import { ReviewHandoffContext } from '../../review-handoff/scope.ts'
 import { fakeProjectsSession, project } from '../projects/fake-session.ts'
 import { localFilePanel } from './LocalFilePanel.tsx'
+import { reserveCodingRunId, writableCodingConnection } from './draft-coding-common.ts'
 
 const alpha = '00000000-0000-4000-8000-000000000001'
 const beta = '00000000-0000-4000-8000-000000000002'
@@ -261,4 +262,16 @@ test('scope retirement blocks both stale replies; no extra advances or local edi
   expect(screen.queryByRole('region', { name: 'Compare two coding proposals' })).toBeNull()
   expect(draft().value).toBe(normal)
   expect(h.markers.current()).toBeNull()
+})
+
+test('a group ID reserved on another coding surface cannot start or cancel from Local file', async () => {
+  const h = setup()
+  await h.prepare()
+  const connection = h.connection.getState()
+  if (!writableCodingConnection(connection)) throw Error('Expected writable fixture')
+  const id = '81b33cb2-1099-46f8-8123-c01d43c48cfe'
+  expect(reserveCodingRunId(connection, id)).toBe(true)
+  vi.spyOn(crypto, 'randomUUID').mockReturnValue(id)
+  await h.user.click(start())
+  expect(names(h)).toEqual([getParallelDraftCodingAvailability.name])
 })
